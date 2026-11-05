@@ -39,32 +39,19 @@ class StartupTests(unittest.TestCase):
     def test_factory_shows_closes_and_reuses_app_without_scientific_imports(self):
         result = self.run_isolated("""
             import json, sys
-            from pathlib import Path
-            from PyQt6.QtGui import QMovie
-            from PyQt6.QtTest import QTest
-            from PyQt6.QtWidgets import QApplication
-            from app.startup import VideoSplash, create_startup_context
+            from PyQt6.QtWidgets import QApplication, QSplashScreen
+            from app.startup import LoadingSplash, create_startup_context
             assert QApplication.instance() is None
             first = create_startup_context([])
             app = first.app
             splash = first.splash
-            assert isinstance(splash, VideoSplash) and splash.isVisible()
+            assert isinstance(splash, LoadingSplash) and isinstance(splash, QSplashScreen)
+            assert splash.isVisible()
             assert (splash.width(), splash.height()) == (800, 450)
-            assert splash.label.text() == ''
-            assert Path(splash.animation_path).resolve() == Path('app/graphic/Animation.gif').resolve()
-            assert splash.movie.speed() == 206
-            assert splash.movie.cacheMode() == QMovie.CacheMode.CacheNone
-            assert splash.movie.scaledSize().width() == 800
-            assert splash.movie.scaledSize().height() < 450
-            frames = []
-            splash.movie.frameChanged.connect(frames.append)
-            QTest.qWait(200)
-            assert any(frame > 0 for frame in frames), frames
-            assert splash.movie.state() == QMovie.MovieState.Running
+            assert not hasattr(splash, 'movie')
             first.close_splash()
             first.close_splash()
             assert first.splash is None and not splash.isVisible()
-            assert splash.movie.state() == QMovie.MovieState.NotRunning
             app.setProperty('os_ui_theme', 'Dark')
             second = create_startup_context([], show_splash=False)
             assert second.app is app and second.splash is None
@@ -104,34 +91,139 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(result["theme"], "Dark")
         self.assertEqual(result["property"], "Dark")
 
-    def test_gif_completes_once_and_cleanup_is_idempotent(self):
+    def test_progress_changes_only_for_completed_work_and_click_keeps_splash(self):
         result = self.run_isolated("""
-            import json, time
-            from PyQt6.QtGui import QMovie
+            import json
+            from PyQt6.QtCore import Qt
             from PyQt6.QtTest import QTest
+            from app.startup import STARTUP_STEPS, create_startup_context
+            context = create_startup_context([])
+            splash = context.splash
+            assert splash.completed_steps == 0
+            assert splash.total_steps == len(STARTUP_STEPS)
+            context.begin_step('libraries', 'Loading numerical libraries')
+            assert splash.status == 'Loading numerical libraries'
+            QTest.qWait(250)
+            assert splash.completed_steps == 0
+            context.finish_step('libraries')
+            assert splash.completed_steps == 1
+            context.finish_step('libraries')
+            assert splash.completed_steps == 1
+            context.begin_step('model', 'Loading structural model')
+            QTest.qWait(250)
+            assert splash.completed_steps == 1
+            assert splash.status == 'Loading structural model'
+            QTest.mouseClick(splash, Qt.MouseButton.LeftButton)
+            assert splash.isVisible()
+            context.set_status('Preparing sign-in')
+            context.hide_splash()
+            assert not splash.isVisible() and context.splash is splash
+            context.show_splash()
+            assert splash.isVisible() and splash.completed_steps == 1
+            assert splash.status == 'Preparing sign-in'
+            context.close_splash()
+            print(json.dumps({'work_driven': True}))
+        """)
+        self.assertTrue(result["work_driven"])
+
+    def test_finish_hands_over_to_visible_window_and_closes_once(self):
+        result = self.run_isolated("""
+            import json
+            from PyQt6.QtWidgets import QWidget
+            from app.startup import STARTUP_STEPS, create_startup_context
+            context = create_startup_context([])
+            splash = context.splash
+            closed = []
+            splash.closed.connect(lambda: closed.append(context.splash is None))
+            for step in STARTUP_STEPS:
+                context.begin_step(step)
+                context.finish_step(step)
+            assert splash.completed_steps == splash.total_steps
+            window = QWidget()
+            window.show()
+            context.finish(window)
+            assert window.isVisible()
+            assert context.splash is None and not splash.isVisible()
+            context.finish(window)
+            context.close_splash()
+            assert closed == [True], closed
+            print(json.dumps({'closed_count': len(closed)}))
+        """)
+        self.assertEqual(result["closed_count"], 1)
+
+    def test_animation_repaints_without_advancing_real_loading_progress(self):
+        result = self.run_isolated("""
+            import json
+            from unittest.mock import patch
+            from PyQt6.QtTest import QTest
+            from app.startup import LoadingSplash, create_startup_context
+            class ObservedSplash(LoadingSplash):
+                paints = 0
+                def paintEvent(self, event):
+                    self.paints += 1
+                    super().paintEvent(event)
+            with patch('app.startup.LoadingSplash', ObservedSplash):
+                context = create_startup_context([])
+            splash = context.splash
+            context.begin_step('libraries', 'Loading numerical libraries')
+            first = splash.grab().toImage()
+            paints_before = splash.paints
+            QTest.qWait(250)
+            # A timer must repaint the visible widget, not merely change what
+            # grab() would produce on demand from a continuously running clock.
+            assert splash.paints > paints_before
+            second = splash.grab().toImage()
+            assert first != second
+            assert splash.completed_steps == 0
+            assert splash.status == 'Loading numerical libraries'
+            context.close_splash()
+            print(json.dumps({'animated': True, 'progress_unchanged': True}))
+        """)
+        self.assertTrue(result["animated"])
+        self.assertTrue(result["progress_unchanged"])
+
+    def test_animation_pauses_when_hidden_and_never_delays_handoff(self):
+        result = self.run_isolated("""
+            import json
+            from types import SimpleNamespace
+            from PyQt6.QtTest import QTest
+            from PyQt6.QtWidgets import QWidget
             from app.startup import create_startup_context
             context = create_startup_context([])
             splash = context.splash
-            assert splash.movie.loopCount() == 0
-            finished = []
-            splash.finished.connect(lambda: finished.append(True))
-            splash.movie.setSpeed(10000)
-            deadline = time.monotonic() + 6
-            while not splash.completed and time.monotonic() < deadline:
-                QTest.qWait(50)
-            assert splash.completed, splash.movie.currentFrameNumber()
-            assert splash.movie.state() == QMovie.MovieState.NotRunning
-            splash.movie.finished.emit()
-            splash.start()
-            splash.cleanup_player()
-            splash.cleanup_player()
-            assert splash.movie.state() == QMovie.MovieState.NotRunning
-            context.close_splash()
-            print(json.dumps({'finished_count': len(finished)}))
-        """)
-        self.assertEqual(result["finished_count"], 1)
+            assert splash._animation_timer.parent() is splash
+            assert splash._animation_timer.isActive()
+            entrance_started = splash._animation_clock.msecsSinceReference()
+            elapsed_before_hide = splash._animation_clock.elapsed()
+            context.hide_splash()
+            assert not splash._animation_timer.isActive()
+            QTest.qWait(80)
+            context.show_splash()
+            assert splash._animation_timer.isActive()
+            assert splash._animation_clock.msecsSinceReference() == entrance_started
+            assert splash._animation_clock.elapsed() >= elapsed_before_hide + 60
 
-    def test_ipc_is_checked_once_and_secondary_and_solid_viewer_skip_intro(self):
+            # Hold the decorative entrance at its first frame. Real readiness
+            # must still close immediately, with no animation-finished gate.
+            splash._animation_clock = SimpleNamespace(isValid=lambda: True, elapsed=lambda: 0)
+            window = QWidget()
+            window.show()
+            context.app.processEvents()
+            context.finish(window)
+            assert context.splash is None and not splash.isVisible()
+            assert not splash._animation_timer.isActive()
+            window.close()
+
+            closing = create_startup_context([])
+            closed_splash = closing.splash
+            assert closed_splash._animation_timer.isActive()
+            closing.close_splash()
+            assert not closed_splash._animation_timer.isActive()
+            print(json.dumps({'lifecycle_safe': True}))
+        """)
+        self.assertTrue(result["lifecycle_safe"])
+
+    def test_ipc_is_checked_once_and_secondary_and_solid_viewer_skip_splash(self):
         result = self.run_isolated("""
             import json, sys
             from pathlib import Path
@@ -168,23 +260,28 @@ class StartupTests(unittest.TestCase):
         """)
         self.assertTrue(result["skipped"])
 
-    def test_missing_or_invalid_gif_has_no_replacement_splash(self):
+    def test_native_splash_does_not_require_animation_or_other_artwork(self):
         result = self.run_isolated("""
             import json, sys
             from pathlib import Path
-            from app.startup import create_startup_context
+            from app.startup import LoadingSplash, create_startup_context
             sys.frozen = True
             sys._MEIPASS = str(Path.home())
             missing = create_startup_context([])
-            assert missing.splash is None
+            assert isinstance(missing.splash, LoadingSplash)
+            assert missing.splash.isVisible()
+            missing.close_splash()
             animation = Path.home() / 'app' / 'graphic' / 'Animation.gif'
             animation.parent.mkdir(parents=True)
             animation.write_bytes(b'invalid gif')
             invalid = create_startup_context([])
-            assert invalid.splash is None and invalid.app is missing.app
-            print(json.dumps({'skipped': True}))
+            assert isinstance(invalid.splash, LoadingSplash)
+            assert invalid.splash.isVisible() and invalid.app is missing.app
+            assert not invalid.splash.grab().isNull()
+            invalid.close_splash()
+            print(json.dumps({'native': True}))
         """)
-        self.assertTrue(result["skipped"])
+        self.assertTrue(result["native"])
 
     def test_invalid_preferences_fall_back_to_defaults(self):
         result = self.run_isolated("""

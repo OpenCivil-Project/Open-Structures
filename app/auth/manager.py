@@ -79,8 +79,9 @@ class GoogleAuthManager:
         )
         self._store = SessionStore(path)
 
-    def login(self, parent=None) -> bool:
-        if self._load_saved_credentials():
+    def login(self, parent=None, *, restore_saved=True) -> bool:
+        """Sign in, optionally skipping the saved-session check done by startup."""
+        if restore_saved and self._load_saved_credentials():
             return True
         from .dialog import LoginDialog
 

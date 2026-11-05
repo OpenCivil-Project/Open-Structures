@@ -1,6 +1,10 @@
 import sys
 import os
 
+# Update the release version here. Window titles, splash and About dialog share it.
+APP_VERSION = "0.8.20"
+APP_TITLE = f"Open//Structures v{APP_VERSION}"
+
 if getattr(sys, 'frozen', False):
     root_dir = getattr(sys, '_MEIPASS', os.path.dirname(sys.executable))
     current_dir = root_dir
@@ -21,7 +25,7 @@ from app.startup import create_startup_context
 
 if __name__ == "__main__":
     from app.startup import run_startup
-    sys.exit(run_startup())
+    sys.exit(run_startup(app_version=APP_VERSION))
 
 _startup_context = None
 
@@ -34,8 +38,8 @@ import time
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QSize, QPointF
 from PyQt6.QtGui import QAction, QPixmap,QCursor, QVector3D, QColor, QIcon
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QVBoxLayout, QWidget, 
-                             QMessageBox, QFileDialog, QSplashScreen, QLabel, 
-                             QComboBox,QProgressBar, QProgressDialog, QSplitter, QSizePolicy, QFrame, QCheckBox, QApplication, QFileDialog, QScrollArea)
+                             QMessageBox, QFileDialog, QLabel,
+                             QComboBox, QProgressDialog, QSplitter, QSizePolicy, QFrame, QCheckBox, QApplication, QFileDialog, QScrollArea)
 from PyQt6.QtWidgets import QMenu
 from PyQt6.QtGui import QCursor
 from PyQt6.QtGui import QUndoStack  
@@ -75,52 +79,6 @@ def has_ltha_results(model):
         return False
     from app.dialogs.plot_function_dialog import has_ltha_results as check_results
     return check_results(model)
-
-class OpenStructureSplash(QSplashScreen):
-    def __init__(self, pixmap):
-        super().__init__(pixmap)
-        self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
-        
-        w = pixmap.width()
-        h = pixmap.height()
-        bar_height = 10 
-        
-        self.label_status = QLabel(self)
-        self.label_status.setGeometry(20, h - bar_height - 35, w - 40, 30) 
-        self.label_status.setText("Initializing...")
-        
-        self.label_status.setStyleSheet("""
-            QLabel {
-                color: #FFFFFF;
-                font-family: 'Segoe UI', sans-serif;
-                font-size: 14px; 
-                font-weight: 600;
-                background-color: transparent;
-            }
-        """)
-
-        self.progressBar = QProgressBar(self)
-        self.progressBar.setGeometry(0, h - bar_height, w, bar_height)
-        self.progressBar.setStyleSheet("""
-            QProgressBar {
-                border: none;
-                background-color: #1e1e1e;
-            }
-            QProgressBar::chunk {
-                background-color: #0078D7; 
-            }
-        """)
-        self.progressBar.setTextVisible(False) 
-        self.progressBar.setRange(0, 100)
-        self.progressBar.setValue(0)
-
-    def progress(self, value, message=None):
-        self.progressBar.setValue(value)
-        if message:
-            self.label_status.setText(message)
-                         
-        QApplication.processEvents()
-
 
 from PyQt6.QtCore import QObject, QEvent, QPropertyAnimation, QEasingCurve
 from PyQt6.QtWidgets import QDialog
@@ -284,8 +242,10 @@ _VIEW_SETTING_KEYS = (
 )
 
 class MainWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, startup_progress=None):
         super().__init__()
+        self._startup_progress = startup_progress
+        self._report_startup_progress("Restoring workspace preferences...")
         
         self.model = None 
         self._history_controller = ModelHistoryController(self)
@@ -337,7 +297,7 @@ class MainWindow(QMainWindow):
                 pass
         self._applied_graphics_settings = self.graphics_settings.copy()
         
-        self.setWindowTitle("Open//Structures v0.8.20")
+        self.setWindowTitle(APP_TITLE)
         self.resize(1200, 800)
 
                                                                   
@@ -388,6 +348,11 @@ class MainWindow(QMainWindow):
         self.init_ui()
         QApplication.instance().applicationStateChanged.connect(self._on_app_state_changed)
         self.set_interface_state(False)
+        self._startup_progress = None
+
+    def _report_startup_progress(self, message):
+        if self._startup_progress is not None:
+            self._startup_progress(message)
 
     def _get_command_palette(self):
         if self.cmd_palette is None:
@@ -430,6 +395,7 @@ class MainWindow(QMainWindow):
     def init_ui(self):
         """Organizes all UI components"""
 
+        self._report_startup_progress("Building menus and toolbars...")
         menubar = self.menuBar()
                                                                                 
         file_menu = menubar.addMenu("File")
@@ -941,6 +907,7 @@ class MainWindow(QMainWindow):
         self.draw_action_group.addAction(self.act_draw_link1)
         self.sidebar.addAction(self.act_draw_link1)
 
+        self._report_startup_progress("Creating 3D viewports...")
         self.central_widget = QWidget()
         self.setCentralWidget(self.central_widget)
         self.layout = QVBoxLayout(self.central_widget)
@@ -992,6 +959,7 @@ class MainWindow(QMainWindow):
         self.canvas.installEventFilter(self)
         self.canvas2.installEventFilter(self)
 
+        self._report_startup_progress("Preparing welcome screen and command terminal...")
         self._create_welcome_overlay()
         self.canvas_splitter.installEventFilter(self)
 
@@ -1262,6 +1230,13 @@ class MainWindow(QMainWindow):
         nav_help_action.triggered.connect(self.on_show_navigation_help)
         self.menu_help.addAction(nav_help_action)
         self.menu_help.addAction(update_action)
+        self.menu_help.addSeparator()
+        self.action_about = QAction(
+            qta.icon('fa5s.info-circle', color='#6c757d', disabled_color='#cccccc'),
+            "About Open//Structures...", self,
+        )
+        self.action_about.triggered.connect(self.on_about)
+        self.menu_help.addAction(self.action_about)
 
         self.canvas.signal_canvas_clicked.connect(self.handle_canvas_click) 
         self.canvas.signal_right_clicked.connect(self.handle_right_click) 
@@ -1281,6 +1256,7 @@ class MainWindow(QMainWindow):
         )
         self.canvas2.signal_mouse_moved.connect(self.on_mouse_moved)
 
+        self._report_startup_progress("Preparing model explorer and status bar...")
         self.model_tree = ModelTreeDock(self)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.model_tree)
         self.model_tree.selection_requested.connect(self._on_tree_selection_requested)
@@ -1882,7 +1858,7 @@ class MainWindow(QMainWindow):
             f"<div style='font-size: 26px; font-weight: 300; color: {COLORS['text_primary']}; letter-spacing: 1px;'>"
             f"Open<span style='font-weight: 700; color: #005A9E;'>//Structures</span></div>"
             f"<div style='font-size: 11px; color: {COLORS['text_secondary']}; margin-top: 4px; font-weight: 600; letter-spacing: 1px;'>"
-            f"STRUCTURAL ANALYSIS &amp; DESIGN PLATFORM</div>"
+            f"STRUCTURAL ANALYSIS PROGRAM</div>"
             f"<div style='margin-top: 24px; font-size: 13px; color: {COLORS['text_primary']};'>Status: Ready. No model loaded.</div>"
             f"<div style='margin-top: 12px; font-size: 12px; color: {COLORS['text_primary']};'>"
             f"<span style='color: #005A9E; font-family: Consolas, monospace; font-weight: 600;'>Ctrl+N</span> New Model "
@@ -5860,7 +5836,7 @@ class MainWindow(QMainWindow):
 
     def update_window_title(self):
         """Show the model's project name separately from its filename."""
-        title = "Open//Structures v0.8.20"
+        title = APP_TITLE
         if self.model:
             title += f" - {self.model.name}"
             path = getattr(self.model, 'file_path', None)
@@ -7382,6 +7358,15 @@ class MainWindow(QMainWindow):
             self._set_active_canvas(self.canvas)
             self.update_linked_planes()
             
+    def on_about(self):
+        """Show application details without loading them during startup."""
+        from app.dialogs.about_dialog import AboutDialog
+        dialog = AboutDialog(APP_VERSION, self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
     def on_check_updates(self):
         """Opens the Check for Updates dialog."""
         from app.dialogs.update_dialog import UpdateDialog
@@ -7668,14 +7653,22 @@ class MainWindow(QMainWindow):
 
         QTimer.singleShot(0, self._show_welcome_overlay_animated)
 
-        self.setWindowTitle("Open//Structures v0.8.20")
+        self.setWindowTitle(APP_TITLE)
         self.status.showMessage("Project closed. Ready.")     
 
 def main(startup=None, run_event_loop=True):
-    startup = startup or _startup_context or create_startup_context(check_ipc=True)
+    startup = startup or _startup_context or create_startup_context(
+        check_ipc=True, app_version=APP_VERSION,
+    )
     app = startup.app
+    app.setApplicationVersion(APP_VERSION)
+    startup.set_version(APP_VERSION)
     app_theme = startup.theme
 
+    # These imports also precede main() when a caller skips the bootstrap.
+    for step in ("libraries", "model", "graphics", "desktop"):
+        startup.finish_step(step)
+    startup.begin_step("theme", "Applying workspace appearance...")
     from app.ui.theme import set_global_theme
     set_global_theme(app)
 
@@ -7690,6 +7683,7 @@ def main(startup=None, run_event_loop=True):
     animator = GlobalDialogAnimator(app)
     app._dialog_animator = animator
     app.installEventFilter(animator)
+    startup.finish_step("theme")
 
     ipc = startup.ipc
     is_secondary = startup.is_secondary
@@ -7730,8 +7724,11 @@ def main(startup=None, run_event_loop=True):
 
     if is_secondary:
         from app.auth import GoogleAuthManager
-        auth_manager = GoogleAuthManager()
-        if not auth_manager.restore_session():
+        auth_manager = startup.auth_manager or GoogleAuthManager()
+        restored = startup.session_restored
+        if restored is None:
+            restored = auth_manager.restore_session()
+        if not restored:
             startup.close_splash()
             QMessageBox.warning(
                 None, "Session Expired",
@@ -7740,7 +7737,9 @@ def main(startup=None, run_event_loop=True):
             )
             return 0
 
-        window = MainWindow()
+        startup.begin_step("workspace", "Creating workspace...")
+        window = MainWindow(startup_progress=startup.set_status)
+        startup.finish_step("workspace")
         app._main_window = window
         window.auth_manager = auth_manager
         ipc.send_secondary_ready()
@@ -7803,23 +7802,41 @@ def main(startup=None, run_event_loop=True):
         return app.exec() if run_event_loop else None
     
 
-    window = MainWindow()
+    startup.begin_step("workspace", "Creating workspace...")
+    window = MainWindow(startup_progress=startup.set_status)
+    startup.finish_step("workspace")
     app._main_window = window
     ipc.raise_requested.connect(lambda: (window.showNormal(), window.raise_(), window.activateWindow()))
     
     def finish_startup():
         from app.auth import GoogleAuthManager
-        auth_manager = GoogleAuthManager()
-        if not auth_manager.login(parent=None):
-            startup.close_splash()
-            app.quit()
-            return
+        auth_manager = startup.auth_manager or GoogleAuthManager()
+        restored = startup.session_restored
+        if restored is None:
+            # Direct callers of main() do not pass through the background loader.
+            startup.begin_step("session", "Restoring saved session...")
+            restored = auth_manager.restore_session()
+            startup.finish_step("session")
+        if not restored:
+            # A modal login owns the screen while the workspace stays hidden.
+            # Closing the dialog must not quit Qt before we can show the window.
+            quit_on_last_window = app.quitOnLastWindowClosed()
+            app.setQuitOnLastWindowClosed(False)
+            startup.hide_splash()
+            try:
+                signed_in = auth_manager.login(parent=None, restore_saved=False)
+            finally:
+                app.setQuitOnLastWindowClosed(quit_on_last_window)
+            if not signed_in:
+                startup.close_splash()
+                app.quit()
+                return
+            startup.show_splash()
 
         window.auth_manager = auth_manager
 
+        startup.begin_step("project", "Preparing workspace for display...")
         window.showMaximized()
-        startup.close_splash()
-        window.activateWindow()
 
         def attach_user_widget():
             from app.auth import UserProfileWidget
@@ -7870,11 +7887,12 @@ def main(startup=None, run_event_loop=True):
 
             window.user_widget.logout_requested.connect(on_logout)
         
-        QTimer.singleShot(150, attach_user_widget)
+        attach_user_widget()
 
         if len(sys.argv) > 1:
             file_path = sys.argv[1]
             if os.path.exists(file_path) and file_path.endswith('.mf'):
+                startup.set_status(f"Opening {os.path.basename(file_path)}...")
                 try:
                     if window.model is None:
                         window.model = StructuralModel("Loaded Project")
@@ -7913,11 +7931,17 @@ def main(startup=None, run_event_loop=True):
                     window.set_interface_state(True)
                     window.update_window_title()
                     window._record_recent_project(file_path)
-                    QTimer.singleShot(100, window.model_tree.refresh)                                               
+                    window.model_tree.refresh()
                 except Exception as e:
+                    startup.hide_splash()
                     QMessageBox.critical(window, "Load Error", f"Failed to open file.\n{e}")
-    
-    # Bootstrap has already played the intro while importing desktop modules.
-    QTimer.singleShot(0, finish_startup)
+                    startup.show_splash()
+
+        startup.finish_step("project")
+        startup.finish(window)
+        window.activateWindow()
+
+    # Let Qt handle pending events before the final GUI-only startup work.
+    QTimer.singleShot(0, startup.guard(finish_startup))
     
     return app.exec() if run_event_loop else None

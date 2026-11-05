@@ -23,7 +23,7 @@ window = main.MainWindow()
 
 
 class StartupWindowTests(unittest.TestCase):
-    def run_window_script(self, source):
+    def run_window_script(self, source, setup=WINDOW_SETUP):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
             temporary = home / "tmp"
@@ -38,7 +38,7 @@ class StartupWindowTests(unittest.TestCase):
                 "TEMP": str(temporary), "TMP": str(temporary),
             })
             result = subprocess.run(
-                [sys.executable, "-B", "-c", WINDOW_SETUP + textwrap.dedent(source)],
+                [sys.executable, "-B", "-c", setup + textwrap.dedent(source)],
                 cwd=ROOT, env=env, capture_output=True, text=True, timeout=90,
             )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -115,6 +115,123 @@ class StartupWindowTests(unittest.TestCase):
             effect.setLoopCount.assert_called_once_with(-1)
             effect.setVolume.assert_called_once_with(0.5)
         """)
+
+    def test_window_reports_gui_construction_progress_only_during_startup(self):
+        self.run_window_script("""
+            from PyQt6.QtCore import QThread
+            reports = []
+            def report(message):
+                assert QThread.currentThread() == context.app.thread()
+                reports.append(message)
+            another = main.MainWindow(startup_progress=report)
+            assert len(reports) >= 3, reports
+            assert any('viewport' in message.lower() for message in reports), reports
+            assert another._startup_progress is None
+            assert another.canvas_splitter.count() == 2
+        """)
+
+    def test_main_handoff_waits_for_project_and_handles_sign_in_outcomes(self):
+        source = """
+            from types import SimpleNamespace
+            from unittest.mock import Mock, patch
+            from PyQt6.QtCore import QTimer
+            from PyQt6.QtWidgets import QWidget, QMessageBox
+            from app import auth as auth_module
+            mode = MODE
+            state = {'login_calls': 0, 'restores': 0, 'finished': False,
+                     'loaded': False, 'profile': False, 'tree': False, 'errors': []}
+            app = context.app
+            original_quit_setting = app.quitOnLastWindowClosed()
+            context.ipc = Mock()
+            context.session_restored = mode == 'restored'
+            context.finish_step('session')
+            class PreparedAuth:
+                def restore_session(self):
+                    state['restores'] += 1
+                    raise AssertionError('Prepared session must not be restored on GUI thread')
+                def login(self, parent=None, *, restore_saved=True):
+                    state['login_calls'] += 1
+                    assert parent is None and restore_saved is False
+                    assert context.splash is not None and not context.splash.isVisible()
+                    assert app.quitOnLastWindowClosed() is False
+                    if mode == 'error':
+                        raise RuntimeError('sign-in setup failed')
+                    return mode != 'cancel'
+            context.auth_manager = PreparedAuth()
+            class FakeModel:
+                def __init__(self, name):
+                    self.graphics_settings = {}
+                def load_from_file(self, path):
+                    assert context.splash is not None and context.splash.isVisible()
+                    assert state['profile']
+                    state['loaded'] = True
+            class FakeWindow(QWidget):
+                def __init__(self, startup_progress=None):
+                    super().__init__()
+                    assert callable(startup_progress)
+                    startup_progress('Building test workspace')
+                    self.model = None
+                    self.undo_stack = Mock()
+                    self.terminal_panel = Mock()
+                    self.canvas = Mock()
+                    self.status = Mock()
+                    self.model_tree = SimpleNamespace(refresh=self.refresh_tree)
+                    self.graphics_settings = {}
+                    for name in ('draw_both_canvases', 'update_yield_lines',
+                                 'set_interface_state', 'update_window_title',
+                                 '_record_recent_project'):
+                        setattr(self, name, Mock())
+                def refresh_tree(self):
+                    assert context.splash is not None and context.splash.isVisible()
+                    assert state['loaded']
+                    state['tree'] = True
+            def create_profile(manager, parent):
+                assert manager is context.auth_manager
+                assert context.splash is not None and context.splash.isVisible()
+                state['profile'] = True
+                return Mock()
+            real_finish = context.finish
+            def finish(window):
+                assert state['loaded'] and state['tree'] and state['profile']
+                assert context.splash.completed_steps == context.splash.total_steps
+                real_finish(window)
+                state['finished'] = window.isVisible() and context.splash is None
+                QTimer.singleShot(0, app.quit)
+            context.finish = finish
+            project = Path.home() / 'startup-test.mf'
+            project.write_bytes(b'handled by FakeModel')
+            def show_error(parent, title, message):
+                state['errors'].append(message)
+                return QMessageBox.StandardButton.Ok
+            with patch.object(main, 'MainWindow', FakeWindow), \
+                 patch.object(main, 'StructuralModel', FakeModel), \
+                 patch.object(auth_module, 'UserProfileWidget', create_profile), \
+                 patch.object(QMessageBox, 'critical', show_error), \
+                 patch.object(sys, 'argv', ['OpenStructures', str(project)]):
+                assert main.main(startup=context, run_event_loop=False) is None
+                QTimer.singleShot(8000, lambda: app.exit(99))
+                code = app.exec()
+            assert code == (1 if mode == 'error' else 0), (code, state)
+            assert state['restores'] == 0
+            assert state['login_calls'] == (0 if mode == 'restored' else 1)
+            assert app.quitOnLastWindowClosed() == original_quit_setting
+            assert context.splash is None
+            if mode in ('restored', 'sign_in'):
+                assert state['finished'] and state['loaded'] and not state['errors'], state
+            else:
+                assert not state['finished'] and not state['loaded'] and not state['profile'], state
+                assert not app._main_window.isVisible()
+                if mode == 'error':
+                    assert len(state['errors']) == 1
+                    assert 'sign-in setup failed' in state['errors'][0]
+                else:
+                    assert not state['errors']
+        """
+        setup = WINDOW_SETUP.replace('show_splash=False', 'show_splash=True').replace(
+            'window = main.MainWindow()', '')
+        for mode in ('restored', 'sign_in', 'cancel', 'error'):
+            with self.subTest(mode=mode):
+                self.run_window_script(source.replace('MODE', repr(mode)), setup=setup)
 
 
 if __name__ == "__main__":

@@ -223,6 +223,26 @@ class AuthManagerTests(unittest.TestCase):
         self.assertIsNone(self.manager.session)
         self.assertNotIn("session", self.store.save.call_args.args[0])
 
+    def test_login_after_startup_session_check_does_not_restore_again(self):
+        self.cache()
+        dialog = Mock(user_info=self.guest, remember_me=False)
+        dialog.exec.return_value = 1
+        with patch.object(self.dialog_module, "LoginDialog", return_value=dialog):
+            self.assertTrue(self.manager.login(restore_saved=False))
+        self.store.load.assert_not_called()
+        self.client.lookup.assert_not_called()
+        self.client.refresh.assert_not_called()
+        self.assertEqual(self.manager.user_info, self.guest)
+
+    def test_login_after_startup_session_check_can_be_cancelled(self):
+        dialog = Mock()
+        dialog.exec.return_value = 0
+        with patch.object(self.dialog_module, "LoginDialog", return_value=dialog):
+            self.assertFalse(self.manager.login(restore_saved=False))
+        self.store.load.assert_not_called()
+        self.store.save.assert_not_called()
+        self.assertIsNone(self.manager.user_info)
+
     def test_logout_clears_local_secrets_and_legacy_cache(self):
         self.cache()
         self.assertTrue(self.manager.restore_session())

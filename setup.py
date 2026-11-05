@@ -18,7 +18,7 @@ setup(
     entry_points={
         'console_scripts': [
             'opencivil=core.cli:start_terminal',
-            'opencivil_gui=app.main:main',  
+            'opencivil_gui=app.startup:run_startup',
         ],
     },
 )
