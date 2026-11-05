@@ -12,6 +12,8 @@ setup(
         "PyQt6", 
         "requests",
         "cryptography",
+        "openseespy==3.8.0.0",
+        'openseespywin==3.8.0.0; sys_platform == "win32"',
     ],
     entry_points={
         'console_scripts': [

@@ -5,11 +5,50 @@ an auth directory. Firebase Admin and migration utilities are release-excluded.
 """
 
 from pathlib import Path
+import importlib
+import os
+import sys
+
+# DLL discovery must not capture another application's libraries from PATH.
+# For example Poppler's ICU78 shadows the Windows ICU used by Qt6Core.
+# This changes only the build process, not the user's persistent environment.
+if sys.platform == "win32":
+    windows_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+    windows_build_paths = [
+        Path(sys.executable).parent,
+        Path(sys.prefix) / "Scripts",
+        Path(sys.base_prefix),
+        Path(sys.base_prefix) / "DLLs",
+        windows_root / "System32",
+        windows_root,
+    ]
+    os.environ["PATH"] = os.pathsep.join(dict.fromkeys(map(str, windows_build_paths)))
+
 from PyInstaller.utils.hooks import collect_all, collect_dynamic_libs
 
 
 ROOT = Path(SPECPATH)
 APP = ROOT / "app"
+
+# Analysis only warns about unavailable imports. Load the native solver before
+# building so a missing package or incompatible Python/DLL cannot ship silently.
+try:
+    opensees = importlib.import_module("openseespy.opensees")
+    opensees.version()
+except (ImportError, OSError, RuntimeError) as exc:
+    raise RuntimeError(
+        f"OpenSees cannot load in the build interpreter {sys.executable}. "
+        "On Windows use 64-bit Python 3.12 for OpenSees 3.8. "
+        f'Install dependencies with "{sys.executable}" -m pip install -r requirements.txt '
+        "and verify import openseespy.opensees before building."
+    ) from exc
+
+opensees_backend = {
+    "win32": "openseespywin",
+    "linux": "openseespylinux",
+    "darwin": "openseespymac",
+}[sys.platform]
+
 EXCLUDED_LOCAL = {
     "app.auth.db",
     "app.auth.email_service",
@@ -78,7 +117,8 @@ for solver in ("linear_static", "RSA", "modal", "LTHA", "solid_elements", "buckl
     hiddenimports.extend(local_modules(ROOT / "core" / "solver" / solver, solver))
 
 binaries = []
-for package in ("pyqtgraph", "qtawesome", "gmsh", "meshio", "numba"):
+for package in ("pyqtgraph", "qtawesome", "gmsh", "meshio", "numba",
+                "openseespy", opensees_backend):
     package_data, package_binaries, package_imports = collect_all(package)
     datas.extend(package_data)
     binaries.extend(package_binaries)

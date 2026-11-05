@@ -13,7 +13,6 @@ from typing import Any, Dict, Optional
 from PyQt6.QtWidgets import QDialog
 
 from .config import FirebaseAuthConfig
-from .dialog import LoginDialog
 from .firebase_client import FirebaseClient, FirebaseAuthError
 from .session_store import SessionStore, SessionStoreError
 
@@ -83,6 +82,8 @@ class GoogleAuthManager:
     def login(self, parent=None) -> bool:
         if self._load_saved_credentials():
             return True
+        from .dialog import LoginDialog
+
         dialog = LoginDialog(parent)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return False

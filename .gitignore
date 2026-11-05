@@ -21,7 +21,6 @@ Example_Project/SapTest/tesss_results.json
 .env
 *.env
 
-installer.txt
 __pycache__/
 *.py[cod]
 *.pyo
@@ -69,7 +68,6 @@ Example_Project/Example_File.mf
 !app/runtime_hook.py
 !encrypt_secrets.py
 !app/auth/encrypt_secrets.py
-!installer.txt
 .venv-build/
 build-requirements.lock.txt
 
@@ -85,3 +83,8 @@ firebase-admin*.json
 *.key
 firebase-debug.log
 .firebase/
+_internal/
+build/
+dist/
+*.npz
+*.sqlite3

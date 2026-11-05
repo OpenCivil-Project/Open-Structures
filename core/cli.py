@@ -8,7 +8,6 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 from core.model import StructuralModel
 from core.properties import (Material, RectangularSection, ISection, GeneralSection,
                              CircularSection, PipeSection, TubeSection, TrapezoidalSection)
-from core.solver.linear_static.main_engine import run_linear_static_analysis
 
 class CLIDispatcher:
     """

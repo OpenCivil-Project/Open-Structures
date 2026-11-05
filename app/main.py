@@ -1,12 +1,33 @@
-                                                                                   
+import sys
+import os
+
+if getattr(sys, 'frozen', False):
+    root_dir = getattr(sys, '_MEIPASS', os.path.dirname(sys.executable))
+    current_dir = root_dir
+else:
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    root_dir = os.path.dirname(current_dir)
+if root_dir not in sys.path:
+    sys.path.append(root_dir)
+
+if "--run-solver" in sys.argv:                                                                 
+    import OpenGL
+    OpenGL.ERROR_CHECKING = False
+    OpenGL.ERROR_LOGGING = False
+    from app.solver_process import main as _solver_main
+    sys.exit(_solver_main(sys.argv))
+
+from app.startup import create_startup_context
+
+if __name__ == "__main__":
+    from app.startup import run_startup
+    sys.exit(run_startup())
+
+_startup_context = None
+
 import OpenGL
 OpenGL.ERROR_CHECKING = False
 OpenGL.ERROR_LOGGING = False
-import sys
-if "--run-solver" in sys.argv:                                                                 
-    from app.solver_process import main as _solver_main
-    sys.exit(_solver_main(sys.argv))
-import os
 import math
 import ctypes
 import time
@@ -27,73 +48,33 @@ class CmdAnalysisOptionsChanged(QUndoCommand):
     def undo(self): pass
     def redo(self): pass
 
-from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput, QMediaDevices, QSoundEffect
-from PyQt6.QtCore import QUrl
-from PyQt6.QtMultimediaWidgets import QVideoWidget  
-from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput
-from PyQt6.QtCore import QUrl, pyqtSignal
 import qtawesome as qta
 from PyQt6.QtGui import QAction, QPixmap, QCursor, QVector3D, QColor, QIcon, QPainter, QFont
 from PyQt6.QtGui import QActionGroup
 import pyqtgraph.opengl as gl
 from PyQt6.QtWidgets import QWidgetAction, QHBoxLayout
 
-if getattr(sys, 'frozen', False):
-
-    if hasattr(sys, '_MEIPASS'):
-        root_dir = sys._MEIPASS
-    else:
-        root_dir = os.path.dirname(sys.executable)
-
-    current_dir = root_dir 
-else:
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-    root_dir = os.path.dirname(current_dir)
-
-sys.path.append(root_dir)
-
-from app.commands import CmdDrawFrame, CmdDeleteSelection, CmdReplicate, CmdAssignInsertion, CmdDrawAreaElement, CmdDivideFrame, CmdJoinFrames
+from app.commands import CmdDrawFrame, CmdDeleteSelection, CmdReplicate, CmdDrawAreaElement, CmdDivideFrame, CmdJoinFrames
 from core.model_tree import ModelTreeDock
 from core.model import StructuralModel, LoadCase
 from app.canvas import MCanvas3D
-from app.dialogs.material_dialog import MaterialManagerDialog
-from app.dialogs.draw_dialog import DrawFrameDialog
-from app.dialogs.load_pattern_dialog import LoadPatternDialog
-from app.dialogs.draw_cross_brace_dialog import DrawCrossBraceDialog
-from app.dialogs.draw_quick_area_dialog import DrawQuickAreaDialog
-from app.dialogs.draw_beam_column_dialog import DrawBeamColumnDialog
-from app.dialogs.view_options_dialog import ViewOptionsDialog
-from app.dialogs.graphics_dialog import GraphicsOptionsDialog
 from graphic.mouse_crosshair import (CROSSHAIR_DEFAULTS, CROSSHAIR_KEYS as _CROSSHAIR_KEYS,
                                      save_crosshair_prefs)
 from core.units import unit_registry, UNIT_SYSTEMS
-from core.model_s2k import export_sap2000
-from app.dialogs.assign_frame_point_load_dialog import AssignFramePointLoadDialog
-from app.dialogs.assign_frame_hinge_dialog import AssignFrameHingeDialog
-from app.dialogs.analysis_dialog import AnalysisDialog
-from app.solver_worker import SolverWorker
-from app.solver_runner import SolverProcessRunner
-from app.dialogs.deformed_shape_dialog import DeformedShapeDialog
-from app.dialogs.mass_source_dialog import MassSourceManagerDialog
-from app.auth import GoogleAuthManager, UserProfileWidget
-from app.dialogs.time_history_manager import TimeHistoryManagerDialog
-from app.dialogs.solid_analysis_dialog import SolidAnalysisDialog
-from app.dialogs.update_dialog import UpdateDialog
 from core.terminal_panel import TerminalPanel
-from app.ipc import IPCManager
-from app.dialogs.analysis_progress_dialog import AnalysisProgressDialog
-from app.dialogs.area_mesh_dialog import AreaMeshDialog
 from release_notes import RELEASE_NOTES, NOTICES
-from app.dialogs.display_reactions_dialog import DisplayReactionsDialog
-from app.dialogs.model_io_dialog import ModelIODialog, LAUNCH_ON_ANALYSIS
-from app.dialogs.plot_function_dialog import PlotFunctionDisplayDialog, has_ltha_results
-from app.dialogs.pushover_curve_dialog import PushoverCurveDialog
-from app.dialogs.hinge_results_dialog import HingeResultsDialog
 from core.mesh import Node, FrameElement, AreaElement, CableObject
 from core.io_manager import RecentProjectsManager
 from app.ui.recent_projects import RecentProjectsPanel
 from core.model_history import atomic_save_model
 from app.model_history_controller import ModelHistoryController
+
+
+def has_ltha_results(model):
+    if model is None:
+        return False
+    from app.dialogs.plot_function_dialog import has_ltha_results as check_results
+    return check_results(model)
 
 class OpenStructureSplash(QSplashScreen):
     def __init__(self, pixmap):
@@ -140,62 +121,6 @@ class OpenStructureSplash(QSplashScreen):
                          
         QApplication.processEvents()
 
-class VideoSplash(QWidget):
-    finished = pyqtSignal()
-
-    def __init__(self, video_path):
-        super().__init__()
-        self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
-        self.resize(800, 450) 
-        self.center_on_screen()
-
-        self.video_widget = QVideoWidget(self)
-                                                                                    
-        self.player = QMediaPlayer(self)
-        self.audio_output = QAudioOutput(self)
-
-        self.player.setVideoOutput(self.video_widget)
-        self.player.setAudioOutput(self.audio_output)
-        
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.video_widget)
-
-        self.player.setSource(QUrl.fromLocalFile(video_path))
-        self.audio_output.setVolume(0.7)
-
-        self.player.mediaStatusChanged.connect(self.on_media_status_changed)
-        self.player.errorOccurred.connect(self.finished.emit)
-
-    def start(self):
-        self.player.setPlaybackRate(2.05817)
-        self.player.play()
-
-    def cleanup_player(self):
-        """Aggressively tears down FFmpeg to prevent ghost processes."""
-        if hasattr(self, 'player') and self.player is not None:
-            self.player.stop()
-            self.player.setSource(QUrl()) 
-                                                                        
-            self.player.setVideoOutput(None) 
-            self.player.setAudioOutput(None)
-            self.player.deleteLater()
-            self.player = None
-            
-        if hasattr(self, 'audio_output') and self.audio_output is not None:
-            self.audio_output.deleteLater()
-            self.audio_output = None
-
-    def on_media_status_changed(self, status):
-        if status == QMediaPlayer.MediaStatus.EndOfMedia:
-            self.cleanup_player()
-            self.finished.emit()
-
-    def center_on_screen(self):
-        qr = self.frameGeometry()
-        cp = QApplication.primaryScreen().availableGeometry().center()
-        qr.moveCenter(cp)
-        self.move(qr.topLeft())
 
 from PyQt6.QtCore import QObject, QEvent, QPropertyAnimation, QEasingCurve
 from PyQt6.QtWidgets import QDialog
@@ -412,10 +337,9 @@ class MainWindow(QMainWindow):
                 pass
         self._applied_graphics_settings = self.graphics_settings.copy()
         
-        self.setWindowTitle("Open//Structures v0.8.10")
+        self.setWindowTitle("Open//Structures v0.8.20")
         self.resize(1200, 800)
 
-        apply_windows_titlebar_theme(self)
                                                                   
         icon_path = os.path.join(root_dir, "app", "graphic", "logo.png")
         
@@ -450,18 +374,6 @@ class MainWindow(QMainWindow):
         self.replicate_dialog = None
         self.divide_frame_dialog = None
 
-        self.sound_effect = QSoundEffect()
-        
-        self.sound_effect.setLoopCount(QSoundEffect.Loop.Infinite.value) 
-        
-        self.sound_effect.setVolume(0.5) 
-
-        sound_path = os.path.join(root_dir, "app", "graphic", "animation_loop.wav")
-        if os.path.exists(sound_path):
-            self.sound_effect.setSource(QUrl.fromLocalFile(sound_path))
-        else:
-            print(f"Warning: Sound file not found at {sound_path}")
-
         self.draw_area_mode_active = False
         self.draw_area_dialog = None
         self._current_area_nodes = []
@@ -471,12 +383,29 @@ class MainWindow(QMainWindow):
         self.draw_link2_dialog = None
         self.draw_link1_dialog = None
         
-        from app.ui.command_palette import CommandPalette
-        self.cmd_palette = CommandPalette(self)
+        self.cmd_palette = None
                                      
         self.init_ui()
         QApplication.instance().applicationStateChanged.connect(self._on_app_state_changed)
         self.set_interface_state(False)
+
+    def _get_command_palette(self):
+        if self.cmd_palette is None:
+            from app.ui.command_palette import CommandPalette
+            self.cmd_palette = CommandPalette(self)
+        return self.cmd_palette
+
+    def _animation_sound(self):
+        if not hasattr(self, 'sound_effect'):
+            from PyQt6.QtCore import QUrl
+            from PyQt6.QtMultimedia import QSoundEffect
+            self.sound_effect = QSoundEffect(self)
+            self.sound_effect.setLoopCount(QSoundEffect.Loop.Infinite.value)
+            self.sound_effect.setVolume(0.5)
+            sound_path = os.path.join(root_dir, "app", "graphic", "animation_loop.wav")
+            if os.path.exists(sound_path):
+                self.sound_effect.setSource(QUrl.fromLocalFile(sound_path))
+        return self.sound_effect
     
     def _menu_item(self, menu, icon_name, text, slot):
         """One-line replacement for the QAction + connect + addAction boilerplate."""
@@ -516,7 +445,6 @@ class MainWindow(QMainWindow):
         file_menu.addAction(open_action)
         
         self.recent_projects_menu = file_menu.addMenu(qta.icon('fa5s.clock', color='#6c757d', disabled_color='#cccccc'), "Recent Projects")
-        self._build_recent_projects_menu()
         self.recent_projects_menu.aboutToShow.connect(self._build_recent_projects_menu)
 
         file_menu.addSeparator()
@@ -1065,6 +993,7 @@ class MainWindow(QMainWindow):
         self.canvas2.installEventFilter(self)
 
         self._create_welcome_overlay()
+        self.canvas_splitter.installEventFilter(self)
 
         self.terminal_panel = TerminalPanel(
             model=None,
@@ -1927,7 +1856,9 @@ class MainWindow(QMainWindow):
         from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve
         from app.ui.theme import COLORS                                    
 
-        self.welcome_overlay = QWidget(self.canvas_splitter)
+        # A direct QSplitter child becomes a third pane and repeatedly relayouts
+        # the large notes document. Keep the welcome card as a floating overlay.
+        self.welcome_overlay = QWidget(self.central_widget)
         self.welcome_overlay.setObjectName("welcome_overlay_root")
         
         self.welcome_overlay.setStyleSheet(f"""
@@ -1993,81 +1924,15 @@ class MainWindow(QMainWindow):
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; }}
         """)
 
+        from app.ui.release_notes_html import build_release_notes_html
         notes_container = QWidget()
         notes_container.setObjectName("notes_container")
         notes_layout = QVBoxLayout(notes_container)
         notes_layout.setContentsMargins(0, 0, 16, 0)
-        notes_layout.setSpacing(0)
-
-        if NOTICES:
-            notice_box = QWidget()
-            notice_box.setObjectName("notice_box")                       
-            
-            notice_box.setStyleSheet(f"""
-                #notice_box {{
-                background-color: {COLORS['bg_table_alt']};
-                border-left: 3px solid #005A9E;
-                border-radius: 3px;
-            }}
-            """)
-            
-            notice_layout = QVBoxLayout(notice_box)
-            notice_layout.setContentsMargins(12, 12, 12, 12)
-            notice_layout.setSpacing(6)
-
-            for title, detail in NOTICES:
-                title_lbl = QLabel(
-                    f"<span style='font-family: \"Segoe UI\"; font-size: 12px; font-weight: 700; color: #005A9E;'>"
-                    f"NOTICE: {title}</span>"
-                )
-                title_lbl.setTextFormat(Qt.TextFormat.RichText)
-                notice_layout.addWidget(title_lbl)
-
-                detail_lbl = QLabel(
-                    f"<span style='font-family: \"Segoe UI\"; font-size: 12px; color: {COLORS['text_primary']};'>{detail}</span>"
-                )
-                detail_lbl.setTextFormat(Qt.TextFormat.RichText)
-                detail_lbl.setWordWrap(True)
-                notice_layout.addWidget(detail_lbl)
-
-            notes_layout.addWidget(notice_box)
-            notes_layout.addSpacing(16)
-
-        TAG_STYLES = {
-            "new": (f"color: #005A9E; font-family: Consolas, monospace; font-weight: bold;", "[+] NEW "),
-            "fix": (f"color: {COLORS['text_secondary']}; font-family: Consolas, monospace; font-weight: bold;", "[~] FIX "),
-            "impr": (f"color: {COLORS['text_secondary']}; font-family: Consolas, monospace; font-weight: bold;", "[•] IMPR"),
-        }
-
-        for i, release in enumerate(RELEASE_NOTES):
-            ver_lbl = QLabel(
-                f"<span style='font-family: Consolas, monospace; font-weight: 700; font-size: 13px; color: #005A9E;'>"
-                f"v{release['version']}</span>"
-                f"&nbsp;&nbsp;<span style='font-family: Consolas, monospace; font-size: 11px; color: {COLORS['text_secondary']};'>"
-                f"{release['date']}</span>"
-            )
-            ver_lbl.setTextFormat(Qt.TextFormat.RichText)
-            ver_lbl.setContentsMargins(0, 8 if i > 0 else 0, 0, 6)
-            notes_layout.addWidget(ver_lbl)
-
-            for tag, text in release["items"]:
-                tag_style, tag_text = TAG_STYLES.get(tag, TAG_STYLES["impr"])
-                item_lbl = QLabel(
-                    f"<span style='font-size: 12px;'>"
-                    f"<span style='{tag_style}'>{tag_text}</span>"
-                    f"&nbsp;&nbsp;<span style='font-family: \"Segoe UI\"; color: {COLORS['text_primary']};'>{text}</span></span>"
-                )
-                item_lbl.setTextFormat(Qt.TextFormat.RichText)
-                item_lbl.setWordWrap(True)
-                item_lbl.setContentsMargins(0, 2, 0, 2)
-                notes_layout.addWidget(item_lbl)
-
-            if i < len(RELEASE_NOTES) - 1:
-                div = QFrame()
-                div.setFrameShape(QFrame.Shape.HLine)
-                div.setStyleSheet(f"background-color: {COLORS['border']}; max-height: 1px; margin-top: 12px; margin-bottom: 8px;")
-                notes_layout.addWidget(div)
-
+        notes = QLabel(build_release_notes_html(NOTICES, RELEASE_NOTES, COLORS))
+        notes.setTextFormat(Qt.TextFormat.RichText)
+        notes.setWordWrap(True)
+        notes_layout.addWidget(notes)
         notes_layout.addStretch()
         scroll.setWidget(notes_container)
         root_layout.addWidget(scroll, 1)
@@ -2091,8 +1956,10 @@ class MainWindow(QMainWindow):
         splitter = self.canvas_splitter
         sw = splitter.width()
         sh = splitter.height()
-        sx = splitter.pos().x()
-        sy = splitter.pos().y()
+        from PyQt6.QtCore import QPoint
+        origin = splitter.mapTo(self.welcome_overlay.parentWidget(), QPoint(0, 0))
+        sx = origin.x()
+        sy = origin.y()
 
         right_x = sx + sw // 2
         right_w = sw - sw // 2
@@ -2510,6 +2377,7 @@ class MainWindow(QMainWindow):
                 self.model_tree.refresh()
 
     def on_save_model(self):
+        from app.dialogs.model_io_dialog import ModelIODialog
         if not self.model:
             return False
     
@@ -2598,6 +2466,8 @@ class MainWindow(QMainWindow):
             return False
 
     def on_export_sap2000(self):
+        from app.dialogs.model_io_dialog import ModelIODialog
+        from core.model_s2k import export_sap2000
         if not self.model:
             return False
 
@@ -2660,6 +2530,7 @@ class MainWindow(QMainWindow):
 
     def on_open_model(self, filepath=False):
                                 
+        from app.dialogs.model_io_dialog import ModelIODialog
         if not self._check_unsaved_changes():
             return 
             
@@ -2778,6 +2649,7 @@ class MainWindow(QMainWindow):
                 self.undo_stack.push(CmdAnalysisOptionsChanged())
 
     def on_define_materials(self):
+        from app.dialogs.material_dialog import MaterialManagerDialog
         if not self.model: return
         dialog = MaterialManagerDialog(self.model, self)
         dialog.exec()
@@ -2820,6 +2692,7 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     def on_define_load_patterns(self):
+        from app.dialogs.load_pattern_dialog import LoadPatternDialog
         if not self.model: return
         dialog = LoadPatternDialog(self.model, self)
         dialog.exec()
@@ -3009,9 +2882,9 @@ class MainWindow(QMainWindow):
         
         if getattr(self, 'cad_mode_cb', None) and self.cad_mode_cb.isChecked() and not has_modifiers:
             text = event.text()
-            if text and text.isprintable() and not self.cmd_palette.isVisible():
+            if text and text.isprintable() and (self.cmd_palette is None or not self.cmd_palette.isVisible()):
                 if event.key() not in (Qt.Key.Key_Escape, Qt.Key.Key_Space):
-                    self.cmd_palette.spawn(text, QCursor.pos())
+                    self._get_command_palette().spawn(text, QCursor.pos())
                     return
                                            
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
@@ -3131,6 +3004,7 @@ class MainWindow(QMainWindow):
             self.status.showMessage("Cross Brace placed. Click another cell or Esc to exit.")
 
     def on_draw_quick_area(self):
+        from app.dialogs.draw_quick_area_dialog import DrawQuickAreaDialog
         if not self.model:
             return
         if getattr(self, 'is_locked', False):
@@ -4347,6 +4221,7 @@ class MainWindow(QMainWindow):
             self._desel_by_sec_dlg.raise_() 
 
     def on_view_options(self):
+        from app.dialogs.view_options_dialog import ViewOptionsDialog
         if not hasattr(self, '_view_options_dialog') or self._view_options_dialog is None:
             self._view_options_dialog = ViewOptionsDialog(self)
             self._view_options_dialog.finished.connect(
@@ -4440,6 +4315,7 @@ class MainWindow(QMainWindow):
         self.draw_both_canvases()
             
     def on_draw_frame(self):
+        from app.dialogs.draw_dialog import DrawFrameDialog
         if self.quick_area_mode_active:
             self.on_quick_area_finished()
         if not self.model.sections:
@@ -4473,6 +4349,7 @@ class MainWindow(QMainWindow):
             self.act_select.setChecked(True)
 
     def on_draw_cross_brace(self):
+        from app.dialogs.draw_cross_brace_dialog import DrawCrossBraceDialog
         if self.quick_area_mode_active:
             self.on_quick_area_finished()
         if not self.model.sections:
@@ -4505,6 +4382,7 @@ class MainWindow(QMainWindow):
             self.act_select.setChecked(True)
 
     def on_draw_beam_column(self):
+        from app.dialogs.draw_beam_column_dialog import DrawBeamColumnDialog
         if self.quick_area_mode_active:
             self.on_quick_area_finished()
         if not self.model.sections:
@@ -4745,6 +4623,7 @@ class MainWindow(QMainWindow):
 
     def on_assign_frame_point_load(self):
         """Opens the Point Load Assignment Dialog"""
+        from app.dialogs.assign_frame_point_load_dialog import AssignFramePointLoadDialog
                                                                           
         if not hasattr(self, 'point_load_dlg') or not self.point_load_dlg.isVisible():
             self.point_load_dlg = AssignFramePointLoadDialog(self)
@@ -4754,6 +4633,7 @@ class MainWindow(QMainWindow):
 
     def on_assign_frame_hinge(self):
         """Opens the Assign Frame Hinges Dialog"""
+        from app.dialogs.assign_frame_hinge_dialog import AssignFrameHingeDialog
         if not hasattr(self, 'frame_hinge_dlg') or not self.frame_hinge_dlg.isVisible():
             self.frame_hinge_dlg = AssignFrameHingeDialog(self)
             self.frame_hinge_dlg.show()
@@ -4762,6 +4642,7 @@ class MainWindow(QMainWindow):
 
     def on_graphics_options(self):
         """Opens the new Graphics Dialog."""
+        from app.dialogs.graphics_dialog import GraphicsOptionsDialog
                                                       
         dlg = GraphicsOptionsDialog(self, self.graphics_settings)
         dlg.show()
@@ -4904,6 +4785,7 @@ class MainWindow(QMainWindow):
 
     def on_precision_pointer_settings(self):
         """Opens Graphics Preferences directly on the Crosshair tab."""
+        from app.dialogs.graphics_dialog import GraphicsOptionsDialog
         dlg = GraphicsOptionsDialog(self, self.graphics_settings)
         dlg.select_tab("Crosshair")
         dlg.show()
@@ -4924,6 +4806,7 @@ class MainWindow(QMainWindow):
 
     def on_run_analysis_dialog(self):
         """Opens the setup dialog."""
+        from app.dialogs.analysis_dialog import AnalysisDialog
         if not self.model:
             return
 
@@ -5034,6 +4917,8 @@ class MainWindow(QMainWindow):
 
     def _proceed_with_analysis(self, case_name, show_log=True):
         """Actual save + solver launch. Only called once slab loads are guaranteed complete."""
+        from app.dialogs.analysis_progress_dialog import AnalysisProgressDialog
+        from app.solver_runner import SolverProcessRunner
         self.solver_input_path = self.model.file_path
 
         c_type = "Linear Static"
@@ -5220,6 +5105,7 @@ class MainWindow(QMainWindow):
         Buckling requires a prior Linear Static run — it reads element forces
         from _results.json and transformation matrices from _matrices.json.
         """
+        from app.dialogs.analysis_progress_dialog import AnalysisProgressDialog
         import json
         from PyQt6.QtCore import QThread, pyqtSignal as _Signal
 
@@ -5566,6 +5452,7 @@ class MainWindow(QMainWindow):
         self.forces_dialog.show()
 
     def on_display_joint_reactions(self):
+        from app.dialogs.display_reactions_dialog import DisplayReactionsDialog
         import glob
         import os
         
@@ -5973,7 +5860,7 @@ class MainWindow(QMainWindow):
 
     def update_window_title(self):
         """Show the model's project name separately from its filename."""
-        title = "Open//Structures v0.8.10"
+        title = "Open//Structures v0.8.20"
         if self.model:
             title += f" - {self.model.name}"
             path = getattr(self.model, 'file_path', None)
@@ -6008,6 +5895,7 @@ class MainWindow(QMainWindow):
 
     def on_display_plot_functions(self):
         """Opens the Plot Function Trace Display dialog."""
+        from app.dialogs.plot_function_dialog import PlotFunctionDisplayDialog
         if not self.model or not has_ltha_results(self.model):
             QMessageBox.warning(self, "No Multi-Step Results", "Run a Linear Time History or Nonlinear Static analysis first.")
             return
@@ -6096,6 +5984,7 @@ class MainWindow(QMainWindow):
             self._pushover_dlg.deleteLater()
             self._pushover_dlg = None
 
+        from app.dialogs.pushover_curve_dialog import PushoverCurveDialog
         self._pushover_dlg = PushoverCurveDialog(
             parent=self,
             base_name=base_name,
@@ -6235,6 +6124,7 @@ class MainWindow(QMainWindow):
             else:
                 self._hinge_results_dlg.deleteLater()
 
+        from app.dialogs.hinge_results_dialog import HingeResultsDialog
         dlg = HingeResultsDialog(
             parent=self,
             model=self.model,
@@ -6269,6 +6159,7 @@ class MainWindow(QMainWindow):
 
     def on_view_deformed_shape(self):
         """Opens the Deformed Shape Control Dialog."""
+        from app.dialogs.deformed_shape_dialog import DeformedShapeDialog
         if not self.model or not self.model.has_results:
             QMessageBox.warning(self, "No Results", "Please run the analysis first.")
             return
@@ -6430,8 +6321,10 @@ class MainWindow(QMainWindow):
                 self.active_canvas.animation_manager.start_animation(update_progress)
                 progress.close()
 
-                if play_sound and self.sound_effect.source().isValid():
-                    self.sound_effect.play()
+                if play_sound:
+                    sound = self._animation_sound()
+                    if sound.source().isValid():
+                        sound.play()
 
             self.status.showMessage("Animation Running...")
         else:   
@@ -6449,7 +6342,7 @@ class MainWindow(QMainWindow):
                     self.selected_ids,
                     self.selected_node_ids
                 )
-            if self.sound_effect.isPlaying():
+            if hasattr(self, 'sound_effect') and self.sound_effect.isPlaying():
                 self.sound_effect.stop()
             self.status.showMessage("Animation Paused." if is_ltha else "Animation Stopped.")
 
@@ -6577,6 +6470,7 @@ class MainWindow(QMainWindow):
         return True
 
     def on_define_mass_source(self):
+        from app.dialogs.mass_source_dialog import MassSourceManagerDialog
         if not self.model: return
         dialog = MassSourceManagerDialog(self.model, self)
         dialog.exec()
@@ -6951,6 +6845,7 @@ class MainWindow(QMainWindow):
 
     def on_define_time_history_functions(self):
         if not self.model: return
+        from app.dialogs.time_history_manager import TimeHistoryManagerDialog
         dlg = TimeHistoryManagerDialog(self.model, self)
         dlg.exec()
         self.status.showMessage("Time History Function Definitions Updated.")
@@ -6963,6 +6858,7 @@ class MainWindow(QMainWindow):
 
     def on_run_solid_analysis(self):
         if not self.model: return
+        from app.dialogs.solid_analysis_dialog import SolidAnalysisDialog
         dlg = SolidAnalysisDialog(self)
         dlg.show()  
 
@@ -7249,6 +7145,7 @@ class MainWindow(QMainWindow):
 
     def on_assign_area_mesh(self):
         """Triggered from Assign > Area > Automatic Area Mesh"""
+        from app.dialogs.area_mesh_dialog import AreaMeshDialog
         
         if not hasattr(self, '_area_mesh_dlg') or not self._area_mesh_dlg.isVisible():
             from app.dialogs.area_mesh_dialog import AreaMeshDialog
@@ -7416,6 +7313,8 @@ class MainWindow(QMainWindow):
 
     def eventFilter(self, obj, event):
         from PyQt6.QtCore import QEvent
+        if obj is self.canvas_splitter and event.type() in (QEvent.Type.Resize, QEvent.Type.Move):
+            self._reposition_welcome_overlay()
         if obj in (self.canvas, self.canvas2):
             if event.type() in (QEvent.Type.MouseButtonPress,
                                 QEvent.Type.MouseButtonRelease,
@@ -7485,6 +7384,7 @@ class MainWindow(QMainWindow):
             
     def on_check_updates(self):
         """Opens the Check for Updates dialog."""
+        from app.dialogs.update_dialog import UpdateDialog
         if not hasattr(self, 'update_dlg') or not self.update_dlg.isVisible():
             self.update_dlg = UpdateDialog(self)
             self.update_dlg.show()
@@ -7768,49 +7668,13 @@ class MainWindow(QMainWindow):
 
         QTimer.singleShot(0, self._show_welcome_overlay_animated)
 
-        self.setWindowTitle("Open//Structures v0.8.10")
+        self.setWindowTitle("Open//Structures v0.8.20")
         self.status.showMessage("Project closed. Ready.")     
 
-def main():
-    if sys.platform == 'win32':
-        myappid = 'metu.civil.OpenCivil.v03'
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(myappid)
-
-    QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
-
-    prefs_path = os.path.join(os.path.expanduser("~"), ".OpenStructures_prefs.json")
-    import json
-    msaa_level = 1
-    app_theme = "Light"
-    try:
-        if os.path.exists(prefs_path):
-            with open(prefs_path, 'r') as f:
-                prefs = json.load(f)
-                msaa_level = int(prefs.get("msaa_level", 1))                                            
-                app_theme = prefs.get("ui_theme", "Light")
-    except:
-        pass
-
-    msaa_map = {0: 0, 1: 4, 2: 8, 3: 16, 4: 2, 5: 0}
-    msaa_samples = msaa_map.get(msaa_level, 0)
-
-    from PyQt6.QtGui import QSurfaceFormat
-    fmt = QSurfaceFormat()
-    fmt.setSamples(msaa_samples)
-    fmt.setDepthBufferSize(24)                                           
-    QSurfaceFormat.setDefaultFormat(fmt)
-
-    if sys.platform == 'win32':
-        _existing_platform = os.environ.get("QT_QPA_PLATFORM", "windows")
-                                                                               
-        if ":darkmode=" in _existing_platform:
-            _existing_platform = _existing_platform.split(":darkmode=")[0]
-
-        os.environ["QT_QPA_PLATFORM"] = f"{_existing_platform}:darkmode=0"
-
-    app = QApplication(sys.argv)
-
-    app.setProperty("os_ui_theme", app_theme)
+def main(startup=None, run_event_loop=True):
+    startup = startup or _startup_context or create_startup_context(check_ipc=True)
+    app = startup.app
+    app_theme = startup.theme
 
     from app.ui.theme import set_global_theme
     set_global_theme(app)
@@ -7824,12 +7688,11 @@ def main():
         pass
 
     animator = GlobalDialogAnimator(app)
+    app._dialog_animator = animator
     app.installEventFilter(animator)
 
-    ipc = IPCManager()
-    is_secondary = ipc.connect_to_primary()
-    if not is_secondary:
-        ipc.start_server()           
+    ipc = startup.ipc
+    is_secondary = startup.is_secondary
 
     if getattr(sys, 'frozen', False):
         pkl_path = next((arg for arg in sys.argv if arg.endswith('.pkl')), None)
@@ -7858,28 +7721,35 @@ def main():
                     viewer.setWindowIcon(QIcon(icon_path))
                     
                 viewer.show()
-                sys.exit(app.exec())
+                app._solid_results_viewer = viewer
+                startup.close_splash()
+                return app.exec() if run_event_loop else None
             except Exception as e:
                 print(f"Failed to launch Solid Viewer: {e}")
-                sys.exit(1)
+                return 1
 
     if is_secondary:
+        from app.auth import GoogleAuthManager
         auth_manager = GoogleAuthManager()
         if not auth_manager.restore_session():
+            startup.close_splash()
             QMessageBox.warning(
                 None, "Session Expired",
                 "Your session has expired.\n"
                 "Please restart Open//Structures to log in again."
             )
-            sys.exit(0)
+            return 0
 
         window = MainWindow()
+        app._main_window = window
         window.auth_manager = auth_manager
         ipc.send_secondary_ready()
         ipc.listen_as_secondary(window)
         window.showMaximized()
+        startup.close_splash()
 
         def _attach_secondary():
+            from app.auth import UserProfileWidget
             window.user_widget = UserProfileWidget(auth_manager, parent=window)
             window.user_widget.reposition()
             window.user_widget.show()
@@ -7930,59 +7800,29 @@ def main():
                         QMessageBox.critical(window, "Load Error", f"Failed to open file.\n{e}")
 
         QTimer.singleShot(300, _load_secondary_file)
-        sys.exit(app.exec())
+        return app.exec() if run_event_loop else None
     
-    video_path = os.path.join(root_dir, "app", "graphic", "Animation.gif")
-    
-    if not os.path.exists(video_path):
-        print("Video not found, skipping splash.")
-        window = MainWindow()
-        ipc.raise_requested.connect(lambda: (window.showNormal(), window.raise_(), window.activateWindow()))
 
-        auth_manager = GoogleAuthManager()
-        if not auth_manager.login(parent=None):
-            sys.exit(0)
-
-        window.auth_manager = auth_manager
-        window.showMaximized()
-
-        def attach_no_splash():
-            window.user_widget = UserProfileWidget(auth_manager, parent=window)
-            window.user_widget.reposition()
-            window.user_widget.show()
-            window.user_widget.raise_()
-
-        QTimer.singleShot(150, attach_no_splash)
-        sys.exit(app.exec())
-
-    splash = VideoSplash(video_path)
-    
-    splash.show()
-    splash.start()
-    
-    app.processEvents()
-    
     window = MainWindow()
+    app._main_window = window
     ipc.raise_requested.connect(lambda: (window.showNormal(), window.raise_(), window.activateWindow()))
     
-    def on_splash_finished():
-        if hasattr(splash, 'cleanup_player'):
-            splash.cleanup_player()
-            
-        splash.close()
-        splash.deleteLater()
-
+    def finish_startup():
+        from app.auth import GoogleAuthManager
         auth_manager = GoogleAuthManager()
         if not auth_manager.login(parent=None):
+            startup.close_splash()
             app.quit()
             return
 
         window.auth_manager = auth_manager
 
         window.showMaximized()
+        startup.close_splash()
         window.activateWindow()
 
         def attach_user_widget():
+            from app.auth import UserProfileWidget
             window.user_widget = UserProfileWidget(auth_manager, parent=window)
             window.user_widget.reposition()
             window.user_widget.show()
@@ -8015,6 +7855,7 @@ def main():
                 if auth_manager.login(parent=None):
                     
                     window = MainWindow()
+                    app._main_window = window
                     window.auth_manager = auth_manager
                     
                     ipc.raise_requested.connect(lambda: (window.showNormal(), window.raise_(), window.activateWindow()))
@@ -8076,9 +7917,7 @@ def main():
                 except Exception as e:
                     QMessageBox.critical(window, "Load Error", f"Failed to open file.\n{e}")
     
-    splash.finished.connect(on_splash_finished) 
+    # Bootstrap has already played the intro while importing desktop modules.
+    QTimer.singleShot(0, finish_startup)
     
-    sys.exit(app.exec())
-
-if __name__ == "__main__":
-    main()
+    return app.exec() if run_event_loop else None

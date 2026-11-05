@@ -213,7 +213,7 @@ linking/account recovery; do not silently merge accounts by email.
 
 ## 5. Build and review the desktop package
 
-Use the PowerShell recipe in `installer.txt` and the maintained
+Use the PowerShell recipe in `BUILD.md` and the maintained
 `OpenStructures.spec`. The recipe uses one interpreter for dependency install,
 editable development install and PyInstaller. A new build environment avoids
 destroying an existing development environment.

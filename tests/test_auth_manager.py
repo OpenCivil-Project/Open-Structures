@@ -24,8 +24,6 @@ def load_manager():
     package.__path__ = [str(_AUTH_DIR)]
     config = ModuleType(_PACKAGE + ".config")
     config.FirebaseAuthConfig = SimpleNamespace(CREDENTIALS_DIR="unused", CREDENTIALS_FILE="unused")
-    dialog = ModuleType(_PACKAGE + ".dialog")
-    dialog.LoginDialog = Mock()
     firebase = ModuleType(_PACKAGE + ".firebase_client")
     firebase.FirebaseClient = Mock()
     firebase.FirebaseAuthError = FakeFirebaseError
@@ -33,7 +31,7 @@ def load_manager():
     widgets = ModuleType("PyQt6.QtWidgets")
     widgets.QDialog = SimpleNamespace(DialogCode=SimpleNamespace(Accepted=1))
     modules = {
-        _PACKAGE: package, config.__name__: config, dialog.__name__: dialog,
+        _PACKAGE: package, config.__name__: config,
         firebase.__name__: firebase, "PyQt6": qt, "PyQt6.QtWidgets": widgets,
     }
     with patch.dict(sys.modules, modules):
@@ -74,6 +72,13 @@ class AuthManagerTests(unittest.TestCase):
         self.client_patch = patch.object(manager_module, "FirebaseClient", return_value=self.client)
         self.client_patch.start()
         self.addCleanup(self.client_patch.stop)
+        self.dialog_module = ModuleType(_PACKAGE + ".dialog")
+        self.dialog_module.LoginDialog = Mock()
+        self.dialog_patch = patch.dict(sys.modules, {
+            self.dialog_module.__name__: self.dialog_module,
+        })
+        self.dialog_patch.start()
+        self.addCleanup(self.dialog_patch.stop)
         self.user = {
             "uid": "test-uid", "name": "Test User", "email": "test@example.invalid",
             "picture": "", "provider": "email", "email_verified": True,
@@ -203,7 +208,7 @@ class AuthManagerTests(unittest.TestCase):
         result = dict(self.user, session=session())
         dialog = Mock(user_info=result, remember_me=False)
         dialog.exec.return_value = 1
-        with patch.object(manager_module, "LoginDialog", return_value=dialog):
+        with patch.object(self.dialog_module, "LoginDialog", return_value=dialog):
             self.assertTrue(self.manager.login())
         self.store.remove.assert_called_once()
         self.store.save.assert_not_called()
@@ -212,7 +217,7 @@ class AuthManagerTests(unittest.TestCase):
     def test_guest_login_remembers_and_does_not_keep_tokens(self):
         dialog = Mock(user_info=self.guest, remember_me=True)
         dialog.exec.return_value = 1
-        with patch.object(manager_module, "LoginDialog", return_value=dialog):
+        with patch.object(self.dialog_module, "LoginDialog", return_value=dialog):
             self.assertTrue(self.manager.login())
         self.assertFalse(self.manager.is_authenticated())
         self.assertIsNone(self.manager.session)
