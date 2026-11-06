@@ -1,0 +1,93 @@
+{
+  "provenance": {
+    "original_revision": "ab4567432a7b4ebab83052c32eeba4da01768c00",
+    "source_hash_scope": "current checkout; frozen original hashes remain in original_records.json",
+    "current_revision": "720c827aa4801d56b44639e7ba707e637dc21782",
+    "sources_sha256": {
+      "core/solver/solid_elements/materials.py": "ff1c1cff65ba8e526aba9544ad7709e8c578e6d864717df7c1df7bd76fd2dfa2",
+      "core/solver/solid_elements/nonlinear_element.py": "6fd36e75baded38f098d3d7719f2ac9e6cccc37fd495abdcb94c4ec5da72bbb2",
+      "core/solver/solid_elements/total_lagrangian.py": "a8370b3df4e038aa209e4ebf0f92266cd41984bb59bb29ec52a12de7efb6e638",
+      "core/solver/solid_elements/embedded_reinforcement.py": "ff63f6444ae2f5c27948c54873559adf669d49c981e982a0e1151ed18d35e836",
+      "core/solver/solid_elements/nonlinear_solver.py": "41b4c8df468c615c5404008a430c58c2f2dc513298f30b509d00106a83c47086",
+      "core/solver/solid_elements/tet10.py": "b03cf07b192f0478b1d15c1b906764e6abdd86db82bd11d249856b0eedcc5cd1"
+    },
+    "scalar_method_ast_sha256": {
+      "ConcreteDamage3D.integrate": "65cefcc72cda653abb84cb09e7611aa9a590277bbdca10dd8bc269f271d04f99",
+      "J2Steel3D.integrate": "62919cfb35fb6c7298a76ed37e045144ccaaed1156abf214e71c3152a126aace",
+      "NonlinearTet10.evaluate": "a317719a35c8895013be919d6407a1bd476e1148fa7b341b83d874c788b93e46",
+      "TotalLagrangianTet10.evaluate": "e36f6c1fd1fc8b2f2a223976c020e4421c3949f62850feabb74bb9c7a165c362",
+      "EmbeddedBarSegment.evaluate": "f4fa04a8d4050fe297ec2fc88d7a781db2b3eee6f97c759ff2f491c2c4421e34"
+    },
+    "numpy_version": "1.26.4",
+    "seed_assembly": 6871,
+    "seed_curved_single_tet": 683
+  },
+  "workload": "six-Tet10 curved damaged concrete with two embedded steel segments",
+  "timings": {
+    "small_strain_four": {
+      "elements": 6,
+      "dofs": 81,
+      "embedded_segments": 2,
+      "repeats": 11,
+      "scalar_element_ms": 5.516599994734861,
+      "trial_element_ms": 7.305799997993745,
+      "scalar_assembly_ms": 31.288900005165488,
+      "selected_assembly_ms": 28.548899994348176,
+      "original_seconds_per_assemble": 0.03128890000516549,
+      "selected_seconds_per_assemble": 0.028548899994348176,
+      "original_assembly_ms_per_element": 5.2148166675275816,
+      "selected_assembly_ms_per_element": 4.75814999905803,
+      "assembly_speedup": 1.0959756772190785
+    },
+    "total_lagrangian_four": {
+      "elements": 6,
+      "dofs": 81,
+      "embedded_segments": 2,
+      "repeats": 11,
+      "scalar_element_ms": 6.0790999996243045,
+      "trial_element_ms": 5.344099998183083,
+      "scalar_assembly_ms": 36.62829999666428,
+      "selected_assembly_ms": 40.87920000165468,
+      "original_seconds_per_assemble": 0.03662829999666428,
+      "selected_seconds_per_assemble": 0.04087920000165468,
+      "original_assembly_ms_per_element": 6.104716666110714,
+      "selected_assembly_ms_per_element": 6.81320000027578,
+      "assembly_speedup": 0.8960131312545663
+    },
+    "total_lagrangian_keast14": {
+      "elements": 6,
+      "dofs": 81,
+      "embedded_segments": 2,
+      "repeats": 11,
+      "scalar_element_ms": 15.715499997895677,
+      "trial_element_ms": 24.782199994660914,
+      "scalar_assembly_ms": 148.50149999983842,
+      "selected_assembly_ms": 96.113300001889,
+      "original_seconds_per_assemble": 0.14850149999983842,
+      "selected_seconds_per_assemble": 0.096113300001889,
+      "original_assembly_ms_per_element": 24.750249999973068,
+      "selected_assembly_ms_per_element": 16.018883333648166,
+      "assembly_speedup": 1.5450671238727605
+    },
+    "small_strain_keast14": {
+      "elements": 6,
+      "dofs": 81,
+      "embedded_segments": 2,
+      "repeats": 11,
+      "scalar_element_ms": 16.267299994069617,
+      "trial_element_ms": 9.39710000238847,
+      "scalar_assembly_ms": 76.9873999961419,
+      "selected_assembly_ms": 75.10500000353204,
+      "original_seconds_per_assemble": 0.0769873999961419,
+      "selected_seconds_per_assemble": 0.07510500000353204,
+      "original_assembly_ms_per_element": 12.831233332690317,
+      "selected_assembly_ms_per_element": 12.517500000588674,
+      "assembly_speedup": 1.0250635775583694
+    },
+    "short_displacement_control": {
+      "selected_seconds": 0.6794021000023349,
+      "scalar_assembly_seconds": 0.38561810000101104,
+      "original_seconds": 0.5345147000043653
+    }
+  }
+}

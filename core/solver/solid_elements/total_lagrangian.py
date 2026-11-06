@@ -11,8 +11,10 @@ from copy import deepcopy
 
 import numpy as np
 
-from .nonlinear_element import (NonlinearTet10, ElementResponse,
-                                voigt_tensor, von_mises)
+from .nonlinear_element import (NonlinearTet10, ElementResponse, TrialElementResponse,
+                                voigt_tensor, von_mises, _SCALAR_MATERIAL_RESPONSE)
+from .trial_response import (builtin_material, copy_builtin_state,
+                             geometry_payload, plain_histories, safe_record_values)
 
 
 class InvalidDeformationError(ValueError):
@@ -86,3 +88,59 @@ class TotalLagrangianTet10(NonlinearTet10):
             points.append(point)
             states.append(deepcopy(response.state))
         return ElementResponse(stiffness, force, points, states)
+
+    def evaluate_trial(self, displacement):
+        """Original total-Lagrangian arithmetic without eager result records."""
+        u = np.asarray(displacement, dtype=float)
+        if u.shape != (30,) or not np.all(np.isfinite(u)):
+            raise ValueError("Tet10 displacement must be a finite 30-vector")
+        if (type(self) is not TotalLagrangianTet10 or not builtin_material(self.material)
+                or getattr(self.material_response, "__func__", None) is not _SCALAR_MATERIAL_RESPONSE
+                or getattr(self.evaluate, "__func__", None) is not _SCALAR_TOTAL_EVALUATE
+                or not plain_histories(self.material, self.committed_states)):
+            return self.evaluate(u)
+        nodes = u.reshape(10, 3)
+        kin = self.kinematics
+        stiffness, force = np.zeros((30, 30)), np.zeros(30)
+        count = len(kin.weights)
+        strains, stresses = np.empty((count, 6)), np.empty((count, 6))
+        deformation_gradients, strain_tensors = np.empty((count, 3, 3)), np.empty((count, 3, 3))
+        jacobians = np.empty(count)
+        states, record_states, outputs = [], [], []
+        for q, (gradients, weight) in enumerate(zip(kin.gradients, kin.weights)):
+            f = np.eye(3) + nodes.T @ gradients.T
+            jacobian = float(np.linalg.det(f))
+            if not np.isfinite(jacobian) or jacobian <= 1e-10:
+                raise InvalidDeformationError("Tet10 trial deformation is inverted or collapsed")
+            strain_tensor = (f.T @ f - np.eye(3))/2
+            strain = tensor_voigt(strain_tensor, engineering_strain=True)
+            response = self.material.integrate(
+                strain, self.committed_states[q], characteristic_length=kin.characteristic_length)
+            stress = np.asarray(response.stress, dtype=float)
+            tangent = np.asarray(response.tangent, dtype=float)
+            if (stress.shape != (6,) or tangent.shape != (6, 6)
+                    or not np.all(np.isfinite(stress))
+                    or not np.all(np.isfinite(tangent))):
+                raise ValueError("Invalid reference-strain material stress or tangent")
+            if not safe_record_values(strain, stress, f):
+                return self.evaluate(u)
+            second_piola = voigt_tensor(stress)
+            b = green_strain_matrix(f, gradients)
+            force += (b.T @ stress)*weight
+            stiffness += (b.T @ tangent @ b
+                          + np.kron(gradients.T @ second_piola @ gradients,
+                                    np.eye(3)))*weight
+            strains[q], stresses[q] = strain, stress
+            deformation_gradients[q], strain_tensors[q], jacobians[q] = f, strain_tensor, jacobian
+            states.append(copy_builtin_state(response.state))
+            record_states.append(response.state)
+            outputs.append(response.outputs)
+        data = geometry_payload(kin)
+        data.update(kind="total_lagrangian", strains=strains, stresses=stresses,
+                    deformation_gradients=deformation_gradients,
+                    strain_tensors=strain_tensors, jacobians=jacobians,
+                    record_states=record_states, outputs=outputs)
+        return TrialElementResponse(stiffness, force, states, data)
+
+
+_SCALAR_TOTAL_EVALUATE = TotalLagrangianTet10.evaluate

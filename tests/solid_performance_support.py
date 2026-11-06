@@ -9,7 +9,9 @@ from dataclasses import asdict
 import ast
 import hashlib
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import time
 from types import SimpleNamespace
@@ -45,6 +47,17 @@ ORIGINAL_METHODS = {
 }
 CONCRETE = dict(E=32e9, nu=.2, solid_model="concrete_damage",
                 ft=3e6, fc=30e6, Gf=100., Gc=15000.)
+
+
+def git_executable():
+    executable = shutil.which("git")
+    if executable is not None:
+        return executable
+    # Escalated Windows Python may receive a smaller PATH than PowerShell.
+    candidate = Path(os.environ.get("ProgramFiles", "C:/Program Files"))/"Git"/"cmd"/"git.exe"
+    if candidate.is_file():
+        return str(candidate)
+    raise FileNotFoundError("Git executable is required to read the frozen original solver revision")
 
 
 def concrete_material():
@@ -91,10 +104,10 @@ def scalar_assemble(solver, displacement):
     return stiffness, force, responses, bar_responses
 
 
-def assembly_case(curved=False, geometric=False, damaged=False):
+def assembly_case(curved=False, geometric=False, damaged=False, quadrature="keast14"):
     dm = block_mesh((1, 1, 1), (.3, .25, .2), material=CONCRETE,
                     coordinate_map=curved_map if curved else None)
-    solver = NonlinearSolidSolver(dm, quadrature="keast14",
+    solver = NonlinearSolidSolver(dm, quadrature=quadrature,
                                   reinforcement=contained_bars(dm),
                                   geometric_nonlinearity=geometric)
     rng = np.random.default_rng(6871)
@@ -158,6 +171,8 @@ def result_payload(solver, result):
 
 def source_provenance():
     return dict(original_revision=ORIGINAL_REVISION,
+                source_hash_scope="current checkout; frozen original hashes remain in original_records.json",
+                current_revision=subprocess.check_output([git_executable(), "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                 sources_sha256={name: hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
                                 for name in ORIGINAL_SOURCES},
                 scalar_method_ast_sha256=scalar_method_digests(),
@@ -181,10 +196,10 @@ def scalar_method_digests():
 
 def record_original_fixtures():
     """Explicit recording command; refuse to refresh after production changes."""
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    revision = subprocess.check_output([git_executable(), "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     if revision != ORIGINAL_REVISION:
         raise RuntimeError("Original fixtures may only be recorded at the original revision")
-    changed = subprocess.run(["git", "diff", "--quiet", "--", *ORIGINAL_SOURCES], cwd=ROOT)
+    changed = subprocess.run([git_executable(), "diff", "--quiet", "--", *ORIGINAL_SOURCES], cwd=ROOT)
     if changed.returncode:
         raise RuntimeError("Original fixture sources have uncommitted changes")
     arrays, payload = {}, dict(provenance=source_provenance(), assemblies={}, runs={})

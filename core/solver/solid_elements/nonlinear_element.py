@@ -12,6 +12,9 @@ from dataclasses import dataclass
 import numpy as np
 
 from .tet10 import Tet10Kinematics
+from .trial_response import (DeferredIntegrationPoints, builtin_material,
+                             copy_builtin_state, geometry_payload,
+                             plain_histories, safe_record_values)
 
 
 def voigt_tensor(values, engineering_strain=False):
@@ -35,6 +38,10 @@ class ElementResponse:
     internal_force: np.ndarray
     integration_points: list
     trial_states: list
+
+
+class TrialElementResponse(DeferredIntegrationPoints, ElementResponse):
+    """Numerical response whose original point records are built on demand."""
 
 
 class NonlinearTet10:
@@ -83,6 +90,48 @@ class NonlinearTet10:
             states.append(deepcopy(response.state))
         return ElementResponse(k, force, points, states)
 
+    def evaluate_trial(self, displacement):
+        """Evaluate equilibrium only, retaining scalar evaluate as the oracle.
+
+        Custom materials, overridden hooks and nonstandard histories keep the
+        existing scalar integration/deepcopy path. The built-ins read committed
+        state without mutation and return independent trial states.
+        """
+        u = np.asarray(displacement, dtype=float)
+        if u.shape != (30,) or not np.all(np.isfinite(u)):
+            raise ValueError("Tet10 displacement must be a finite 30-vector")
+        if (type(self) is not NonlinearTet10 or not builtin_material(self.material)
+                or getattr(self.material_response, "__func__", None) is not _SCALAR_MATERIAL_RESPONSE
+                or getattr(self.evaluate, "__func__", None) is not _SCALAR_EVALUATE
+                or not plain_histories(self.material, self.committed_states)):
+            return self.evaluate(u)
+        k, force = np.zeros((30, 30)), np.zeros(30)
+        kin = self.kinematics
+        strains, stresses = np.empty((len(kin.weights), 6)), np.empty((len(kin.weights), 6))
+        states, record_states, outputs = [], [], []
+        for q, (b, weight) in enumerate(zip(kin.B_matrices, kin.weights)):
+            strain = b @ u
+            response = self.material.integrate(
+                strain, self.committed_states[q], characteristic_length=kin.characteristic_length)
+            stress = np.asarray(response.stress, dtype=float)
+            tangent = np.asarray(response.tangent, dtype=float)
+            if (stress.shape != (6,) or tangent.shape != (6, 6)
+                    or not np.all(np.isfinite(stress))
+                    or not np.all(np.isfinite(tangent))):
+                raise ValueError("Invalid 3D material stress or tangent")
+            if not safe_record_values(strain, stress):
+                return self.evaluate(u)
+            force += b.T @ stress * weight
+            k += b.T @ tangent @ b * weight
+            strains[q], stresses[q] = strain, stress
+            states.append(copy_builtin_state(response.state))
+            record_states.append(response.state)
+            outputs.append(response.outputs)
+        data = geometry_payload(kin)
+        data.update(kind="small_strain", strains=strains, stresses=stresses,
+                    record_states=record_states, outputs=outputs)
+        return TrialElementResponse(k, force, states, data)
+
     def commit(self, response):
         if len(response.trial_states) != len(self.committed_states):
             raise ValueError("Wrong integration-point state count")
@@ -111,3 +160,7 @@ class NonlinearTet10:
                 record[field] = [point[field] for point in points]
         record["integration_weights"] = self.kinematics.weights.tolist()
         return record
+
+
+_SCALAR_MATERIAL_RESPONSE = NonlinearTet10.material_response
+_SCALAR_EVALUATE = NonlinearTet10.evaluate

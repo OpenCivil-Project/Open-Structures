@@ -251,7 +251,7 @@ def run_solid_analysis(mf_path, case_name="DEAD",
                 result.accepted_step_count = len(result.steps)
                 for step in result.steps:
                     step['case_name'] = case_name_run
-                diagnostics = [{k: v for k, v in step.items() if k not in
+                diagnostics = [{k: step[k] for k in step if k not in
                                ('displacements', 'reactions', 'external_loads', 'element_results',
                                 'reinforcement_results', 'phase_node_indices', 'phase_values')}
                                for step in result.steps]

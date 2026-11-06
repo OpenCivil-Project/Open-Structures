@@ -20,6 +20,8 @@ from .embedded_reinforcement import build_embedded_bars
 from .materials import material_from_dict
 from .nonlinear_element import NonlinearTet10
 from .total_lagrangian import TotalLagrangianTet10, InvalidDeformationError
+from .result_snapshots import (DeferredList, DeferredRecords, SnapshotStep,
+                               element_snapshots, bar_snapshots, independent_records)
 
 
 @dataclass
@@ -64,6 +66,13 @@ class NonlinearSolidResult:
     path_factor: float = 0.0
     control_displacement: float = None
     state_signature: object = field(default=None, repr=False)
+
+    def __getattribute__(self, name):
+        value = object.__getattribute__(self, name)
+        if name in ('element_results', 'reinforcement_results') and isinstance(value, DeferredRecords):
+            value = value.resolve()
+            object.__setattr__(self, name, value)
+        return value
 
 
 class NonlinearConvergenceError(RuntimeError):
@@ -162,14 +171,16 @@ class NonlinearSolidSolver:
         u = np.asarray(displacement, dtype=float)
         if u.shape != (self.total_dofs,) or not np.all(np.isfinite(u)):
             raise ValueError("Solid displacement must be a finite global DOF vector")
-        responses = [el.evaluate(u[dof]) for el, dof in zip(self.elements, self.dofs)]
+        responses = [(el.evaluate_trial(u[dof])
+                      if type(el) in (NonlinearTet10, TotalLagrangianTet10)
+                      else el.evaluate(u[dof])) for el, dof in zip(self.elements, self.dofs)]
         local_stiffness = np.stack([r.stiffness for r in responses])
         force = np.zeros(self.total_dofs)
         for dofs, response in zip(self.dofs, responses):
             np.add.at(force, dofs, response.internal_force)
         bar_responses = []
         for index, bar in self.bars:
-            response = bar.evaluate(u[self.dofs[index]])
+            response = bar.evaluate_trial(u[self.dofs[index]])
             local_stiffness[index] += response.stiffness
             np.add.at(force, self.dofs[index], response.internal_force)
             bar_responses.append(response)
@@ -255,14 +266,14 @@ class NonlinearSolidSolver:
             residual_history.append(residual_norm)
             if (residual_norm <= force_tolerance and
                     (iteration == 0 or last_correction <= displacement_tolerance)):
-                return u, force-load, responses, bar_responses, {
+                return u, force-load, responses, bar_responses, SnapshotStep({
                     "load_factor": float(target), "iterations": iteration,
-                    "path_factor": float(target), "external_loads": load.tolist(),
+                    "path_factor": float(target), "external_loads": DeferredList(load),
                     "residual_norm": residual_norm, "force_tolerance": force_tolerance,
                     "correction_norm": last_correction,
                     "displacement_tolerance": displacement_tolerance,
                     "residual_history": residual_history,
-                }
+                })
             if iteration == options.max_iterations:
                 break
             with warnings.catch_warnings():
@@ -374,16 +385,16 @@ class NonlinearSolidSolver:
             for (_, bar), response in zip(self.bars, bar_responses):
                 bar.commit(response)
             u, current = displacement, float(target)
-            records = [element.result_record(eid) for element, eid in zip(self.elements, self.element_ids)]
-            bar_records = [bar.result_record(self.element_ids[index]) for index, bar in self.bars]
+            records = element_snapshots(self.elements, self.element_ids)
+            bar_records = bar_snapshots(self.bars, self.element_ids)
             if self.options.store_history:
-                step.update({"displacements": u.tolist(), "reactions": reactions.tolist(),
-                             "element_results": deepcopy(records),
-                             "reinforcement_results": deepcopy(bar_records)})
+                step.update({"displacements": DeferredList(u), "reactions": DeferredList(reactions),
+                             "element_results": independent_records(records),
+                             "reinforcement_results": independent_records(bar_records)})
             steps.append(step)
             self.result = NonlinearSolidResult(u.copy(), reactions.copy(), records,
                                               bar_records, list(steps), True, current,
-                                              np.asarray(step['external_loads']), current,
+                                              step.array_value('external_loads'), current,
                                               state_signature=signature)
             notify(f"Solid Newton: accepted factor {current:.6g}; iterations {step['iterations']}; "
                    f"residual {step['residual_norm']:.6g} N (tolerance {step['force_tolerance']:.6g} N)",
@@ -537,15 +548,15 @@ class NonlinearSolidSolver:
             history.append(residual_norm); control_history.append(abs(error))
             if (residual_norm<=force_tolerance and abs(error)<=control_tolerance and
                     (iteration==0 or last_correction<=displacement_tolerance)):
-                return u,factor,force-load,responses,bar_responses,{
+                return u,factor,force-load,responses,bar_responses,SnapshotStep({
                     'load_factor':factor,'control_displacement':float(control @ u),
                     'target_control_displacement':float(target),'control_residual':error,
                     'control_tolerance':control_tolerance,'iterations':iteration,
                     'residual_norm':residual_norm,'force_tolerance':force_tolerance,
                     'correction_norm':last_correction,'displacement_tolerance':displacement_tolerance,
                     'residual_history':history,'control_residual_history':control_history,
-                    'external_loads':load.tolist(),
-                }
+                    'external_loads':DeferredList(load),
+                })
             if iteration==options.max_iterations: break
             correction,delta_factor=self._control_correction(
                 stiffness[free,:][:,free],residual[free],reference[free],control[free],error)
@@ -653,8 +664,8 @@ class NonlinearSolidSolver:
         for element,response in zip(self.elements,responses): element.commit(response)
         for (_,bar),response in zip(self.bars,bar_responses): bar.commit(response)
         current=0.; factor=0.; steps=[]; self.failed_attempts=[]
-        records=[element.result_record(eid) for element,eid in zip(self.elements,self.element_ids)]
-        bar_records=[bar.result_record(self.element_ids[index]) for index,bar in self.bars]
+        records=element_snapshots(self.elements,self.element_ids)
+        bar_records=bar_snapshots(self.bars,self.element_ids)
         signature=self._state_signature()
         self.result=NonlinearSolidResult(u.copy(),force-baseline,records,bar_records,[],True,0.,baseline.copy(),0.,q0,signature)
         target_index=0
@@ -680,12 +691,13 @@ class NonlinearSolidSolver:
             for element,response in zip(self.elements,responses): element.commit(response)
             for (_,bar),response in zip(self.bars,bar_responses): bar.commit(response)
             u=displacement; current=float(target); factor=float(new_factor)
-            records=[element.result_record(eid) for element,eid in zip(self.elements,self.element_ids)]
-            bar_records=[bar.result_record(self.element_ids[index]) for index,bar in self.bars]
+            records=element_snapshots(self.elements,self.element_ids)
+            bar_records=bar_snapshots(self.bars,self.element_ids)
             step['path_factor']=current
             if self.options.store_history:
-                step.update({'displacements':u.tolist(),'reactions':reactions.tolist(),
-                             'element_results':deepcopy(records),'reinforcement_results':deepcopy(bar_records)})
+                step.update({'displacements':DeferredList(u),'reactions':DeferredList(reactions),
+                             'element_results':independent_records(records),
+                             'reinforcement_results':independent_records(bar_records)})
             steps.append(step)
             self.result=NonlinearSolidResult(u.copy(),reactions.copy(),records,bar_records,list(steps),
                 True,factor,baseline+factor*reference,current,float(control @ u),signature)

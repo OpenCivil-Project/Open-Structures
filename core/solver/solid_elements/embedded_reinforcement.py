@@ -12,6 +12,8 @@ import numpy as np
 from numpy.polynomial.legendre import leggauss
 
 from .materials import uniaxial_material_from_dict
+from .trial_response import (DeferredIntegrationPoints, builtin_material,
+                             copy_builtin_state, plain_histories)
 
 
 @dataclass
@@ -20,6 +22,10 @@ class BarResponse:
     internal_force: np.ndarray
     integration_points: list
     trial_states: list
+
+
+class TrialBarResponse(DeferredIntegrationPoints, BarResponse):
+    """Numerical bar response with integration-point records on demand."""
 
 
 class EmbeddedBarSegment:
@@ -106,6 +112,50 @@ class EmbeddedBarSegment:
             states.append(deepcopy(response.state))
         return BarResponse(stiffness, force, points, states)
 
+    def evaluate_trial(self, displacement):
+        """Keep the scalar bar arithmetic while deferring output dictionaries."""
+        u = np.asarray(displacement, dtype=float)
+        if u.shape != (30,) or not np.all(np.isfinite(u)):
+            raise ValueError("Embedded bar displacement must be a finite 30-vector")
+        if (type(self) is not EmbeddedBarSegment or not builtin_material(self.material, scalar=True)
+                or getattr(self.evaluate, "__func__", None) is not _SCALAR_BAR_EVALUATE
+                or not plain_histories(self.material, self.committed_states)):
+            return self.evaluate(u)
+        stiffness, force = np.zeros((30, 30)), np.zeros(30)
+        count = len(self.weights)
+        strains, stresses, stretches = np.empty(count), np.empty(count), np.empty(count)
+        states, record_states, outputs = [], [], []
+        for q, (b, weight) in enumerate(zip(self.B, self.weights)):
+            if self.geometric_nonlinearity:
+                gradient = self.directional_gradients[q]
+                deformed_tangent = self.direction + u.reshape(10, 3).T @ gradient
+                stretch = float(np.linalg.norm(deformed_tangent))
+                if stretch <= 1e-10:
+                    from .total_lagrangian import InvalidDeformationError
+                    raise InvalidDeformationError("Embedded bar trial deformation collapsed")
+                strain = (stretch*stretch - 1)/2
+                b = (gradient[:, None]*deformed_tangent).ravel()
+            else:
+                strain = float(b @ u)
+            response = self.material.integrate_scalar(strain, self.committed_states[q])
+            stress, tangent = float(response.stress), float(response.tangent)
+            if not np.all(np.isfinite([strain, stress, tangent])):
+                raise ValueError("Nonfinite reinforcement response")
+            force += b*stress*self.area*weight
+            stiffness += np.outer(b, b)*tangent*self.area*weight
+            if self.geometric_nonlinearity:
+                stiffness += np.kron(np.outer(gradient, gradient), np.eye(3))*stress*self.area*weight
+                stretches[q] = stretch
+            strains[q], stresses[q] = strain, stress
+            states.append(copy_builtin_state(response.state))
+            record_states.append(response.state)
+            outputs.append(response.outputs)
+        data = dict(kind="bar", positions=self.positions.copy(), weights=self.weights.copy(),
+                    strains=strains, stresses=stresses, stretches=stretches,
+                    record_states=record_states, outputs=outputs,
+                    geometric=self.geometric_nonlinearity, area=self.area)
+        return TrialBarResponse(stiffness, force, states, data)
+
     def commit(self, response):
         self.committed_states = deepcopy(response.trial_states)
         self.committed_response = deepcopy(response)
@@ -118,6 +168,9 @@ class EmbeddedBarSegment:
                 "start": self.start.tolist(), "end": self.end.tolist(),
                 "area": self.area, "length": self.length,
                 "integration_points": deepcopy(response.integration_points)}
+
+
+_SCALAR_BAR_EVALUATE = EmbeddedBarSegment.evaluate
 
 
 def _affine_clip(kinematics, start, end, tolerance=1e-10):
