@@ -13,9 +13,10 @@ Provides the same interface the SolidAssembler expects:
 
 import json
 import numpy as np
-import sys, os
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from linear_static.element_library import get_rotation_matrix 
+if __package__:
+    from ..linear_static.element_library import get_rotation_matrix
+else:
+    from linear_static.element_library import get_rotation_matrix
 
 class SolidDataManager:
     def __init__(self, mf_path):
@@ -43,6 +44,7 @@ class SolidDataManager:
         self._parse_materials()
         self._map_nodes()
         self._prepare_load_case(case_name)
+        self._map_native_solids()
         self._generate_self_weight()                                        
 
         print(f"SolidDataManager: {len(self.nodes)} nodes → {self.total_dofs} DOFs")
@@ -259,13 +261,36 @@ class SolidDataManager:
                 'nu':  mat['nu'],
                 'rho': mat.get('rho', 0.0),                                 
             }
+            for key in ('solid_model', 'solid_material', 'ft', 'fc', 'fy', 'H',
+                        'Gf', 'Gc', 'yield_stress', 'hardening_modulus', 'fracture_energy',
+                        'compression_fracture_energy'):
+                if key in mat:
+                    self.materials[mat['name']][key] = mat[key]
+
+    def _map_native_solids(self):
+        """Optional native Tet10 connectivity; legacy frame meshing is retained."""
+        nodes_by_index = {n['idx']: n for n in self.nodes}
+        for element in self.raw.get('solid_elements', []):
+            node_ids = element['node_ids']
+            if len(node_ids) != 10 or len(set(node_ids)) != 10:
+                raise ValueError('Native Tet10 requires ten distinct node_ids')
+            try:
+                indices = [self.node_id_to_idx[uid] for uid in node_ids]
+                material = self.materials[element['mat_name']]
+            except KeyError as exc:
+                raise ValueError(f'Unknown native solid node or material: {exc}') from exc
+            self.elements.append({
+                'id': element['id'], 'node_indices': indices,
+                'coords': np.array([nodes_by_index[i]['coords'] for i in indices]),
+                'material': material,
+            })
 
     def _map_nodes(self):
         user_ids = sorted(n['id'] for n in self.raw['nodes'])
         for idx, uid in enumerate(user_ids):
             self.node_id_to_idx[uid] = idx
 
-        for n in self.raw['nodes']:
+        for n in sorted(self.raw['nodes'], key=lambda node: node['id']):
             idx        = self.node_id_to_idx[n['id']]
             raw_res    = n.get('restraints', [False] * 6)
 
@@ -305,6 +330,9 @@ class SolidDataManager:
         Called again by SolidMesher.attach() once elements are populated.
         If elements list is empty now, this is a no-op (will be called again later).
         """
+        # Rebuilding loads must be idempotent after preview or remeshing.
+        self.raw['loads'] = [load for load in self.raw.get('loads', [])
+                             if not load.get('_solid_self_weight', False)]
         if not self.elements:
             return                                                              
 
@@ -313,13 +341,16 @@ class SolidDataManager:
         sw_patterns = {}
         for pat in self.raw.get('load_patterns', []):
             if pat['name'] in active and pat.get('sw_mult', 0.0) != 0.0:
-                sw_patterns[pat['name']] = pat['sw_mult'] * active[pat['name']]
+                sw_patterns[pat['name']] = pat['sw_mult']
 
         if not sw_patterns:
             return
 
-        g = 9.81         
         count = 0
+        if __package__:
+            from .tet10 import Tet10Kinematics, EDGES
+        else:
+            from tet10 import Tet10Kinematics, EDGES
 
         for el in self.elements:
             mat = el['material']
@@ -327,27 +358,27 @@ class SolidDataManager:
             if rho <= 0:
                 continue
 
-            coords = el['coords']          
-            edge   = coords[1:4] - coords[0]
-            V      = abs(np.linalg.det(edge)) / 6.0
-            
-            weight_corner = rho * V * (-1.0 / 20.0)                      
-            weight_mid    = rho * V * (1.0 / 5.0)
+            coords = np.asarray(el['coords'])
+            midpoints = np.array([(coords[i]+coords[j])/2 for i, j in EDGES])
+            scale = np.linalg.norm(np.ptp(coords, axis=0))
+            affine = np.allclose(coords[4:], midpoints, rtol=0, atol=scale*1e-12)
+            # OpenCivil rho is weight density (force/volume), as in the
+            # existing frame exporter. Do not multiply it by gravity again.
+            equivalent = Tet10Kinematics(coords, quadrature='four' if affine else 'duffy4').body_force([0, 0, -rho])
 
             for pat_name, total_scale in sw_patterns.items():
                                                                              
                 for i_local, n_idx in enumerate(el['node_indices']):
                     
-                    w_node = weight_corner if i_local < 4 else weight_mid
-                    
                     self.raw.setdefault('loads', []).append({
                         'type':    'nodal',
                         'pattern': pat_name,
                         'node_id': self.nodes[n_idx]['id'],
-                        'fx': 0.0,
-                        'fy': 0.0,
-                        'fz': -w_node * total_scale,                        
+                        'fx': equivalent[i_local*3] * total_scale,
+                        'fy': equivalent[i_local*3+1] * total_scale,
+                        'fz': equivalent[i_local*3+2] * total_scale,
                         'mx': 0.0, 'my': 0.0, 'mz': 0.0,
+                        '_solid_self_weight': True,
                     })
                     count += 1
         if count:

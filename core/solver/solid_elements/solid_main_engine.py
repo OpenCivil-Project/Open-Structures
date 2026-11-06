@@ -1,20 +1,35 @@
 import sys
 import os
 import time
+from dataclasses import asdict
 import numpy as np
 
 current_dir = os.path.dirname(os.path.abspath(__file__))
 solver_dir  = os.path.dirname(current_dir)                          
 
-if current_dir not in sys.path:
-    sys.path.append(current_dir)
-if solver_dir not in sys.path:
-    sys.path.append(solver_dir)                                     
+if not __package__:
+    for directory in (current_dir, solver_dir, os.path.dirname(os.path.dirname(solver_dir))):
+        if directory not in sys.path:
+            sys.path.append(directory)
 
-from error_definitions import SolverException
-from solid_data_manager import SolidDataManager
-from solid_mesher import SolidMesher, patch_data_manager
-from solid_assembler import SolidAssembler
+if __package__:
+    from .error_definitions import SolverException
+    from .solid_data_manager import SolidDataManager
+    from .solid_assembler import SolidAssembler
+else:
+    from error_definitions import SolverException
+    from solid_data_manager import SolidDataManager
+    from solid_assembler import SolidAssembler
+
+
+def _mesh_frame_model(dm, mesh_size):
+    # Native solid meshes do not need Gmsh or the frame-to-volume bridge.
+    if __package__:
+        from .solid_mesher import SolidMesher, patch_data_manager
+    else:
+        from solid_mesher import SolidMesher, patch_data_manager
+    patch_data_manager(dm)
+    SolidMesher(dm, mesh_size=mesh_size).mesh_all()
 
 def run_mesh_only(mf_path, case_name="DEAD", mesh_size=0.15):
     """
@@ -41,7 +56,6 @@ def run_mesh_only(mf_path, case_name="DEAD", mesh_size=0.15):
     try:
         dm = SolidDataManager(mf_path)
         dm.process_all(case_name=case_name)
-        patch_data_manager(dm)
         print(f"      {len(dm.raw['nodes'])} frame nodes, "
               f"{len(dm.raw.get('elements', []))} frame elements.")
     except (FileNotFoundError, ValueError) as e:
@@ -53,8 +67,8 @@ def run_mesh_only(mf_path, case_name="DEAD", mesh_size=0.15):
 
     print("[2/2] Meshing frame elements → Tet10 solid...")
     try:
-        mesher = SolidMesher(dm, mesh_size=mesh_size)
-        mesher.mesh_all()
+        if not dm.elements:
+            _mesh_frame_model(dm, mesh_size)
         print(f"      {len(dm.nodes)} solid nodes, "
               f"{len(dm.elements)} Tet10 elements, "
               f"{dm.total_dofs} DOFs.")
@@ -71,7 +85,10 @@ def run_mesh_only(mf_path, case_name="DEAD", mesh_size=0.15):
 def run_solid_analysis(mf_path, case_name="DEAD",
                        mesh_size=0.15,
                        existing_dm=None,
-                       launch_viewer=False):
+                       launch_viewer=False,
+                       nonlinear=False, nonlinear_options=None,
+                       reinforcement=None, load_factors=None,
+                       prescribed_displacements=None, result_path=None):
     """
     Full solid FEM pipeline.
 
@@ -83,9 +100,15 @@ def run_solid_analysis(mf_path, case_name="DEAD",
                         steps 1+2 are skipped entirely — no re-meshing.
                         Pass the dm returned by run_mesh_only().
         launch_viewer : if True, opens SolidResultsViewer window after solve
+        nonlinear     : opt in to the independent small-strain material solver
+        nonlinear_options : NewtonOptions or a dictionary of its fields
+        reinforcement : optional perfect-bond bar segment definitions
+        load_factors  : quasi-static path factors; default ten increments
+        prescribed_displacements : global DOF -> final value or path callback
+        result_path   : optional nonlinear result JSON, including point histories
 
     Returns:
-        (success, dm, stress_results)
+        (success, dm, stress_results, U)
         success        : bool
         dm             : SolidDataManager (has .nodes, .elements)
         stress_results : list of dicts {id, stress, von_mises}  or [] on failure
@@ -110,26 +133,76 @@ def run_solid_analysis(mf_path, case_name="DEAD",
         try:
             dm = SolidDataManager(mf_path)
             dm.process_all(case_name=case_name)
-            patch_data_manager(dm)
             print(f"      {len(dm.raw['nodes'])} frame nodes, "
                   f"{len(dm.raw.get('elements', []))} frame elements.")
         except (FileNotFoundError, ValueError) as e:
             _fail(str(e))
-            return False, None, []
+            return False, None, [], None
         except Exception as e:
             _fail(f"Data Manager error: {e}")
-            return False, None, []
+            return False, None, [], None
 
         print("[2/5] Meshing frame elements → Tet10 solid...")
         try:
-            mesher = SolidMesher(dm, mesh_size=mesh_size)
-            mesher.mesh_all()
+            if not dm.elements:
+                _mesh_frame_model(dm, mesh_size)
             print(f"      {len(dm.nodes)} solid nodes, "
                   f"{len(dm.elements)} Tet10 elements, "
                   f"{dm.total_dofs} DOFs.")
         except Exception as e:
             _fail(f"Mesher error: {e}")
-            return False, None, []
+            return False, None, [], None
+
+    if hasattr(dm, 'solid_result'):
+        dm.solid_result = None
+    if hasattr(dm, 'solid_solver'):
+        dm.solid_solver = None
+    config = getattr(dm, 'raw', {}).get('solid_analysis', {})
+    nonlinear = bool(nonlinear or config.get('nonlinear', False))
+    if nonlinear:
+        if __package__:
+            from .nonlinear_solver import NonlinearSolidSolver, NewtonOptions, NonlinearConvergenceError
+            from .solid_result_io import save_result
+        else:
+            from core.solver.solid_elements.nonlinear_solver import NonlinearSolidSolver, NewtonOptions, NonlinearConvergenceError
+            from core.solver.solid_elements.solid_result_io import save_result
+        try:
+            options = nonlinear_options
+            if options is None:
+                options = NewtonOptions(**config.get('options', {}))
+            elif isinstance(options, dict):
+                options = NewtonOptions(**options)
+            if load_factors is None:
+                load_factors = config.get('load_factors')
+            if prescribed_displacements is None:
+                prescribed_displacements = {}
+                for item in getattr(dm, 'raw', {}).get('solid_prescribed_displacements', []):
+                    index = dm.node_id_to_idx[item['node_id']]
+                    for component, key in enumerate(('ux', 'uy', 'uz')):
+                        if key in item:
+                            prescribed_displacements[index*3+component] = float(item[key])
+            solver = NonlinearSolidSolver(dm, quadrature=config.get('quadrature', 'four'),
+                                          options=options, reinforcement=reinforcement)
+            dm.solid_solver = solver
+            result = solver.solve(prescribed_displacements=prescribed_displacements,
+                                  load_factors=load_factors)
+            dm.solid_result = result
+            if result_path is not None:
+                save_result(result_path, dm, result,
+                            metadata={'quadrature': config.get('quadrature', 'four'),
+                                      'options': asdict(options),
+                                      'failed_attempts': solver.failed_attempts,
+                                      'concrete_formulation': 'spectral_strain_energy_split'})
+            if launch_viewer:
+                _launch_viewer(dm, result.element_results, result.displacements)
+            return True, dm, result.element_results, result.displacements
+        except NonlinearConvergenceError as exc:
+            dm.solid_result = exc.partial_result
+            _fail(f'Nonlinear solid analysis: {exc}')
+            return False, dm, [], None
+        except Exception as exc:
+            _fail(f'Nonlinear solid analysis: {exc}')
+            return False, dm, [], None
 
     print("[3/5] Assembling global stiffness matrix...")
     try:
@@ -142,7 +215,7 @@ def run_solid_analysis(mf_path, case_name="DEAD",
         import traceback
         traceback.print_exc()
         _fail(f"Assembler error: {e}")
-        return False, None, []
+        return False, None, [], None
 
     print("[4/5] Solving...")
     try:
@@ -156,10 +229,10 @@ def run_solid_analysis(mf_path, case_name="DEAD",
 
     except SolverException as se:
         _fail(se.get_message())
-        return False, None, []
+        return False, None, [], None
     except Exception as e:
         _fail(f"Solver error: {e}")
-        return False, None, []
+        return False, None, [], None
 
     print("[5/5] Computing element stresses...")
     try:
@@ -170,7 +243,7 @@ def run_solid_analysis(mf_path, case_name="DEAD",
               f"max: {max(vm_vals):.4e} Pa")
     except Exception as e:
         _fail(f"Stress recovery error: {e}")
-        return False, dm, []
+        return False, dm, [], None
 
     elapsed = time.time() - start
     print("=" * 60)
@@ -200,9 +273,10 @@ def run_submodel_analysis(mf_path, selected_ids, case_name="DEAD", mesh_size=0.1
 
     try:
         print("[1/5] Initializing Data Manager & Linear Results...")
-        from solid_data_manager import SolidDataManager
-        from solid_mesher import SolidMesher, patch_data_manager
-        from solid_assembler import SolidAssembler
+        if __package__:
+            from .solid_mesher import SolidMesher, patch_data_manager
+        else:
+            from solid_mesher import SolidMesher, patch_data_manager
 
         dm = SolidDataManager(mf_path)
         dm.process_all(case_name=case_name)
@@ -238,7 +312,6 @@ def run_submodel_analysis(mf_path, selected_ids, case_name="DEAD", mesh_size=0.1
         print("=" * 60)
 
         if launch_viewer:
-            from solid_main_engine import _launch_viewer
             _launch_viewer(dm, stress_results, U)
 
         return True, dm, stress_results, U
@@ -253,10 +326,16 @@ def _launch_viewer(dm, stress_results, U_full):
     """Launches SolidResultsViewer in a PyQt6 window."""
     try:
         from PyQt6.QtWidgets import QApplication
-        from solid_results_viewer import SolidResultsViewer
+        if __package__:
+            from .solid_results_viewer import SolidResultsViewer
+        else:
+            from solid_results_viewer import SolidResultsViewer
 
         app = QApplication.instance() or QApplication(sys.argv)
-        viewer = SolidResultsViewer(dm, stress_results, U_full=U_full)
+        solid_result = getattr(dm, 'solid_result', None)
+        reinforcement_results = getattr(solid_result, 'reinforcement_results', None)
+        viewer = SolidResultsViewer(dm, stress_results, U_full=U_full,
+                                    reinforcement_results=reinforcement_results)
         viewer.show()
 
         if not QApplication.instance():
@@ -277,7 +356,7 @@ def _fail(msg):
 if __name__ == "__main__":
     mf = sys.argv[1] if len(sys.argv) > 1 else "test.mf"
 
-    success, dm, results = run_solid_analysis(
+    success, dm, results, displacement = run_solid_analysis(
         mf_path       = mf,
         case_name     = "DEAD",
         mesh_size     = 0.15,

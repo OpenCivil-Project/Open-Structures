@@ -1,10 +1,10 @@
 """
 SolidAssembler — OpenCivil
 ===========================
-Assembles the global K and P for the Tet4 solid mesh,
-then delegates solving to the existing LinearSolver from solver_kernel.py.
+Assembles the global K and P for the elastic Tet10 solid mesh,
+then solves the partitioned equations with SciPy.
 
-No duplicated solve logic — reuses the frame solver kernel directly.
+Invokes no frame analysis solver.
 
 Usage:
     asm = SolidAssembler(dm)
@@ -14,15 +14,13 @@ Usage:
 """
 
 import numpy as np
-from scipy.sparse import lil_matrix, coo_matrix
-import sys, os
-import numpy as np
-from scipy.sparse import lil_matrix, coo_matrix
-from scipy.sparse.linalg import spsolve
-from error_definitions import SolverException 
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from solid_element_library import get_tet10_stiffness_matrix, get_tet10_stiffness_matrix_batch, _build_C_batch
+import warnings
+from scipy.sparse import coo_matrix
+from scipy.sparse.linalg import spsolve, MatrixRankWarning
+if __package__:
+    from .solid_element_library import get_tet10_stiffness_matrix, get_tet10_stiffness_matrix_batch, _build_C_batch
+else:
+    from solid_element_library import get_tet10_stiffness_matrix, get_tet10_stiffness_matrix_batch, _build_C_batch
                                                                                        
 class SolidAssembler:
     def __init__(self, solid_data_manager):
@@ -55,7 +53,7 @@ class SolidAssembler:
         self.K = coo_matrix((all_data, (all_rows, all_cols)), shape=(n, n)).tocsc()
 
         print("SolidAssembler: building load vector...")
-        self.P += self.dm.build_load_vector()
+        self.P = self.dm.build_load_vector().copy()
 
         K_csc = self.K
         print(f"SolidAssembler: done. Non-zeros: {K_csc.nnz}")
@@ -80,6 +78,7 @@ class SolidAssembler:
 
         is_free = np.ones(self.dm.total_dofs, dtype=bool)
         U_full  = np.zeros(self.dm.total_dofs)
+        load_vector = self.P.copy()
 
         is_force_based = hasattr(self.dm, 'cut_node_forces')
         cut_nodes      = getattr(self.dm, 'cut_nodes', set())                          
@@ -137,7 +136,7 @@ class SolidAssembler:
                 if raw_n and raw_n['id'] in cut_forces:
                     F   = cut_forces[raw_n['id']]
                     m   = rl['master_dof_start']
-                    self.P[m : m + 6] += F
+                    load_vector[m : m + 6] += F
                     print(f"  [Force BC] Node {raw_n['id']} master DOF {m}: "
                           f"F=[{F[0]:.2f}, {F[1]:.2f}, {F[2]:.2f}] "
                           f"M=[{F[3]:.2f}, {F[4]:.2f}, {F[5]:.2f}]")
@@ -147,24 +146,30 @@ class SolidAssembler:
 
         K_ff = K_csc[is_free,  :][:, is_free ]
         K_fs = K_csc[is_free,  :][:, is_supp ]
-        P_f  = self.P[is_free]
+        P_f  = load_vector[is_free]
         U_s  = U_full[is_supp]
         P_eff = P_f - K_fs.dot(U_s)                                                            
 
         if K_ff.shape[0] == 0:
             print("Warning: Structure is fully constrained (0 free DOFs).")
-            return U_full, self.P
+            return U_full, self.K.dot(U_full) - load_vector
 
         print(f"SolidAssembler: Solving system with {K_ff.shape[0]} equations...")
         try:
-            U_f = spsolve(K_ff, P_eff)
-        except (RuntimeError, ValueError) as e:
+            with warnings.catch_warnings():
+                warnings.simplefilter('error', MatrixRankWarning)
+                U_f = spsolve(K_ff, P_eff)
+            if not np.all(np.isfinite(U_f)):
+                raise ValueError('Nonfinite solid displacement solution')
+        except (RuntimeError, ValueError, MatrixRankWarning) as e:
             raise Exception(f"Math Error during spsolve: {str(e)}")
 
         U_full[is_free] = U_f
 
         print("SolidAssembler: Computing Reactions...")
-        Reactions = self.K.dot(U_full) - self.P
+        Reactions = self.K.dot(U_full) - load_vector
+        if not np.all(np.isfinite(Reactions)):
+            raise ValueError('Nonfinite solid reactions')
 
         return U_full, Reactions
     

@@ -21,8 +21,20 @@ from pyqtgraph.opengl import GLMeshItem
 import pyqtgraph as pg
 from PyQt6.QtCore import QEvent
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from solid_color_mapper import stress_to_colors, element_to_node_stresses
+if not __package__:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from .solid_color_mapper import (stress_to_colors, element_to_node_stresses,
+                                     tetrahedron_surface_triangles)
+    from .solid_result_io import (available_result_components, result_component_values,
+                                  component_unit, load_result)
+    from .tet10 import Tet10Kinematics
+except ImportError:  # Standalone solid viewer process.
+    from solid_color_mapper import (stress_to_colors, element_to_node_stresses,
+                                    tetrahedron_surface_triangles)
+    from solid_result_io import (available_result_components, result_component_values,
+                                 component_unit, load_result)
+    from tet10 import Tet10Kinematics
 
 class ColorBar(QWidget):
     def __init__(self, vmin=0.0, vmax=1.0, label="Von Mises (Pa)", parent=None):
@@ -74,11 +86,15 @@ class ColorBar(QWidget):
         painter.restore()
 
 class SolidResultsViewer(QMainWindow):
-    def __init__(self, solid_dm, stress_results, U_full=None, parent=None):
+    def __init__(self, solid_dm, stress_results, U_full=None, parent=None,
+                 reinforcement_results=None):
         super().__init__(parent)
         self.dm      = solid_dm
         self.results = stress_results
         self.U_full  = U_full
+        self.reinforcement_results = reinforcement_results or []
+        self._reinforcement_items = []
+        self._reinforcement_geometry = None
         self.scale_factor = 0.0
 
         self.cut_enabled = False
@@ -99,7 +115,7 @@ class SolidResultsViewer(QMainWindow):
         self.setStyleSheet("background-color: #FFFFFF; color: #333333;")                   
 
         self._build_ui()
-        self._render("von_mises")
+        self._render(self.combo.currentText())
 
     def _build_ui(self):
         central = QWidget()
@@ -138,9 +154,17 @@ class SolidResultsViewer(QMainWindow):
 
         side_layout.addWidget(QLabel("RESULTS COMPONENT"))
         self.combo = QComboBox()
-        self.combo.addItems(["von_mises", "sxx", "syy", "szz", "sxy", "syz", "sxz"])
+        components = available_result_components(self.results)
+        if self.reinforcement_results:
+            components += ["reinforcement_stress", "reinforcement_strain"]
+        self.combo.addItems(components or ["von_mises"])
         self.combo.currentTextChanged.connect(self._render)
         side_layout.addWidget(self.combo)
+        self.recovery_note = QLabel(
+            "Solid contours smooth weighted integration-point means. "
+            "Damage and crack indicators are not explicit physical cracks.")
+        self.recovery_note.setWordWrap(True)
+        side_layout.addWidget(self.recovery_note)
 
         side_layout.addSpacing(10)
         line = QFrame(); line.setFrameShape(QFrame.Shape.HLine); line.setStyleSheet("color: #DDDDDD"); side_layout.addWidget(line)
@@ -268,24 +292,18 @@ class SolidResultsViewer(QMainWindow):
                 vertexColors=self.colors
             )
             self._update_highlight()
+            self._update_reinforcement_geometry()
 
     def _get_stress_array(self, component):
-        comp_map = {
-            "von_mises": None,
-            "sxx": 0, "syy": 1, "szz": 2,
-            "sxy": 3, "syz": 4, "sxz": 5
-        }
-        out = []
-        for r in self.results:
-            if component == "von_mises":
-                out.append(r['von_mises'])
-            else:
-                idx = comp_map[component]
-                out.append([node_s[idx] for node_s in r['stress']])
-        return np.array(out, dtype=float)
+        values, self._elem_weights = result_component_values(self.results, component)
+        return values
 
     def _render(self, component):
         self._current_component = component
+        for item, _, _, _ in self._reinforcement_items:
+            if item in self.gl_view.items:
+                self.gl_view.removeItem(item)
+        self._reinforcement_items = []
         for item in list(self.gl_view.items):
             if isinstance(item, GLMeshItem):
                 if hasattr(self, '_cut_plane_item') and item is self._cut_plane_item:
@@ -300,22 +318,24 @@ class SolidResultsViewer(QMainWindow):
         for node in nodes:
             coords[node['idx']] = node['coords']
 
-        is_preview_only = (len(self.results) == 0)
+        reinforcement_component = component.startswith("reinforcement_")
+        is_preview_only = (len(self.results) == 0 and not reinforcement_component)
 
-        if is_preview_only:
+        if is_preview_only or reinforcement_component:
+            self._elem_stress_arr = None
             node_colors = np.full((n_nodes, 4), [0.55, 0.65, 0.72, 1.0], dtype=np.float32)
             vmin, vmax  = 0.0, 0.0
         else:
             self._elem_stress_arr = self._get_stress_array(component)
             node_idx_list = [el['node_indices'] for el in elements]
-            node_stress   = element_to_node_stresses(self._elem_stress_arr, n_nodes, node_idx_list)
-
-            if component == "von_mises":
-                vmin = float(np.percentile(node_stress, 2))
-                vmax = float(np.percentile(node_stress, 98))
-                node_colors, _, _ = stress_to_colors(node_stress, vmin=vmin, vmax=vmax)
-            else:
-                node_colors, vmin, vmax = stress_to_colors(node_stress)
+            node_stress = element_to_node_stresses(
+                self._elem_stress_arr, n_nodes, node_idx_list,
+                integration_weights=self._elem_weights,
+                element_volumes=[float(r.get("volume", w.sum()))
+                                 for r, w in zip(self.results, self._elem_weights)])
+            integration_values = np.concatenate(self._elem_stress_arr)
+            vmin, vmax = float(integration_values.min()), float(integration_values.max())
+            node_colors, _, _ = stress_to_colors(node_stress, vmin=vmin, vmax=vmax)
                                                                                  
         self._node_coords_arr = coords.astype(np.float32)
         if self.U_full is not None:
@@ -330,12 +350,12 @@ class SolidResultsViewer(QMainWindow):
         if self.cut_value == 0.0:
             self.cut_value = float(self._model_max[self.cut_axis])
 
-        tet_faces = [(0,1,2),(0,1,3),(0,2,3),(1,2,3)]
         all_verts, all_colors, all_deltas = [], [], []
         face_elem_mapping = []
 
         for elem_idx, el in enumerate(elements):
             ni = el['node_indices']
+            tet_faces = tetrahedron_surface_triangles(len(ni))
 
             if self.cut_enabled:
                 ax = self.cut_axis
@@ -362,11 +382,11 @@ class SolidResultsViewer(QMainWindow):
                 face_elem_mapping.append(elem_idx)
 
         self.face_to_elem = np.array(face_elem_mapping, dtype=int)
-        self.base_verts   = np.array(all_verts,  dtype=np.float32)
-        self.colors       = np.array(all_colors, dtype=np.float32)
+        self.base_verts = np.asarray(all_verts, dtype=np.float32).reshape(-1, 3)
+        self.colors = np.asarray(all_colors, dtype=np.float32).reshape(-1, 4)
 
         if self.U_full is not None:
-            self.delta_verts = np.array(all_deltas, dtype=np.float32)
+            self.delta_verts = np.asarray(all_deltas, dtype=np.float32).reshape(-1, 3)
         else:
             self.delta_verts = np.zeros_like(self.base_verts)
 
@@ -385,8 +405,10 @@ class SolidResultsViewer(QMainWindow):
         self.gl_view.addItem(self.mesh_item)
 
         self._update_highlight()
+        if reinforcement_component:
+            vmin, vmax = self._render_reinforcement(component)
 
-        if not hasattr(self, '_camera_set'):
+        if not hasattr(self, '_camera_set') and len(self.base_verts):
             centre = self.base_verts.mean(axis=0)
             span   = float(np.max(self.base_verts.max(axis=0) - self.base_verts.min(axis=0)))
             self.gl_view.opts['center']    = pg.Vector(float(centre[0]),
@@ -404,11 +426,48 @@ class SolidResultsViewer(QMainWindow):
                 f"Nodes: {n_nodes}\nElems: {len(elements)}"
             )
         else:
-            self.colorbar.update_range(vmin, vmax, f"{component} (Pa)")
+            self.colorbar.update_range(vmin, vmax, f"{component} ({component_unit(component)})")
             self.stats_label.setText(
-                f"Min: {vmin:.3e}\nMax: {vmax:.3e}\n\n"
+                f"IP Min: {vmin:.3e}\nIP Max: {vmax:.3e}\n\n"
                 f"Nodes: {n_nodes}\nElems: {len(elements)}"
             )
+
+    def _render_reinforcement(self, component):
+        """Display axial bar integration-point stresses/strains on line segments."""
+        field = "stress" if component == "reinforcement_stress" else "strain"
+        vectors = [np.asarray([p[field] for p in bar["integration_points"]], dtype=float)
+                   for bar in self.reinforcement_results]
+        all_values = np.concatenate(vectors)
+        vmin, vmax = float(all_values.min()), float(all_values.max())
+        if self._reinforcement_geometry is None:
+            hosts = {el["id"]: el for el in self.dm.elements}
+            self._reinforcement_geometry = []
+            for bar in self.reinforcement_results:
+                host = hosts[bar["host_element_id"]]
+                kin = Tet10Kinematics(host["coords"])
+                coordinates = np.asarray([bar["start"]] + [p["coordinates"] for p in
+                    bar["integration_points"]] + [bar["end"]], dtype=float)
+                displacements = np.zeros_like(coordinates)
+                if self.U_full is not None:
+                    indices = np.asarray(host["node_indices"])
+                    host_u = np.asarray(self.U_full)[(indices[:, None]*3+np.arange(3)).ravel()].reshape(10,3)
+                    for q, position in enumerate(coordinates):
+                        natural = kin.natural_coordinates(position)
+                        N, _, _ = kin.evaluate(natural)
+                        displacements[q] = N @ host_u
+                self._reinforcement_geometry.append((coordinates, displacements))
+        for values, (base, displacement) in zip(vectors, self._reinforcement_geometry):
+            padded = np.r_[values[0], values, values[-1]]
+            colors, _, _ = stress_to_colors(padded, vmin, vmax)
+            item = gl.GLLinePlotItem(pos=base+displacement*self.scale_factor,
+                                     color=colors, width=3, antialias=True, mode="line_strip")
+            self.gl_view.addItem(item)
+            self._reinforcement_items.append((item, base, displacement, colors))
+        return vmin, vmax
+
+    def _update_reinforcement_geometry(self):
+        for item, base, displacement, colors in self._reinforcement_items:
+            item.setData(pos=base+displacement*self.scale_factor, color=colors)
                   
     def _update_axis_btn_styles(self):
         for i, btn in enumerate(self._cut_axis_btns):
@@ -635,7 +694,8 @@ class SolidResultsViewer(QMainWindow):
             f"ELEMENT #{el_data.get('id', hit_elem_idx+1)}\n"
             f"Type: Tetra\n"
             f"Nodes: {node_ids}\n"
-            f"\n{comp} (Avg):\n  {np.mean(s_val):.4e} Pa"
+            f"\n{comp} (IP mean):\n  "
+            f"{np.average(s_val, weights=self._elem_weights[hit_elem_idx]):.4e} {component_unit(comp)}"
             f"{disp_str}"
         )
 
@@ -657,8 +717,8 @@ class SolidResultsViewer(QMainWindow):
         centroid = np.mean(pts, axis=0)
         pts = centroid + (pts - centroid) * 1.02
         
-        faces = np.array([[0,1,2],[0,1,3],[0,2,3],[1,2,3]], dtype=np.uint32)
-        colors = np.array([[1.0, 0.2, 0.8, 0.6]] * 4, dtype=np.float32) 
+        faces = tetrahedron_surface_triangles(len(ni))
+        colors = np.array([[1.0, 0.2, 0.8, 0.6]] * len(ni), dtype=np.float32)
         
         self._highlight_item = GLMeshItem(
             vertexes=pts, faces=faces, vertexColors=colors,
@@ -697,15 +757,19 @@ if __name__ == "__main__":
 
     if len(sys.argv) >= 2:
                                                                        
-        import pickle
-        pkl_path = sys.argv[1]
+        result_path = sys.argv[1]
         try:
-            with open(pkl_path, 'rb') as f:
-                data = pickle.load(f)
-            try:
-                os.unlink(pkl_path)                                      
-            except Exception:
-                pass
+            if result_path.lower().endswith(".json"):
+                data = load_result(result_path)
+            else:
+                # Preserve the existing trusted local launcher protocol.
+                import pickle
+                with open(result_path, 'rb') as f:
+                    data = pickle.load(f)
+                try:
+                    os.unlink(result_path)
+                except Exception:
+                    pass
             dm_proxy = _DmProxy(
                 nodes      = data['nodes'],
                 elements   = data['elements'],
@@ -718,7 +782,8 @@ if __name__ == "__main__":
             sys.exit(1)
 
         app = QApplication(sys.argv)
-        viewer = SolidResultsViewer(dm_proxy, stress_results, U_full=U_full)
+        viewer = SolidResultsViewer(dm_proxy, stress_results, U_full=U_full,
+                                    reinforcement_results=data.get("reinforcement_results", []))
         
         icon_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', 'graphic', 'logo.png'))
         if os.path.exists(icon_path):

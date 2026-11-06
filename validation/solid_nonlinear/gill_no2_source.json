@@ -1,0 +1,39 @@
+{
+  "specimen": "Gill et al. 1979, No. 2",
+  "reference": "Gill, W.D.; Park, R.; Priestley, M.J.N. (1979). Ductility of Rectangular Reinforced Concrete Columns With Axial Load. University of Canterbury, Report 79-1, February 1979, 136 pp.",
+  "metadata_record_version": "1 (April 8, 2003)",
+  "experimental_data_path": "validation/peer/Gill et al. 1979, No. 2 (Rectangular)/force_disp.txt",
+  "experimental_data_sha256": "1cfaa46b0b5ba6f12a9f2c871ac4801dcf622c4449c6fc3f66f5f5b71ca089fa",
+  "experimental_data_sha256_lf": "9319f99b12911049778bf5ce0b6fd7ab60aad8effc9e3bcb57559c9e4a4f56e1",
+  "metadata_path": "validation/peer/Gill et al. 1979, No. 2 (Rectangular)/metadata.txt",
+  "metadata_sha256": "12d02b73fd47dcf5ff2542bd49d04e354456f6a5d0b93a6621e6763e37708863",
+  "metadata_sha256_lf": "b5ae22b1e00622c64e5f0b8c292b9375e393e15e133be2bcd41f7ed33ad10ba3",
+  "hash_convention": "Raw source hashes record the initial Windows checkout. Verification uses the UTF-8 content hash with CRLF normalized to LF so Git line-ending conversion preserves provenance.",
+  "pair_count": 628,
+  "data_units": {"displacement": "mm", "force": "kN"},
+  "units_basis": "Local source values and companion specimen model use mm and kN; the two-line force_disp header itself does not identify units. Verify against the original report before engineering certification.",
+  "measured_properties": {
+    "fc_MPa": 41.4,
+    "longitudinal_fy_MPa": 375.0,
+    "longitudinal_diameter_mm": 24.0,
+    "longitudinal_bar_count": 12,
+    "section_width_mm": 550.0,
+    "section_depth_mm": 550.0,
+    "clear_cover_mm": 38.0,
+    "length_to_inflection_mm": 1200.0,
+    "axial_load_kN": 2680.0,
+    "test_configuration": "Double Ended",
+    "crushing_observed_displacement_mm": 8.0,
+    "spalling_observed_displacement_mm": 17.0
+  },
+  "comparison_points_first_positive_loading": [
+    [0.49068, 147.75],
+    [0.95682, 249.48],
+    [1.9872, 388.76],
+    [3.4592, 537.72]
+  ],
+  "excluded_as_experimental": [
+    "All companion model *_results.json and *_history.csv files: OpenCivil numerical outputs.",
+    "Gill No.1 force_disp.txt: metadata duplicate containing no numerical curve."
+  ]
+}

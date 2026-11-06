@@ -1,0 +1,83 @@
+{
+  "reference": "Gill, W.D.; Park, R.; Priestley, M.J.N. (1979). Ductility of Rectangular Reinforced Concrete Columns With Axial Load. University of Canterbury, Report 79-1, February 1979, 136 pp.",
+  "experimental_source_sha256": "1cfaa46b0b5ba6f12a9f2c871ac4801dcf622c4449c6fc3f66f5f5b71ca089fa",
+  "experimental_source_sha256_lf": "9319f99b12911049778bf5ce0b6fd7ab60aad8effc9e3bcb57559c9e4a4f56e1",
+  "comparison_status": "diagnostic_nonlinear_half_specimen_only",
+  "constitutive_model_revision": "energy_consistent_strain_spectral_damage",
+  "material_source_sha256": "ff1c1cff65ba8e526aba9544ad7709e8c578e6d864717df7c1df7bd76fd2dfa2",
+  "unittest_elapsed_seconds": 2238.287,
+  "execution_command": ".\\.venv-build\\Scripts\\python.exe -m unittest discover -s tests -p test_solid_experimental.py -k test_gill_displacement_loading -v",
+  "software_test_status": "passed_reached_equilibrium_and_explicit_failure_reporting",
+  "engineering_benchmark_status": "failed_prediction_accuracy_and_unreached_targets",
+  "control": "displacement",
+  "nonlinear_experimental_validation": "not_established",
+  "all_targets_converged": false,
+  "failure_message": "Solid load path failed at 0.372177: Newton backtracking could not reduce the residual",
+  "last_converged_path_factor": 0.3705981738913622,
+  "last_converged_lateral_force_kN": 225.558043207396,
+  "last_converged_lateral_displacement_mm": 0.5562309374999994,
+  "mesh_divisions": [
+    6,
+    2,
+    2
+  ],
+  "tet10_count": 144,
+  "node_count": 325,
+  "bar_count": 12,
+  "accepted_step_count": 21,
+  "failed_attempt_count": 20,
+  "concrete_parameters": {
+    "E": 30241130931.233376,
+    "nu": 0.2,
+    "solid_material": {
+      "model": "concrete_damage",
+      "ft": 3590223.4739056104,
+      "fc": 41400000.0,
+      "Gf": 100.0,
+      "Gc": 15000.0
+    }
+  },
+  "parameter_assumptions": "E=4700sqrt(fc) MPa, ft=.3fc^(2/3) MPa, Gf=100N/m and Gc=15000N/m; no curve fitting. At nu=.2 Gf/Gc are uncalibrated coupled multiaxial energy parameters.",
+  "axial_load_N": 2680000.0,
+  "points": [
+    {
+      "measured_displacement_mm": 0.49068,
+      "measured_force_kN": 147.75,
+      "target_reached": true,
+      "predicted_force_kN_at_measured_displacement": 199.03671539085033,
+      "force_relative_error": 0.34711820907512914,
+      "imposed_displacement_mm": 0.49068000000000006,
+      "equilibrium_residual_norm_N": 4.261589128259876e-09,
+      "equilibrium_force_tolerance_N": 0.007435100751903431,
+      "max_tensile_damage": 0.0,
+      "max_compression_damage": 0.0
+    },
+    {
+      "measured_displacement_mm": 0.95682,
+      "measured_force_kN": 249.48,
+      "target_reached": false
+    },
+    {
+      "measured_displacement_mm": 1.9872,
+      "measured_force_kN": 388.76,
+      "target_reached": false
+    },
+    {
+      "measured_displacement_mm": 3.4592,
+      "measured_force_kN": 537.72,
+      "target_reached": false
+    }
+  ],
+  "assumptions_and_limits": [
+    "Cantilever half-specimen boundary approximation; exact double-ended test fixture not reconstructed.",
+    "Perfect bond, additive longitudinal steel volume; transverse ties and confinement omitted.",
+    "Energy-consistent Miehe strain spectral damage without concrete plastic strain or validated cyclic hysteresis.",
+    "At nu=.2 compression can activate transverse tensile-energy damage; fc is not guaranteed to equal measured uniaxial compression strength.",
+    "First monotonic positive branch only; no experimental unloading/reversal comparison.",
+    "Small strain excludes axial geometric stiffness/P-delta effects.",
+    "One mesh and one quadrature order: experimental and mesh-objective nonlinear accuracy not established.",
+    "Displacement control imposes uniform end-face lateral translation and holds that translation zero during axial preload; longitudinal/out-of-plane end-face DOFs remain free.",
+    "No experimental accuracy acceptance criterion is claimed.",
+    "Local source values and companion specimen model use mm and kN; the two-line force_disp header itself does not identify units. Verify against the original report before engineering certification."
+  ]
+}

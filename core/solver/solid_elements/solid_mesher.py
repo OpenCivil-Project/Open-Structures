@@ -12,9 +12,10 @@ Features:
 
 import numpy as np
 import gmsh
-import sys, os
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from linear_static.element_library import get_rotation_matrix
+if __package__:
+    from ..linear_static.element_library import get_rotation_matrix
+else:
+    from linear_static.element_library import get_rotation_matrix
 
 class SolidMesher:
     def __init__(self, solid_data_manager, mesh_size=0.15, merge_tol=1e-6, **kwargs):
@@ -464,7 +465,11 @@ class SolidMesher:
         if 11 in elemTypes:  
             type_idx = list(elemTypes).index(11)
                                                           
-            tet_tags = elemNodeTags[type_idx].reshape(-1, 10) 
+            # Gmsh type 11 ends with midsides 03,23,13; the solid
+            # formulation uses 03,13,23. Verify against Gmsh's actual local
+            # node coordinates in test_solid_gmsh.py, not documentation labels.
+            tet_tags = elemNodeTags[type_idx].reshape(-1, 10)[:,
+                [0, 1, 2, 3, 4, 5, 6, 7, 9, 8]]
             
             for eid, t_tags in enumerate(tet_tags):
                 n_indices = [tag_to_idx[t] for t in t_tags]

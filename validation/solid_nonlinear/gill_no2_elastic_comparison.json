@@ -1,0 +1,61 @@
+{
+  "reference": "Gill, W.D.; Park, R.; Priestley, M.J.N. (1979). Ductility of Rectangular Reinforced Concrete Columns With Axial Load. University of Canterbury, Report 79-1, February 1979, 136 pp.",
+  "experimental_source_sha256": "1cfaa46b0b5ba6f12a9f2c871ac4801dcf622c4449c6fc3f66f5f5b71ca089fa",
+  "experimental_source_sha256_lf": "9319f99b12911049778bf5ce0b6fd7ab60aad8effc9e3bcb57559c9e4a4f56e1",
+  "comparison_status": "diagnostic_initial_elastic_baseline_only",
+  "nonlinear_experimental_validation": "not_established",
+  "mesh_divisions": [
+    6,
+    2,
+    2
+  ],
+  "tet10_count": 144,
+  "node_count": 325,
+  "bar_count": 12,
+  "embedded_segment_count": 204,
+  "concrete_E_estimate_Pa": 30241130931.233376,
+  "steel_E_assumption_Pa": 200000000000.0,
+  "lateral_stiffness_N_per_m": 404874309.5802968,
+  "axial_load_N": 2680000.0,
+  "axial_load_transverse_displacement_m": -3.0788975379960095e-07,
+  "points": [
+    {
+      "measured_displacement_mm": 0.49068,
+      "measured_force_kN": 147.75,
+      "predicted_force_kN_at_measured_displacement": 198.66372622486006,
+      "predicted_displacement_mm_at_measured_force": 0.3649280690423689,
+      "force_relative_error": 0.3445937477147889
+    },
+    {
+      "measured_displacement_mm": 0.95682,
+      "measured_force_kN": 249.48,
+      "predicted_force_kN_at_measured_displacement": 387.3918368926196,
+      "predicted_displacement_mm_at_measured_force": 0.6161912329251451,
+      "force_relative_error": 0.5527971656750826
+    },
+    {
+      "measured_displacement_mm": 1.9872,
+      "measured_force_kN": 388.76,
+      "predicted_force_kN_at_measured_displacement": 804.5662279979658,
+      "predicted_displacement_mm_at_measured_force": 0.9601992292447468,
+      "force_relative_error": 1.0695705010751257
+    },
+    {
+      "measured_displacement_mm": 3.4592,
+      "measured_force_kN": 537.72,
+      "predicted_force_kN_at_measured_displacement": 1400.5412117001626,
+      "predicted_displacement_mm_at_measured_force": 1.328115880104654,
+      "force_relative_error": 1.60459200271547
+    }
+  ],
+  "assumptions_and_limits": [
+    "Half-specimen cantilever with length to inflection; exact double-ended boundary conditions not reconstructed.",
+    "E_c=4700 sqrt(fc[MPa]) MPa is an estimate; measured modulus not available in metadata.",
+    "Uniform end shear and axial traction; plane root fixed.",
+    "Perfect-bond longitudinal reinforcement, additive steel volume; no transverse ties/confinement.",
+    "Linear concrete and elastic initial steel tangent; no cracking, cyclic damage, plasticity or geometric effects in this comparison.",
+    "Axial stress cannot change lateral stiffness in small-strain linear elasticity.",
+    "No experimental accuracy acceptance criterion has been met by this diagnostic.",
+    "Local source values and companion specimen model use mm and kN; the two-line force_disp header itself does not identify units. Verify against the original report before engineering certification."
+  ]
+}

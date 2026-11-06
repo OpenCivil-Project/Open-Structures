@@ -1,0 +1,178 @@
+"""Perfect-bond, small-strain line reinforcement in Tet10 hosts.
+
+Bar strain is t_i u_i,j t_j evaluated from the host interpolation, not an
+independent truss displacement. Steel volume is additive (not subtracted
+from concrete); use this initial model for dilute reinforcement ratios.
+"""
+
+from copy import deepcopy
+from dataclasses import dataclass
+
+import numpy as np
+from numpy.polynomial.legendre import leggauss
+
+from .materials import uniaxial_material_from_dict
+
+
+@dataclass
+class BarResponse:
+    stiffness: np.ndarray
+    internal_force: np.ndarray
+    integration_points: list
+    trial_states: list
+
+
+class EmbeddedBarSegment:
+    def __init__(self, host, start, end, area, material, bar_id=None, order=3):
+        self.host = host
+        self.start = np.asarray(start, dtype=float)
+        self.end = np.asarray(end, dtype=float)
+        self.area = float(area)
+        self.bar_id = bar_id
+        delta = self.end - self.start
+        self.length = float(np.linalg.norm(delta))
+        if (self.start.shape != (3,) or self.end.shape != (3,)
+                or not np.all(np.isfinite([self.start, self.end]))
+                or not np.isfinite(self.area) or self.area <= 0
+                or self.length <= 0):
+            raise ValueError("Embedded bar needs finite endpoints, positive length and area")
+        self.direction = delta / self.length
+        self.material = material
+        if not hasattr(material, "integrate_scalar"):
+            raise TypeError("Embedded reinforcement requires an axial material")
+        if int(order) < 2:
+            raise ValueError("Embedded bar quadrature needs at least two points")
+        abscissae, weights = leggauss(int(order))
+        self.weights = weights*self.length/2
+        self.positions = self.start + (abscissae[:, None]+1)*delta/2
+        self.B = []
+        self.shape_values = []
+        kin = host.kinematics
+        # Also check endpoints and intermediate points against the actual
+        # isoparametric host. Multi-element splitting is restricted to affine hosts.
+        for x in self.start + np.linspace(0, 1, 9)[:, None]*delta:
+            kin.natural_coordinates(x, require_inside=True)
+        nx, ny, nz = self.direction
+        axial_projection = np.array([nx*nx, ny*ny, nz*nz, nx*ny, ny*nz, nx*nz])
+        for x in self.positions:
+            natural = kin.natural_coordinates(x, require_inside=True)
+            n, b, _ = kin.evaluate(natural)
+            self.shape_values.append(n)
+            self.B.append(axial_projection @ b)
+        self.B = np.asarray(self.B)
+        self.committed_states = [None for _ in self.weights]
+        self.committed_response = None
+
+    def evaluate(self, displacement):
+        u = np.asarray(displacement, dtype=float)
+        stiffness, force = np.zeros((30, 30)), np.zeros(30)
+        points, states = [], []
+        for q, (b, weight) in enumerate(zip(self.B, self.weights)):
+            strain = float(b @ u)
+            response = self.material.integrate_scalar(strain, deepcopy(self.committed_states[q]))
+            stress, tangent = float(response.stress), float(response.tangent)
+            if not np.all(np.isfinite([strain, stress, tangent])):
+                raise ValueError("Nonfinite reinforcement response")
+            force += b*stress*self.area*weight
+            stiffness += np.outer(b, b)*tangent*self.area*weight
+            point = {"coordinates": self.positions[q].tolist(),
+                     "weight": float(weight), "strain": strain, "stress": stress,
+                     "state": deepcopy(response.state)}
+            point.update(deepcopy(response.outputs))
+            points.append(point)
+            states.append(deepcopy(response.state))
+        return BarResponse(stiffness, force, points, states)
+
+    def commit(self, response):
+        self.committed_states = deepcopy(response.trial_states)
+        self.committed_response = deepcopy(response)
+
+    def result_record(self, host_id, response=None):
+        response = response or self.committed_response
+        if response is None:
+            raise ValueError("No converged reinforcement response")
+        return {"id": self.bar_id, "host_element_id": host_id,
+                "start": self.start.tolist(), "end": self.end.tolist(),
+                "area": self.area, "length": self.length,
+                "integration_points": deepcopy(response.integration_points)}
+
+
+def _affine_clip(kinematics, start, end, tolerance=1e-10):
+    corners = kinematics.coords[:4]
+    pairs = ((0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3))
+    midpoints = np.array([(corners[a]+corners[b])/2 for a, b in pairs])
+    scale = np.max(np.linalg.norm(corners-corners[0], axis=1))
+    if not np.allclose(kinematics.coords[4:], midpoints, rtol=0,
+                       atol=scale*1e-10):
+        raise ValueError("Automatic bar splitting requires straight-sided Tet10 hosts; "
+                         "provide host_element_id and contained segments for curved hosts")
+    matrix = np.vstack((corners.T, np.ones(4)))
+    a = np.linalg.solve(matrix, np.r_[start, 1.0])
+    b = np.linalg.solve(matrix, np.r_[end, 1.0])-a
+    lo, hi = 0.0, 1.0
+    for value, slope in zip(a, b):
+        if abs(slope) < tolerance:
+            if value < -tolerance:
+                return None
+        elif slope > 0:
+            lo = max(lo, -value/slope)
+        else:
+            hi = min(hi, -value/slope)
+    return (max(0.0, lo), min(1.0, hi)) if hi-lo > tolerance else None
+
+
+def build_embedded_bars(definitions, elements, element_ids):
+    """Return (host index, segment) pairs; split full straight bars exactly.
+
+    A bar on a shared tetrahedron face is assigned once, deterministically.
+    Reject uncovered intervals, so steel outside the solid is never dropped.
+    """
+    result = []
+    id_to_index = {eid: i for i, eid in enumerate(element_ids)}
+    for number, definition in enumerate(definitions or []):
+        start = np.asarray(definition["start"], dtype=float)
+        end = np.asarray(definition["end"], dtype=float)
+        delta = end-start
+        data = definition["material"]
+        material = data if hasattr(data, "integrate_scalar") else uniaxial_material_from_dict(data)
+        bar_id = definition.get("id", number+1)
+        host_id = definition.get("host_element_id")
+        if host_id is not None:
+            if host_id not in id_to_index:
+                raise ValueError(f"Unknown bar host element {host_id}")
+            segments = [(id_to_index[host_id], 0.0, 1.0)]
+        else:
+            intervals = []
+            for index, element in enumerate(elements):
+                interval = _affine_clip(element.kinematics, start, end)
+                if interval:
+                    intervals.append((index, *interval))
+            cuts = sorted(set([0.0, 1.0] + [v for _, a, b in intervals for v in (a, b)]))
+            segments = []
+            for a, b in zip(cuts[:-1], cuts[1:]):
+                if b-a <= 1e-10:
+                    continue
+                mid = (a+b)/2
+                covering = [index for index, lo, hi in intervals if lo-1e-10 <= mid <= hi+1e-10]
+                if not covering:
+                    raise ValueError(f"Bar {bar_id} lies outside the solid over [{a}, {b}]")
+                interior_hosts = []
+                for index in covering:
+                    corners = elements[index].kinematics.coords[:4]
+                    barycentric = np.linalg.solve(np.vstack((corners.T, np.ones(4))),
+                                                  np.r_[start+mid*delta, 1.0])
+                    if np.min(barycentric) > 1e-9:
+                        interior_hosts.append(index)
+                if len(interior_hosts) > 1:
+                    raise ValueError(f"Bar {bar_id} crosses overlapping solid host interiors")
+                index = min(covering)
+                if segments and segments[-1][0] == index and abs(segments[-1][2]-a) < 1e-10:
+                    segments[-1] = (index, segments[-1][1], b)
+                else:
+                    segments.append((index, a, b))
+        for index, a, b in segments:
+            segment = EmbeddedBarSegment(elements[index], start+a*delta, start+b*delta,
+                                         definition["area"], material, bar_id=bar_id,
+                                         order=definition.get("quadrature_order", 3))
+            result.append((index, segment))
+    return result

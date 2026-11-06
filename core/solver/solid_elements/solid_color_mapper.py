@@ -56,6 +56,11 @@ def stress_to_colors(stress_values, vmin=None, vmax=None):
     """
     vals = np.asarray(stress_values, dtype=float)
 
+    if vals.ndim != 1 or not np.all(np.isfinite(vals)):
+        raise ValueError("Color-map values must be a finite scalar vector.")
+    if not len(vals):
+        return np.empty((0, 4)), 0.0, 0.0
+
     if vmin is None:
         vmin = float(vals.min())
     if vmax is None:
@@ -71,23 +76,59 @@ def stress_to_colors(stress_values, vmin=None, vmax=None):
 
     return colors, vmin, vmax
 
-def element_to_node_stresses(elements_stress, node_count, node_indices_list):
-    node_sum   = np.zeros(node_count, dtype=float)
-    node_count_arr = np.zeros(node_count, dtype=int)
+def element_to_node_stresses(elements_stress, node_count, node_indices_list,
+                             integration_weights=None, element_volumes=None):
+    """Smooth weighted integration-point element means to every Tet4/10 node.
 
-    for i, node_indices in enumerate(node_indices_list):
-                                                                    
-        for local_idx in range(4):
-            nidx = node_indices[local_idx]
-            val = elements_stress[i][local_idx] if isinstance(elements_stress[i], (list, np.ndarray)) else elements_stress[i]
-            node_sum[nidx]       += val
-            node_count_arr[nidx] += 1
+    Integration points are not nodes. Each element contributes its physical
+    weighted IP mean to all its nodes; adjacent contributions are volume
+    weighted. This is display smoothing, not stress extrapolation or crack
+    geometry. Equal weights preserve legacy scalar-element behavior.
+    """
+    if len(elements_stress) != len(node_indices_list):
+        raise ValueError("One result vector is required for every solid element.")
+    if integration_weights is not None and len(integration_weights) != len(elements_stress):
+        raise ValueError("Integration weight and element counts differ.")
+    if element_volumes is not None and len(element_volumes) != len(elements_stress):
+        raise ValueError("Volume and element counts differ.")
+    node_sum = np.zeros(node_count, dtype=float)
+    node_weight = np.zeros(node_count, dtype=float)
+    for i, indices in enumerate(node_indices_list):
+        indices = np.asarray(indices, dtype=int)
+        if (indices.ndim != 1 or len(indices) not in (4, 10)
+                or np.any(indices < 0) or np.any(indices >= node_count)):
+            raise ValueError("Solid display requires valid Tet4 or Tet10 node indices.")
+        values = np.atleast_1d(np.asarray(elements_stress[i], dtype=float))
+        weights = (np.ones_like(values) if integration_weights is None
+                   else np.asarray(integration_weights[i], dtype=float))
+        if (values.ndim != 1 or not len(values) or weights.shape != values.shape
+                or not np.all(np.isfinite(values)) or not np.all(np.isfinite(weights))
+                or np.any(weights <= 0)):
+            raise ValueError("Solid result values need matching, positive integration weights.")
+        mean = float(weights @ values / weights.sum())
+        volume = (float(element_volumes[i]) if element_volumes is not None else
+                  float(weights.sum()) if integration_weights is not None else 1.)
+        if not np.isfinite(volume) or volume <= 0:
+            raise ValueError("Solid display volume must be finite and positive.")
+        np.add.at(node_sum, indices, mean * volume)
+        np.add.at(node_weight, indices, volume)
+    result = np.zeros(node_count)
+    mask = node_weight > 0
+    result[mask] = node_sum[mask] / node_weight[mask]
+    return result
 
-    mask = node_count_arr > 0
-    node_stress = np.zeros(node_count, dtype=float)
-    node_stress[mask] = node_sum[mask] / node_count_arr[mask]
 
-    return node_stress
+def tetrahedron_surface_triangles(node_count):
+    """Facet a Tet10 six-node face into four triangles using its midsides."""
+    if node_count == 4:
+        return np.array(((0,1,2), (0,1,3), (0,2,3), (1,2,3)), dtype=np.uint32)
+    if node_count != 10:
+        raise ValueError("Solid viewer supports Tet4 or Tet10 surfaces.")
+    triangles = []
+    for a,b,c,ab,bc,ca in ((0,1,2,4,5,6), (0,1,3,4,8,7),
+                          (0,2,3,6,9,7), (1,2,3,5,9,8)):
+        triangles.extend(((a,ab,ca), (ab,b,bc), (ca,bc,c), (ab,bc,ca)))
+    return np.asarray(triangles, dtype=np.uint32)
 
 if __name__ == "__main__":
     print("Color mapper test:")
