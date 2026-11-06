@@ -156,6 +156,11 @@ class EmbeddedBarSegment:
                     geometric=self.geometric_nonlinearity, area=self.area)
         return TrialBarResponse(stiffness, force, states, data)
 
+    def evaluate_batch_trial(self, displacement):
+        """Batch axial constitutive points alongside the scalar trial oracle."""
+        from .material_trial import evaluate_bar_batch_trial
+        return evaluate_bar_batch_trial(self, displacement)
+
     def commit(self, response):
         self.committed_states = deepcopy(response.trial_states)
         self.committed_response = deepcopy(response)

@@ -132,6 +132,11 @@ class NonlinearTet10:
                     record_states=record_states, outputs=outputs)
         return TrialElementResponse(k, force, states, data)
 
+    def evaluate_batch_trial(self, displacement):
+        """Batch constitutive points while preserving scalar-q equilibrium sums."""
+        from .material_trial import evaluate_element_batch_trial
+        return evaluate_element_batch_trial(self, displacement)
+
     def commit(self, response):
         if len(response.trial_states) != len(self.committed_states):
             raise ValueError("Wrong integration-point state count")

@@ -234,7 +234,7 @@ class NonlinearSolidSolver:
         u = np.asarray(displacement, dtype=float)
         if u.shape != (self.total_dofs,) or not np.all(np.isfinite(u)):
             raise ValueError("Solid displacement must be a finite global DOF vector")
-        responses = [(el.evaluate_trial(u[dof])
+        responses = [(el.evaluate_batch_trial(u[dof])
                       if type(el) in (NonlinearTet10, TotalLagrangianTet10)
                       else el.evaluate(u[dof])) for el, dof in zip(self.elements, self.dofs)]
         local_stiffness = np.stack([r.stiffness for r in responses])
@@ -249,7 +249,7 @@ class NonlinearSolidSolver:
                 np.add.at(force, dofs, response.internal_force)
         bar_responses = []
         for index, bar in self.bars:
-            response = bar.evaluate_trial(u[self.dofs[index]])
+            response = bar.evaluate_batch_trial(u[self.dofs[index]])
             local_stiffness[index] += response.stiffness
             if ordinary_dofs:
                 # Constructor-validated host DOFs are distinct and nonnegative.

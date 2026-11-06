@@ -8,6 +8,7 @@ real-mesh oracle loads the immutable original Newton module from Git.
 import argparse
 from dataclasses import asdict
 import json
+import math
 from pathlib import Path
 import sys
 import gc
@@ -46,6 +47,8 @@ def timing_row(solver, u, repeats=5, large=False):
     element_time = averaged_call_seconds(lambda: element.evaluate(u[dofs]), repeats)
     trial_method = getattr(element, "evaluate_trial", element.evaluate)
     trial_time = averaged_call_seconds(lambda: trial_method(u[dofs]), repeats)
+    batch_method = getattr(element, "evaluate_batch_trial", trial_method)
+    material_batch_time = averaged_call_seconds(lambda: batch_method(u[dofs]), repeats)
     # Large assemblies have no discarded warmup: avoid doubling an expensive
     # original-code run solely for timing. Every measured call is complete.
     warmup = 0 if large else 1
@@ -54,11 +57,13 @@ def timing_row(solver, u, repeats=5, large=False):
     return dict(elements=len(solver.elements), dofs=solver.total_dofs,
                 embedded_segments=len(solver.bars), repeats=repeats,
                 scalar_element_ms=element_time*1000, trial_element_ms=trial_time*1000,
+                material_batch_element_ms=material_batch_time*1000,
                 scalar_assembly_ms=scalar_time*1000, selected_assembly_ms=selected_time*1000,
                 original_seconds_per_assemble=scalar_time, selected_seconds_per_assemble=selected_time,
                 original_assembly_ms_per_element=scalar_time*1000/len(solver.elements),
                 selected_assembly_ms_per_element=selected_time*1000/len(solver.elements),
-                assembly_speedup=scalar_time/selected_time)
+                assembly_speedup=scalar_time/selected_time,
+                assembly_speedup_basis="cumulative preserved original scalar assembly time / selected path time in this same measurement; not an incremental stage ratio")
 
 
 def averaged_call_seconds(function, repeats=5, target_seconds=.1):
@@ -185,6 +190,13 @@ def main():
     parser.add_argument("--real-mesh-size", type=float, default=.6)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    for name in ("repeats", "large_repeats"):
+        if getattr(args,name)<1:
+            parser.error("--"+name.replace("_","-")+" must be positive")
+    if args.synthetic_elements<6:
+        parser.error("--synthetic-elements must request at least one six-Tet10 block")
+    if not math.isfinite(args.real_mesh_size) or args.real_mesh_size<=0:
+        parser.error("--real-mesh-size must be finite and positive")
     if args.record_goldens:
         print(json.dumps(record_original_fixtures(), indent=2), flush=True)
         return
@@ -192,6 +204,8 @@ def main():
         print(json.dumps(record_real_original_fixture(),indent=2),flush=True)
         return
     report = dict(provenance=source_provenance(), workload="six-Tet10 curved damaged concrete with two embedded steel segments",
+                  timing_method="Median samples; element samples average calls for roughly0.1seconds each. Large assembly samples execute complete calls with no discarded warmup. No thread or numerical settings changed.",
+                  speedup_basis="Cumulative speedups divide original scalar assembly or immutable-original Newton-driver time by selected-path time, measured side by side. Incremental ratios are separately labelled when reporting consecutive stage JSON files.",
                   timings={})
     for name,geometric,quadrature in (*CONFIGURATIONS,("small_strain_keast14",False,"keast14")):
         solver,u=assembly_case(curved=True,geometric=geometric,damaged=True,quadrature=quadrature)

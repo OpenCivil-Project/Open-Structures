@@ -108,6 +108,11 @@ class LinearElastic3D:
         self.E, self.nu = float(E), float(nu)
         self.C = elastic_matrix(E, nu)
 
+    def integrate_batch(self, strains, committed_states=None, characteristic_length=None):
+        """Array-backed integration alongside the preserved scalar oracle."""
+        from .material_batch import integrate_batch
+        return integrate_batch(self, strains, committed_states, characteristic_length)
+
     def initial_state(self):
         return {}
 
@@ -187,6 +192,11 @@ class UniaxialSteel:
         self.fy = _positive(fy, "Yield stress")
         self.H = _nonnegative(H, "Isotropic hardening modulus")
 
+    def integrate_batch(self, strains, committed_states=None, characteristic_length=None):
+        """Array-backed axial return mapping; integrate_scalar stays unchanged."""
+        from .material_batch import integrate_batch
+        return integrate_batch(self, strains, committed_states, characteristic_length)
+
     def initial_state(self):
         return {"plastic_strain": 0.0, "equivalent_plastic_strain": 0.0}
 
@@ -220,6 +230,11 @@ class UniaxialSteel:
 class UniaxialElastic:
     def __init__(self, E):
         self.E = _positive(E, "Young's modulus")
+
+    def integrate_batch(self, strains, committed_states=None, characteristic_length=None):
+        """Array-backed axial elasticity alongside integrate_scalar."""
+        from .material_batch import integrate_batch
+        return integrate_batch(self, strains, committed_states, characteristic_length)
 
     def initial_state(self):
         return {}
@@ -444,3 +459,17 @@ def uniaxial_material_from_dict(data):
                              _required(config, "fy", "yield_stress"),
                              config.get("H", config.get("hardening_modulus", 0.0)))
     raise ValueError(f"Unsupported embedded reinforcement material: {model}")
+
+
+# Capture hooks when the scalar module is loaded. Batch paths must not bypass
+# later class or instance overrides, including private concrete-law hooks.
+_BATCH_ORIGINAL_METHODS = {
+    kind: {name: getattr(kind, name) for name in names}
+    for kind, names in (
+        (LinearElastic3D, ("integrate", "initial_state")),
+        (J2Steel3D, ("integrate", "initial_state")),
+        (ConcreteDamage3D, ("integrate", "initial_state", "_softening_length", "_damage", "_dissipation")),
+        (UniaxialSteel, ("integrate_scalar", "initial_state")),
+        (UniaxialElastic, ("integrate_scalar", "initial_state")),
+    )
+}
