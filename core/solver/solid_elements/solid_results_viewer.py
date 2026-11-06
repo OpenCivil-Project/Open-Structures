@@ -7,15 +7,15 @@ accepted states. Supports quadratic geometry, deformation and element queries.
 """
 
 import numpy as np
-import sys, os, json, tempfile
+import sys, os, json, tempfile, time
 from collections import Counter
 
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget,
                              QVBoxLayout, QHBoxLayout, QLabel,
                              QComboBox, QPushButton, QFrame, QSizePolicy,
                              QSlider, QCheckBox, QDoubleSpinBox)
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QColor, QPainter, QLinearGradient, QFont
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtGui import QColor, QPainter, QLinearGradient, QFont, QShortcut, QKeySequence
 
 import pyqtgraph.opengl as gl
 from pyqtgraph.opengl import GLMeshItem
@@ -106,6 +106,18 @@ class SolidResultsViewer(QMainWindow):
         self._history_steps = self._usable_history_steps(steps)
         self._active_step_index = len(self._history_steps)-1 if self._history_steps else None
         self.step_combo = None
+        self.step_controls = None
+        self.step_slider = None
+        self.step_label = None
+        self.previous_step_button = None
+        self.next_step_button = None
+        self.play_button = None
+        self.playback_speed_combo = None
+        self._playback_timer = QTimer(self)
+        self._playback_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._playback_timer.timeout.connect(self._advance_playback)
+        self._playback_next_time = None
+        self._playback_advancing = False
         if self._history_steps:
             self._apply_step_snapshot(self._history_steps[-1][1])
         self._reinforcement_items = []
@@ -116,6 +128,7 @@ class SolidResultsViewer(QMainWindow):
         self.cut_enabled = False
         self.cut_axis    = 0          
         self.cut_value   = 0.0        
+        self._cut_default_initialized = False
 
         self._node_coords_arr   = None  
         self._node_disp_arr     = None  
@@ -195,8 +208,35 @@ class SolidResultsViewer(QMainWindow):
             label += f"; control {float(control):.6g} m"
         return label
 
+    def _sync_step_controls(self, index):
+        for control in (self.step_combo, self.step_slider):
+            if control is None:
+                continue
+            blocked = control.blockSignals(True)
+            try:
+                if control is self.step_combo:
+                    control.setCurrentIndex(index)
+                else:
+                    control.setValue(index)
+            finally:
+                control.blockSignals(blocked)
+        if self.step_label is not None:
+            number, step = self._history_steps[index]
+            label = self._step_label(number, step)
+            for key, name in (("lambda", "lambda"), ("path_factor", "path"),
+                              ("load_multiplier", "load multiplier")):
+                if step.get(key) is not None:
+                    label += f"; {name} {float(step[key]):.6g}"
+            self.step_label.setText(label)
+            self.step_slider.setToolTip(label)
+            self.previous_step_button.setEnabled(index > 0)
+            self.next_step_button.setEnabled(index < len(self._history_steps)-1)
+
     def _on_step_changed(self, index):
         if not 0 <= index < len(self._history_steps):
+            return
+        self._sync_step_controls(index)
+        if index == self._active_step_index:
             return
         selected_component = self.combo.currentText()
         self._active_step_index = index
@@ -204,8 +244,6 @@ class SolidResultsViewer(QMainWindow):
         self._reinforcement_geometry = None
         self._node_disp_arr = None
         self._elem_stress_arr = None
-        self._selected_elem_idx = None
-        self._query_lbl.setText("—")
         components = self._available_components()
         self.phase_controls.setVisible(bool(self._phase_values))
         previous_block = self.combo.blockSignals(True)
@@ -217,6 +255,60 @@ class SolidResultsViewer(QMainWindow):
         finally:
             self.combo.blockSignals(previous_block)
         self._render(self.combo.currentText())
+        if index == len(self._history_steps)-1:
+            self._pause_playback()
+        elif self._playback_timer.isActive() and not self._playback_advancing:
+            self._playback_next_time = time.monotonic()+self._playback_interval_seconds()
+
+    def _step_by(self, offset):
+        if len(self._history_steps) > 1:
+            self._on_step_changed(max(0, min(len(self._history_steps)-1,
+                                           self._active_step_index+offset)))
+
+    def _playback_interval_seconds(self):
+        speed = float(self.playback_speed_combo.currentData()) if self.playback_speed_combo else 1.
+        return .5/speed
+
+    def _pause_playback(self):
+        self._playback_timer.stop()
+        self._playback_next_time = None
+        if self.play_button is not None:
+            self.play_button.setText("Play")
+
+    def _toggle_playback(self):
+        if len(self._history_steps) <= 1:
+            return
+        if self._playback_timer.isActive():
+            self._pause_playback()
+            return
+        if self._active_step_index == len(self._history_steps)-1:
+            self._on_step_changed(0)
+        interval = self._playback_interval_seconds()
+        self._playback_next_time = time.monotonic()+interval
+        self._playback_timer.start(round(interval*1000))
+        self.play_button.setText("Pause")
+
+    def _on_playback_speed_changed(self):
+        if self._playback_timer.isActive():
+            interval = self._playback_interval_seconds()
+            self._playback_timer.setInterval(round(interval*1000))
+            self._playback_next_time = time.monotonic()+interval
+
+    def _advance_playback(self):
+        if (self._playback_advancing or not self._playback_timer.isActive()
+                or self._playback_next_time is None):
+            return
+        now = time.monotonic()
+        if now < self._playback_next_time:
+            return
+        interval = self._playback_interval_seconds()
+        due = 1+int((now-self._playback_next_time)//interval)
+        self._playback_next_time += due*interval
+        self._playback_advancing = True
+        try:
+            self._step_by(due)
+        finally:
+            self._playback_advancing = False
 
     def _build_ui(self):
         central = QWidget()
@@ -266,6 +358,49 @@ class SolidResultsViewer(QMainWindow):
             self.step_combo.setCurrentIndex(len(self._history_steps)-1)
             self.step_combo.currentIndexChanged.connect(self._on_step_changed)
             side_layout.addWidget(self.step_combo)
+            if len(self._history_steps) > 1:
+                self.step_controls = QWidget()
+                step_layout = QVBoxLayout(self.step_controls)
+                step_layout.setContentsMargins(0,0,0,0)
+                step_layout.setSpacing(6)
+                self.step_slider = QSlider(Qt.Orientation.Horizontal)
+                self.step_slider.setRange(0,len(self._history_steps)-1)
+                self.step_slider.setValue(self._active_step_index)
+                self.step_slider.valueChanged.connect(self._on_step_changed)
+                step_layout.addWidget(self.step_slider)
+                self.step_label = QLabel()
+                self.step_label.setWordWrap(True)
+                step_layout.addWidget(self.step_label)
+                buttons = QHBoxLayout()
+                self.previous_step_button = QPushButton("Prev")
+                self.next_step_button = QPushButton("Next")
+                self.play_button = QPushButton("Play")
+                self.previous_step_button.clicked.connect(lambda: self._step_by(-1))
+                self.next_step_button.clicked.connect(lambda: self._step_by(1))
+                self.play_button.clicked.connect(self._toggle_playback)
+                for button in (self.previous_step_button,self.play_button,self.next_step_button):
+                    buttons.addWidget(button)
+                step_layout.addLayout(buttons)
+                self.playback_speed_combo = QComboBox()
+                for label,speed in (("1x",1.),("2x",2.),("4x",4.)):
+                    self.playback_speed_combo.addItem(label,speed)
+                self.playback_speed_combo.setToolTip("Playback speed: 1x shows two saved states per second.")
+                self.playback_speed_combo.currentIndexChanged.connect(self._on_playback_speed_changed)
+                step_layout.addWidget(self.playback_speed_combo)
+                side_layout.addWidget(self.step_controls)
+                self._sync_step_controls(self._active_step_index)
+                self._step_shortcuts = []
+                self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+                for target in (self,self.gl_view,self.step_controls,self.step_combo):
+                    for key,callback in ((Qt.Key.Key_Left,lambda: self._step_by(-1)),
+                                         (Qt.Key.Key_Right,lambda: self._step_by(1)),
+                                         (Qt.Key.Key_Space,self._toggle_playback)):
+                        shortcut = QShortcut(QKeySequence(key),target)
+                        shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut
+                                            if target is self.step_controls else Qt.ShortcutContext.WidgetShortcut)
+                        shortcut.setAutoRepeat(False)
+                        shortcut.activated.connect(callback)
+                        self._step_shortcuts.append(shortcut)
 
         side_layout.addWidget(QLabel("RESULTS COMPONENT"))
         self.combo = QComboBox()
@@ -492,8 +627,9 @@ class SolidResultsViewer(QMainWindow):
 
         self._model_min = coords.min(axis=0)
         self._model_max = coords.max(axis=0)
-        if self.cut_value == 0.0:
+        if self.cut_value == 0.0 and (len(self._history_steps) <= 1 or not self._cut_default_initialized):
             self.cut_value = float(self._model_max[self.cut_axis])
+            self._cut_default_initialized = True
 
         all_verts, all_colors, all_deltas = [], [], []
         face_elem_mapping = []
@@ -602,6 +738,8 @@ class SolidResultsViewer(QMainWindow):
             self.stats_label.setText(self._step_label(number, step)+"\n"+self.stats_label.text())
         if not self._converged:
             self.stats_label.setText("INCOMPLETE ANALYSIS\n"+self.stats_label.text())
+        if self._selected_elem_idx is not None:
+            self._update_element_query()
 
     def _update_recovery_note(self):
         reinforcement = self._current_component.startswith("reinforcement_")
@@ -890,6 +1028,12 @@ class SolidResultsViewer(QMainWindow):
 
         self._selected_elem_idx = hit_elem_idx
         self._update_highlight()
+        self._update_element_query()
+
+    def _update_element_query(self):
+        hit_elem_idx = self._selected_elem_idx
+        if hit_elem_idx is None:
+            return
 
         el_data  = self.dm.elements[hit_elem_idx]
         node_ids = [self.dm.nodes[ni].get('id', ni+1) for ni in el_data['node_indices']]
@@ -963,6 +1107,7 @@ class SolidResultsViewer(QMainWindow):
         on a dead context and crashes with:
             AttributeError: 'NoneType' object has no attribute 'hasExtension'
         """
+        self._pause_playback()
         try:
             for item in list(self.gl_view.items):
                 self.gl_view.removeItem(item)
