@@ -300,7 +300,7 @@ def _j2(material, e, old):
     q = np.sqrt(np.maximum(0.,1.5*(s[:,None,:] @ metric[...,None])[:,0,0]))
     f = q-(m.fy+m.H*alpha)
     plastic_increment = np.zeros(len(e))
-    stress = trial.copy(); tangent = np.broadcast_to(m.C,(len(e),6,6)).copy()
+    stress = trial.copy(); tangent = np.array(np.broadcast_to(m.C,(len(e),6,6)),dtype=float,copy=True)
     active = f > 0
     denominator = 3*m.G+m.H
     dp = f[active]/denominator; qa, sa = q[active], s[active]
@@ -320,14 +320,14 @@ def _j2(material, e, old):
 def _uniaxial(material, e, old):
     m = material
     if type(m) is UniaxialElastic:
-        return BatchMaterialResponse({}, {}, m.E*e, np.full(len(e),m.E))
+        return BatchMaterialResponse({}, {}, m.E*e, np.full(len(e),m.E,dtype=float))
     ep, alpha = old["plastic_strain"].copy(), old["equivalent_plastic_strain"].copy()
     if (not np.all(np.isfinite(ep)) or not np.all(np.isfinite(alpha)) or np.any(alpha < 0)
             or ep.size and (np.max(np.abs(ep)) > 1e40 or np.max(np.abs(alpha)) > 1e40)):
         return None
     trial = m.E*(e-ep)
     f = np.abs(trial)-(m.fy+m.H*alpha)
-    stress, tangent = trial.copy(), np.full(len(e),m.E)
+    stress, tangent = trial.copy(), np.full(len(e),m.E,dtype=float)
     active = f > 0
     dg, direction = f[active]/(m.E+m.H), np.sign(trial[active])
     ep[active] += direction*dg

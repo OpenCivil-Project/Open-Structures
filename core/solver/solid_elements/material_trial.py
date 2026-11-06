@@ -10,6 +10,10 @@ from .material_batch import builtin_batch_material, pack_states, state_fingerpri
 from .trial_response import geometry_payload, plain_histories, safe_record_values
 
 
+def _shapes_match(values):
+    return all(getattr(array, "shape", None) == shape for array, shape in values)
+
+
 def _packed_histories(element):
     fingerprint = state_fingerprint(element.committed_states)
     saved = getattr(element, "_batch_history_cache", None)
@@ -35,7 +39,18 @@ def evaluate_element_batch_trial(element, displacement):
             or getattr(element.evaluate, "__func__", None) is not expected
             or not plain_histories(element.material, element.committed_states)):
         return element.evaluate_trial(u)
-    kin, count = element.kinematics, len(element.kinematics.weights)
+    kin = element.kinematics
+    # Unsupported cache mutations must retain the scalar zip/index behavior,
+    # including its error order, instead of introducing new validation errors.
+    if getattr(kin.weights, "ndim", None) != 1:
+        return element.evaluate(u)
+    count = len(kin.weights)
+    interpolation = kin.gradients if geometric else kin.B_matrices
+    shape = (count, 3, 10) if geometric else (count, 6, 30)
+    if (count == 0 or len(element.committed_states) != count or not _shapes_match((
+            (interpolation, shape), (kin.quadrature_points, (count, 3)),
+            (kin.shape_values, (count, 10)), (kin.coords, (10, 3))))):
+        return element.evaluate(u)
     strains = np.empty((count, 6))
     bs = []
     if geometric:
@@ -99,7 +114,15 @@ def evaluate_bar_batch_trial(bar, displacement):
             or getattr(bar.evaluate,"__func__",None) is not _SCALAR_BAR_EVALUATE
             or not plain_histories(bar.material,bar.committed_states)):
         return bar.evaluate_trial(u)
+    if getattr(bar.weights, "ndim", None) != 1:
+        return bar.evaluate(u)
     count = len(bar.weights)
+    if (count == 0 or len(bar.committed_states) != count or not _shapes_match((
+            (bar.B, (count, 30)), (bar.positions, (count, 3))))):
+        return bar.evaluate(u)
+    if bar.geometric_nonlinearity and not _shapes_match((
+            (bar.directional_gradients, (count, 10)), (bar.direction, (3,)))):
+        return bar.evaluate(u)
     strains, stretches = np.empty(count), np.empty(count)
     bs = []
     for q,b in enumerate(bar.B):

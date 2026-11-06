@@ -158,6 +158,8 @@ class NonlinearSolidSolver:
         self.penalty = self._rigid_link_stiffness()
         self.result = None
         self.failed_attempts = []
+        self._batch_evaluator = None
+        self._bar_scatter = None
 
     def _rigid_link_stiffness(self):
         if not getattr(self.dm, "rigid_links", []):
@@ -230,33 +232,71 @@ class NonlinearSolidSolver:
         return csc_matrix((stiffness.data[pattern[2]], pattern[3].copy(), pattern[4].copy()),
                           shape=pattern[5])
 
+    def _bar_assembly_layers(self):
+        """Independent host layers retain each host's original bar-add order."""
+        hosts = np.array([index for index, _ in self.bars], dtype=np.intp)
+        cached = self._bar_scatter
+        if cached is None or not np.array_equal(hosts, cached[0]):
+            counts, layers = {}, []
+            for number, host in enumerate(hosts):
+                position = counts.get(int(host), 0)
+                counts[int(host)] = position+1
+                if position == len(layers):
+                    layers.append(([], []))
+                layers[position][0].append(host)
+                layers[position][1].append(number)
+            layers = [(np.asarray(h, dtype=np.intp), np.asarray(b, dtype=np.intp))
+                      for h, b in layers]
+            scatter = np.concatenate((self.dofs.ravel(), self.dofs[hosts].ravel()))
+            self._bar_scatter = cached = (hosts, layers, scatter)
+        return cached[1], cached[2]
+
     def assemble(self, displacement):
         u = np.asarray(displacement, dtype=float)
         if u.shape != (self.total_dofs,) or not np.all(np.isfinite(u)):
             raise ValueError("Solid displacement must be a finite global DOF vector")
-        responses = [(el.evaluate_batch_trial(u[dof])
-                      if type(el) in (NonlinearTet10, TotalLagrangianTet10)
-                      else el.evaluate(u[dof])) for el, dof in zip(self.elements, self.dofs)]
-        local_stiffness = np.stack([r.stiffness for r in responses])
-        ordinary_dofs = np.array_equal(self.dofs, self._pattern_dofs)
+        ordinary_dofs = (type(self.dofs) is np.ndarray and
+                         self.dofs.dtype == self._pattern_dofs.dtype and
+                         np.array_equal(self.dofs, self._pattern_dofs))
+        evaluation = None
         if ordinary_dofs:
-            force = np.bincount(self.dofs.ravel(),
-                                weights=np.stack([r.internal_force for r in responses]).ravel(),
-                                minlength=self.total_dofs)
+            from .batch_assembler import BatchedSolidEvaluator
+            if self._batch_evaluator is None:
+                self._batch_evaluator = BatchedSolidEvaluator(self)
+            evaluation = self._batch_evaluator.evaluate(u)
+        if evaluation is not None:
+            responses, bar_responses = evaluation.responses, evaluation.bar_responses
+            # Keep continuum responses independent of the assembled bar terms.
+            local_stiffness = evaluation.element_stiffness.copy()
+            layers, scatter = self._bar_assembly_layers()
+            for hosts, bars in layers:
+                local_stiffness[hosts] += evaluation.bar_stiffness[bars]
+            weights = np.concatenate((evaluation.element_force.ravel(),
+                                      evaluation.bar_force.ravel()))
+            force = np.bincount(scatter, weights=weights, minlength=self.total_dofs)
         else:
-            force = np.zeros(self.total_dofs)
-            for dofs, response in zip(self.dofs, responses):
-                np.add.at(force, dofs, response.internal_force)
-        bar_responses = []
-        for index, bar in self.bars:
-            response = bar.evaluate_batch_trial(u[self.dofs[index]])
-            local_stiffness[index] += response.stiffness
+            # Replay the complete scalar API on unsupported/exceptional data,
+            # retaining its original point order, hooks and validation behavior.
+            responses = [el.evaluate(u[dof]) for el, dof in zip(self.elements, self.dofs)]
+            local_stiffness = np.stack([r.stiffness for r in responses])
             if ordinary_dofs:
-                # Constructor-validated host DOFs are distinct and nonnegative.
-                force[self.dofs[index]] += response.internal_force
+                force = np.bincount(self.dofs.ravel(),
+                                    weights=np.stack([r.internal_force for r in responses]).ravel(),
+                                    minlength=self.total_dofs)
             else:
-                np.add.at(force, self.dofs[index], response.internal_force)
-            bar_responses.append(response)
+                force = np.zeros(self.total_dofs)
+                for dofs, response in zip(self.dofs, responses):
+                    np.add.at(force, dofs, response.internal_force)
+            bar_responses = []
+            for index, bar in self.bars:
+                response = bar.evaluate(u[self.dofs[index]])
+                local_stiffness[index] += response.stiffness
+                if ordinary_dofs:
+                    # Constructor-validated host DOFs are distinct/nonnegative.
+                    force[self.dofs[index]] += response.internal_force
+                else:
+                    np.add.at(force, self.dofs[index], response.internal_force)
+                bar_responses.append(response)
         if (self.total_dofs == self._pattern_total_dofs and
                 np.array_equal(self.rows, self._pattern_rows) and
                 np.array_equal(self.cols, self._pattern_cols)):

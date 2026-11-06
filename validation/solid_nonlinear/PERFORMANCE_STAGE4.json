@@ -1,0 +1,191 @@
+{
+  "provenance": {
+    "original_revision": "ab4567432a7b4ebab83052c32eeba4da01768c00",
+    "source_hash_scope": "current checkout; frozen original hashes remain in original_records.json",
+    "current_revision": "69a41da185e0711698cc8c4904f9fc3e9551c3b4",
+    "sources_sha256": {
+      "core/solver/solid_elements/materials.py": "5b0db4e850342afc01761c027e17f9b8312f5911f8746ed7adfc0b7d2881b9b4",
+      "core/solver/solid_elements/nonlinear_element.py": "805cc75b352d5f8d2462c4c2d846f8b012af1ba6404d977f3948d8ee230c52e6",
+      "core/solver/solid_elements/total_lagrangian.py": "a8370b3df4e038aa209e4ebf0f92266cd41984bb59bb29ec52a12de7efb6e638",
+      "core/solver/solid_elements/embedded_reinforcement.py": "9a5a561e9b3f44f3a9bc7ac5e56c0fa1f1ddce0c4afe51376fc6d324ba930973",
+      "core/solver/solid_elements/nonlinear_solver.py": "2bb6731617a4a383f3fc7c44aac414f7e2fdfe244b53abddf310288cc1d74dce",
+      "core/solver/solid_elements/tet10.py": "b03cf07b192f0478b1d15c1b906764e6abdd86db82bd11d249856b0eedcc5cd1"
+    },
+    "optimized_sources_sha256": {
+      "core/solver/solid_elements/trial_response.py": "46751094b1a59224125503b1b59bd788366f3986c6951d56f73d5e7544822356",
+      "core/solver/solid_elements/result_snapshots.py": "3773efefdb29b6749e227e60fed5c91cb0c3f6fc5beaf81b0e32b50828decbea",
+      "core/solver/solid_elements/material_batch.py": "003ff9f076d51a932fe46a4170c56be57b0513d182bfcdbecbc244ed9da2edbb",
+      "core/solver/solid_elements/material_trial.py": "94715448087f27f43b135da9eaca040258bb3940185073cb2f25e64e9c1f1849",
+      "core/solver/solid_elements/batch_assembler.py": "61e44dd7fd52fb684266f265e13c5826ca24dc47862a2672c93d6ed6c5692da2"
+    },
+    "scalar_method_ast_sha256": {
+      "ConcreteDamage3D.integrate": "65cefcc72cda653abb84cb09e7611aa9a590277bbdca10dd8bc269f271d04f99",
+      "J2Steel3D.integrate": "62919cfb35fb6c7298a76ed37e045144ccaaed1156abf214e71c3152a126aace",
+      "NonlinearTet10.evaluate": "a317719a35c8895013be919d6407a1bd476e1148fa7b341b83d874c788b93e46",
+      "TotalLagrangianTet10.evaluate": "e36f6c1fd1fc8b2f2a223976c020e4421c3949f62850feabb74bb9c7a165c362",
+      "EmbeddedBarSegment.evaluate": "f4fa04a8d4050fe297ec2fc88d7a781db2b3eee6f97c759ff2f491c2c4421e34"
+    },
+    "numpy_version": "1.26.4",
+    "seed_assembly": 6871,
+    "seed_curved_single_tet": 683
+  },
+  "workload": "six-Tet10 curved damaged concrete with two embedded steel segments",
+  "timing_method": "Median samples; element samples average calls for roughly0.1seconds each. Large assembly samples execute complete calls with no discarded warmup. No thread or numerical settings changed.",
+  "speedup_basis": "Cumulative speedups divide original scalar assembly or immutable-original Newton-driver time by selected-path time, measured side by side. Incremental ratios are separately labelled when reporting consecutive stage JSON files.",
+  "timings": {
+    "small_strain_four": {
+      "elements": 6,
+      "dofs": 81,
+      "embedded_segments": 2,
+      "repeats": 7,
+      "scalar_element_ms": 3.72326774208153,
+      "trial_element_ms": 2.35320392148067,
+      "material_batch_element_ms": 1.354038888772872,
+      "scalar_assembly_ms": 17.13249999738764,
+      "selected_assembly_ms": 2.8850000016973354,
+      "original_seconds_per_assemble": 0.01713249999738764,
+      "selected_seconds_per_assemble": 0.0028850000016973354,
+      "original_assembly_ms_per_element": 2.855416666231273,
+      "selected_assembly_ms_per_element": 0.48083333361622255,
+      "assembly_speedup": 5.938474865618044,
+      "assembly_speedup_basis": "cumulative preserved original scalar assembly time / selected path time in this same measurement; not an incremental stage ratio"
+    },
+    "total_lagrangian_four": {
+      "elements": 6,
+      "dofs": 81,
+      "embedded_segments": 2,
+      "repeats": 7,
+      "scalar_element_ms": 3.5344249999980093,
+      "trial_element_ms": 3.4762777776685887,
+      "material_batch_element_ms": 2.1339813952921713,
+      "scalar_assembly_ms": 23.949500005983282,
+      "selected_assembly_ms": 3.8865999958943576,
+      "original_seconds_per_assemble": 0.023949500005983282,
+      "selected_seconds_per_assemble": 0.0038865999958943576,
+      "original_assembly_ms_per_element": 3.991583334330547,
+      "selected_assembly_ms_per_element": 0.647766665982393,
+      "assembly_speedup": 6.16206968334342,
+      "assembly_speedup_basis": "cumulative preserved original scalar assembly time / selected path time in this same measurement; not an incremental stage ratio"
+    },
+    "total_lagrangian_keast14": {
+      "elements": 6,
+      "dofs": 81,
+      "embedded_segments": 2,
+      "repeats": 7,
+      "scalar_element_ms": 12.571828571838394,
+      "trial_element_ms": 13.077127272316085,
+      "material_batch_element_ms": 4.5147499999334935,
+      "scalar_assembly_ms": 92.28069999517174,
+      "selected_assembly_ms": 6.4835000011953525,
+      "original_seconds_per_assemble": 0.09228069999517174,
+      "selected_seconds_per_assemble": 0.0064835000011953525,
+      "original_assembly_ms_per_element": 15.380116665861957,
+      "selected_assembly_ms_per_element": 1.0805833335325588,
+      "assembly_speedup": 14.233161097888193,
+      "assembly_speedup_basis": "cumulative preserved original scalar assembly time / selected path time in this same measurement; not an incremental stage ratio"
+    },
+    "small_strain_keast14": {
+      "elements": 6,
+      "dofs": 81,
+      "embedded_segments": 2,
+      "repeats": 7,
+      "scalar_element_ms": 9.62640833313344,
+      "trial_element_ms": 9.480913333148541,
+      "material_batch_element_ms": 2.706466666832394,
+      "scalar_assembly_ms": 153.08309999818448,
+      "selected_assembly_ms": 5.520099999557715,
+      "original_seconds_per_assemble": 0.15308309999818448,
+      "selected_seconds_per_assemble": 0.005520099999557715,
+      "original_assembly_ms_per_element": 25.513849999697413,
+      "selected_assembly_ms_per_element": 0.9200166665929524,
+      "assembly_speedup": 27.731943263790495,
+      "assembly_speedup_basis": "cumulative preserved original scalar assembly time / selected path time in this same measurement; not an incremental stage ratio"
+    },
+    "short_displacement_control": {
+      "selected_seconds": 0.1296860000002198,
+      "scalar_assembly_seconds": 0.27735470000334317,
+      "original_seconds": 0.4194372999991174
+    }
+  },
+  "equivalence": {
+    "original_revision": "ab4567432a7b4ebab83052c32eeba4da01768c00",
+    "scalar_method_bodies_unchanged": true,
+    "cases": {
+      "straight_small_virgin": {
+        "stiffness": 0.0,
+        "internal_force": 0.0,
+        "trial_states": 0.0,
+        "bar_trial_states": 0.0
+      },
+      "straight_small_damaged": {
+        "stiffness": 0.0,
+        "internal_force": 0.0,
+        "trial_states": 0.0,
+        "bar_trial_states": 0.0
+      },
+      "straight_tl_virgin": {
+        "stiffness": 0.0,
+        "internal_force": 0.0,
+        "trial_states": 0.0,
+        "bar_trial_states": 0.0
+      },
+      "straight_tl_damaged": {
+        "stiffness": 0.0,
+        "internal_force": 0.0,
+        "trial_states": 0.0,
+        "bar_trial_states": 0.0
+      },
+      "curved_small_virgin": {
+        "stiffness": 0.0,
+        "internal_force": 0.0,
+        "trial_states": 0.0,
+        "bar_trial_states": 0.0
+      },
+      "curved_small_damaged": {
+        "stiffness": 0.0,
+        "internal_force": 0.0,
+        "trial_states": 0.0,
+        "bar_trial_states": 0.0
+      },
+      "curved_tl_virgin": {
+        "stiffness": 0.0,
+        "internal_force": 0.0,
+        "trial_states": 0.0,
+        "bar_trial_states": 0.0
+      },
+      "curved_tl_damaged": {
+        "stiffness": 0.0,
+        "internal_force": 0.0,
+        "trial_states": 0.0,
+        "bar_trial_states": 0.0
+      }
+    },
+    "maximum_relative_norm_differences": {
+      "stiffness": 0.0,
+      "internal_force": 0.0,
+      "trial_states": 0.0,
+      "bar_trial_states": 0.0
+    },
+    "short_run_final_relative_norm_differences": {
+      "displacements": 0.0,
+      "reactions": 0.0,
+      "load_factor": 0.0
+    },
+    "short_run_counts": {
+      "original_iterations": [
+        3,
+        4,
+        4
+      ],
+      "selected_iterations": [
+        3,
+        4,
+        4
+      ],
+      "original_accepted_steps": 3,
+      "selected_accepted_steps": 3,
+      "original_rejected_attempts": 0,
+      "selected_rejected_attempts": 0
+    }
+  }
+}

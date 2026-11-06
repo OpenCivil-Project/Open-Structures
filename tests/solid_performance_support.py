@@ -175,6 +175,13 @@ def source_provenance():
                 current_revision=subprocess.check_output([git_executable(), "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                 sources_sha256={name: hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
                                 for name in ORIGINAL_SOURCES},
+                optimized_sources_sha256={name: hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
+                    for name in ('core/solver/solid_elements/trial_response.py',
+                                 'core/solver/solid_elements/result_snapshots.py',
+                                 'core/solver/solid_elements/material_batch.py',
+                                 'core/solver/solid_elements/material_trial.py',
+                                 'core/solver/solid_elements/batch_assembler.py')
+                    if (ROOT/name).is_file()},
                 scalar_method_ast_sha256=scalar_method_digests(),
                 numpy_version=np.__version__,
                 seed_assembly=6871, seed_curved_single_tet=683)
