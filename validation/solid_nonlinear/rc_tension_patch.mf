@@ -2,7 +2,14 @@
   "info": {
     "name": "RC tension compatibility patch",
     "description": "Idealized homogeneous prescribed-strain concrete/embedded-steel cube; analytical material and perfect-bond verification, not an experiment.",
-    "units": "SI: m, N, Pa, N/m"
+    "units": "N, m, C"
+  },
+  "grid": {
+    "x": [0, 0.1, 0.2],
+    "y": [0, 0.1, 0.2],
+    "z": [0, 0.1, 0.2],
+    "bubble_size": 0.0125,
+    "bubble_extension": 0.03125
   },
   "nodes": [
     {
@@ -387,6 +394,7 @@
   "materials": [
     {
       "name": "Concrete_energy_patch",
+      "type": "Concrete",
       "E": 30000000000,
       "nu": 0,
       "rho": 0,
@@ -400,6 +408,7 @@
     }
   ],
   "elements": [],
+  "sections": [],
   "solid_elements": [
     {
       "id": 1,
@@ -501,6 +510,7 @@
   "load_patterns": [
     {
       "name": "PATCH",
+      "type": "OTHER",
       "sw_mult": 0
     }
   ],

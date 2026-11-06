@@ -25,6 +25,20 @@ EXAMPLE = (Path(__file__).resolve().parents[1] / "validation" /
 
 class NativeRcTensionExampleTests(unittest.TestCase):
     def test_native_file_runs_without_meshing_and_matches_analytical_work(self):
+        # The same example must parse through the desktop's ordinary model
+        # loader as well as the solid runner. Supply its production legacy
+        # import alias only within this check; no frame analysis is run.
+        from core.model import StructuralModel
+        from core.solver.linear_static import element_library
+        desktop_model = StructuralModel()
+        with patch.dict("sys.modules", {"element_library": element_library}):
+            with contextlib.redirect_stdout(io.StringIO()):
+                desktop_model.load_from_file(str(EXAMPLE))
+        self.assertEqual(len(desktop_model.nodes), 27)
+        self.assertEqual(desktop_model.saved_unit_system, "N, m, C")
+        self.assertEqual(desktop_model.grid.x_grids, [0, .1, .2])
+        self.assertEqual(desktop_model.grid.y_grids, [0, .1, .2])
+        self.assertEqual(desktop_model.grid.z_grids, [0, .1, .2])
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "rc_tension_patch_results.json"
             with patch("core.solver.solid_elements.solid_main_engine._mesh_frame_model") as mesh:
