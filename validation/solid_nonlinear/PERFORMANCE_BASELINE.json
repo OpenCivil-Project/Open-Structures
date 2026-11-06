@@ -1,0 +1,40 @@
+{
+  "provenance": {
+    "original_revision": "ab4567432a7b4ebab83052c32eeba4da01768c00",
+    "sources_sha256": {
+      "core/solver/solid_elements/materials.py": "ff1c1cff65ba8e526aba9544ad7709e8c578e6d864717df7c1df7bd76fd2dfa2",
+      "core/solver/solid_elements/nonlinear_element.py": "bd23096c8101c83144cbcecc64861a91edb24927f8f7e8e02771465cd976b90e",
+      "core/solver/solid_elements/total_lagrangian.py": "497fa1326794e9591864ad403dcd9c7499a1a916896b8ca04bc3889ae5fd919b",
+      "core/solver/solid_elements/embedded_reinforcement.py": "2aa8f80b256c27c07455364f7d7ecf5165759e03a1a9261ef2472c77898df254",
+      "core/solver/solid_elements/nonlinear_solver.py": "e720b1f63d421e1db74a9abf6b33605ae93a949dbdbda0590c8288ee5e4f3bde",
+      "core/solver/solid_elements/tet10.py": "b03cf07b192f0478b1d15c1b906764e6abdd86db82bd11d249856b0eedcc5cd1"
+    },
+    "scalar_method_ast_sha256": {
+      "ConcreteDamage3D.integrate": "65cefcc72cda653abb84cb09e7611aa9a590277bbdca10dd8bc269f271d04f99",
+      "J2Steel3D.integrate": "62919cfb35fb6c7298a76ed37e045144ccaaed1156abf214e71c3152a126aace",
+      "NonlinearTet10.evaluate": "a317719a35c8895013be919d6407a1bd476e1148fa7b341b83d874c788b93e46",
+      "TotalLagrangianTet10.evaluate": "e36f6c1fd1fc8b2f2a223976c020e4421c3949f62850feabb74bb9c7a165c362",
+      "EmbeddedBarSegment.evaluate": "f4fa04a8d4050fe297ec2fc88d7a781db2b3eee6f97c759ff2f491c2c4421e34"
+    },
+    "numpy_version": "1.26.4",
+    "seed_assembly": 6871,
+    "seed_curved_single_tet": 683
+  },
+  "workload": "six-Tet10 curved damaged concrete with two embedded steel segments",
+  "timings": {
+    "small_strain_keast14": {
+      "scalar_element_ms": 8.93299999734154,
+      "scalar_assembly_ms": 56.861400000343565,
+      "selected_assembly_ms": 55.72100000426872
+    },
+    "total_lagrangian_keast14": {
+      "scalar_element_ms": 11.982500000158325,
+      "scalar_assembly_ms": 75.17989999905694,
+      "selected_assembly_ms": 73.69330000074115
+    },
+    "short_displacement_control": {
+      "selected_seconds": 0.3864670000039041,
+      "scalar_assembly_seconds": 0.425133900003857
+    }
+  }
+}
