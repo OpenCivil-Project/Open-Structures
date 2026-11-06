@@ -1,18 +1,19 @@
 """
 SolidResultsViewer — Phase 5d
 ==============================
-Standalone PyQt6 window that renders Tet4/10 solid mesh with von Mises
-stress colors using GLMeshItem. Now with real-time deflection scaling
-and exact 3D Ray-Casting for Element Selection!
+Standalone PyQt6 solid results: weighted integration-point contours, continuous
+phase and computed regularized-band iso surfaces, reinforcement and saved
+accepted states. Supports quadratic geometry, deformation and element queries.
 """
 
 import numpy as np
 import sys, os, json, tempfile
+from collections import Counter
 
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget,
                              QVBoxLayout, QHBoxLayout, QLabel,
                              QComboBox, QPushButton, QFrame, QSizePolicy,
-                             QSlider)
+                             QSlider, QCheckBox, QDoubleSpinBox)
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QPainter, QLinearGradient, QFont
 
@@ -29,12 +30,14 @@ try:
     from .solid_result_io import (available_result_components, result_component_values,
                                   component_unit, load_result)
     from .tet10 import Tet10Kinematics
+    from .phase_field_visualization import corner_phase_values, phase_display_values, phase_isosurface
 except ImportError:  # Standalone solid viewer process.
     from solid_color_mapper import (stress_to_colors, element_to_node_stresses,
                                     tetrahedron_surface_triangles)
     from solid_result_io import (available_result_components, result_component_values,
                                  component_unit, load_result)
     from tet10 import Tet10Kinematics
+    from phase_field_visualization import corner_phase_values, phase_display_values, phase_isosurface
 
 class ColorBar(QWidget):
     def __init__(self, vmin=0.0, vmax=1.0, label="Von Mises (Pa)", parent=None):
@@ -87,14 +90,27 @@ class ColorBar(QWidget):
 
 class SolidResultsViewer(QMainWindow):
     def __init__(self, solid_dm, stress_results, U_full=None, parent=None,
-                 reinforcement_results=None):
+                 reinforcement_results=None, steps=None, converged=None):
         super().__init__(parent)
         self.dm      = solid_dm
+        result = getattr(solid_dm,"solid_result",None)
+        default_converged = result.get("converged",True) if isinstance(result,dict) else getattr(result,"converged",True)
+        self._converged = bool(default_converged if converged is None else converged)
         self.results = stress_results
         self.U_full  = U_full
         self.reinforcement_results = reinforcement_results or []
+        self._phase_values = corner_phase_values(self.dm.elements,self.results)
+        self._corner_faces = ((0,1,2),(0,1,3),(0,2,3),(1,2,3))
+        self._surface_face_counts = Counter(tuple(sorted(element["node_indices"][i] for i in face))
+            for element in self.dm.elements for face in self._corner_faces)
+        self._history_steps = self._usable_history_steps(steps)
+        self._active_step_index = len(self._history_steps)-1 if self._history_steps else None
+        self.step_combo = None
+        if self._history_steps:
+            self._apply_step_snapshot(self._history_steps[-1][1])
         self._reinforcement_items = []
         self._reinforcement_geometry = None
+        self._phase_item = None
         self.scale_factor = 0.0
 
         self.cut_enabled = False
@@ -111,10 +127,95 @@ class SolidResultsViewer(QMainWindow):
         self._current_component = "von_mises"
 
         self.setWindowTitle("OpenCivil — Solid FEM Stress Viewer")
+        if not self._converged:
+            self.setWindowTitle("OpenCivil — Incomplete solid analysis / accepted states")
         self.resize(1000, 700)
         self.setStyleSheet("background-color: #FFFFFF; color: #333333;")                   
 
         self._build_ui()
+        self._render(self.combo.currentText())
+
+    def _usable_history_steps(self, steps):
+        """Expose accepted snapshots, excluding diagnostics-only histories."""
+        usable = []
+        previous_phase = {}
+        element_ids = [element["id"] for element in self.dm.elements]
+        for number, step in enumerate(steps or []):
+            if not isinstance(step, dict) or "element_results" not in step or "displacements" not in step:
+                continue
+            records = step["element_results"]
+            if not isinstance(records, list) or len(records) != len(element_ids):
+                raise ValueError("Stored solid step does not match the displayed element mesh")
+            if [record["id"] for record in records] != element_ids:
+                raise ValueError("Stored solid step element IDs/order do not match the displayed mesh")
+            displacement = np.asarray(step["displacements"], dtype=float)
+            if displacement.shape != (self.dm.total_dofs,) or not np.all(np.isfinite(displacement)):
+                raise ValueError("Stored solid step has invalid nodal displacements")
+            phase = corner_phase_values(self.dm.elements,records)
+            if phase and ("phase_node_indices" in step or "phase_values" in step):
+                indices = np.asarray(step.get("phase_node_indices",[]),dtype=int)
+                values = np.asarray(step.get("phase_values",[]),dtype=float)
+                if (indices.ndim != 1 or values.shape != indices.shape or len(indices) != len(phase)
+                        or set(indices) != set(phase) or not np.all(np.isfinite(values))
+                        or any(abs(phase[index]-value) > 2e-12 for index,value in zip(indices,values))):
+                    raise ValueError("Stored global phase does not match the element corner phase")
+            if previous_phase and (set(phase) != set(previous_phase) or any(
+                    phase[node] < value-2e-12 for node,value in previous_phase.items())):
+                raise ValueError("Stored irreversible fracture phase heals between accepted steps")
+            previous_phase = phase
+            usable.append((number, step))
+        return usable
+
+    def _apply_step_snapshot(self, step):
+        self.results = step["element_results"]
+        self.U_full = np.asarray(step["displacements"], dtype=float).copy()
+        self.reinforcement_results = step.get("reinforcement_results", [])
+        self._phase_values = corner_phase_values(self.dm.elements,self.results)
+
+    def _available_components(self):
+        components = available_result_components(self.results)
+        if self.reinforcement_results:
+            components += ["reinforcement_stress", "reinforcement_strain"]
+        if self._phase_values:
+            components += ["band_normal_strain"]
+        return components
+
+    @staticmethod
+    def _step_label(number, step):
+        factor = step.get("load_factor")
+        factor_label = f"{float(factor):.6g}" if factor is not None else "unavailable"
+        iterations = step.get("iterations")
+        iterations_label = str(iterations) if iterations is not None else "unavailable"
+        case = step.get("case_name")
+        control = step.get("control_displacement")
+        label = f"Saved state {number+1}: factor {factor_label}; iterations {iterations_label}"
+        if case:
+            label = f"{case} / "+label
+        if control is not None:
+            label += f"; control {float(control):.6g} m"
+        return label
+
+    def _on_step_changed(self, index):
+        if not 0 <= index < len(self._history_steps):
+            return
+        selected_component = self.combo.currentText()
+        self._active_step_index = index
+        self._apply_step_snapshot(self._history_steps[index][1])
+        self._reinforcement_geometry = None
+        self._node_disp_arr = None
+        self._elem_stress_arr = None
+        self._selected_elem_idx = None
+        self._query_lbl.setText("—")
+        components = self._available_components()
+        self.phase_controls.setVisible(bool(self._phase_values))
+        previous_block = self.combo.blockSignals(True)
+        try:
+            self.combo.clear()
+            self.combo.addItems(components or ["von_mises"])
+            if selected_component in components:
+                self.combo.setCurrentText(selected_component)
+        finally:
+            self.combo.blockSignals(previous_block)
         self._render(self.combo.currentText())
 
     def _build_ui(self):
@@ -151,12 +252,24 @@ class SolidResultsViewer(QMainWindow):
         side_layout = QVBoxLayout(self.sidebar)
         side_layout.setContentsMargins(15, 20, 15, 20)
         side_layout.setSpacing(15)
+        if not self._converged:
+            self.incomplete_label = QLabel("INCOMPLETE ANALYSIS\nAccepted states; requested target was not reached.")
+            self.incomplete_label.setWordWrap(True)
+            self.incomplete_label.setStyleSheet("color: #A34B00; font-weight: bold;")
+            side_layout.addWidget(self.incomplete_label)
+
+        if self._history_steps:
+            side_layout.addWidget(QLabel("SAVED ANALYSIS STATE"))
+            self.step_combo = QComboBox()
+            self.step_combo.addItems([self._step_label(number, step)
+                                     for number, step in self._history_steps])
+            self.step_combo.setCurrentIndex(len(self._history_steps)-1)
+            self.step_combo.currentIndexChanged.connect(self._on_step_changed)
+            side_layout.addWidget(self.step_combo)
 
         side_layout.addWidget(QLabel("RESULTS COMPONENT"))
         self.combo = QComboBox()
-        components = available_result_components(self.results)
-        if self.reinforcement_results:
-            components += ["reinforcement_stress", "reinforcement_strain"]
+        components = self._available_components()
         self.combo.addItems(components or ["von_mises"])
         self.combo.currentTextChanged.connect(self._render)
         side_layout.addWidget(self.combo)
@@ -165,6 +278,24 @@ class SolidResultsViewer(QMainWindow):
             "Damage and crack indicators are not explicit physical cracks.")
         self.recovery_note.setWordWrap(True)
         side_layout.addWidget(self.recovery_note)
+        self.phase_controls = QWidget()
+        phase_layout = QVBoxLayout(self.phase_controls)
+        phase_layout.setContentsMargins(0,0,0,0)
+        self.chk_phase_band = QCheckBox("Show regularized fracture band")
+        self.chk_phase_band.setChecked(True)
+        self.chk_phase_band.toggled.connect(lambda: self._render(self.combo.currentText()))
+        phase_layout.addWidget(self.chk_phase_band)
+        phase_layout.addWidget(QLabel("Band iso phase (display threshold):"))
+        self.phase_level = QDoubleSpinBox()
+        self.phase_level.setRange(.05,.95); self.phase_level.setSingleStep(.05); self.phase_level.setValue(.5)
+        self.phase_level.valueChanged.connect(lambda: self._render(self.combo.currentText()))
+        phase_layout.addWidget(self.phase_level)
+        self.fracture_note = QLabel("Band color: red = normal extension; blue = compression. "
+            "Irreversible phase does not heal during closure. This is a diffuse fracture band, "
+            "without a displacement jump, opening width or contact surface.")
+        self.fracture_note.setWordWrap(True); phase_layout.addWidget(self.fracture_note)
+        self.phase_controls.setVisible(bool(self._phase_values))
+        side_layout.addWidget(self.phase_controls)
 
         side_layout.addSpacing(10)
         line = QFrame(); line.setFrameShape(QFrame.Shape.HLine); line.setStyleSheet("color: #DDDDDD"); side_layout.addWidget(line)
@@ -293,6 +424,7 @@ class SolidResultsViewer(QMainWindow):
             )
             self._update_highlight()
             self._update_reinforcement_geometry()
+            self._update_phase_geometry()
 
     def _get_stress_array(self, component):
         values, self._elem_weights = result_component_values(self.results, component)
@@ -319,9 +451,12 @@ class SolidResultsViewer(QMainWindow):
             coords[node['idx']] = node['coords']
 
         reinforcement_component = component.startswith("reinforcement_")
-        is_preview_only = (len(self.results) == 0 and not reinforcement_component)
+        band_component = component == "band_normal_strain"
+        show_translucent_band = band_component or (component == "phase" and self._phase_values
+                                                     and self.chk_phase_band.isChecked())
+        is_preview_only = (len(self.results) == 0 and not reinforcement_component and not band_component)
 
-        if is_preview_only or reinforcement_component:
+        if is_preview_only or reinforcement_component or band_component:
             self._elem_stress_arr = None
             node_colors = np.full((n_nodes, 4), [0.55, 0.65, 0.72, 1.0], dtype=np.float32)
             vmin, vmax  = 0.0, 0.0
@@ -336,11 +471,16 @@ class SolidResultsViewer(QMainWindow):
             integration_values = np.concatenate(self._elem_stress_arr)
             vmin, vmax = float(integration_values.min()), float(integration_values.max())
             ip_min, ip_max = vmin, vmax
-            if component in ("tensile_damage", "compression_damage", "crack_indicator"):
+            if component == "phase" and self._phase_values:
+                # Phase is an actual continuous nodal unknown, unlike local IP damage.
+                node_stress = phase_display_values(elements,self._phase_values,n_nodes)
+            if component in ("tensile_damage", "compression_damage", "crack_indicator", "phase", "degradation"):
                 # Damage has an absolute physical scale. A uniformly damaged
                 # patch must not look blue simply because its minimum is one.
                 vmin, vmax = 0.0, 1.0
-            node_colors, _, _ = stress_to_colors(node_stress, vmin=vmin, vmax=vmax)
+            node_colors, _, _ = stress_to_colors(np.where(np.isfinite(node_stress),node_stress,0.), vmin=vmin, vmax=vmax)
+            if component == "phase" and self._phase_values:
+                node_colors[~np.isfinite(node_stress)] = [0.55,0.65,0.72,1.]
                                                                                  
         self._node_coords_arr = coords.astype(np.float32)
         if self.U_full is not None:
@@ -369,7 +509,11 @@ class SolidResultsViewer(QMainWindow):
                 if not keep:
                     continue
 
-            for f in tet_faces:
+            for face_number,f in enumerate(tet_faces):
+                if show_translucent_band and not self.cut_enabled:
+                    corner_face = self._corner_faces[face_number//4 if len(ni) == 10 else face_number]
+                    if self._surface_face_counts[tuple(sorted(ni[i] for i in corner_face))] != 1:
+                        continue
                 if self.cut_enabled:
                     ax = self.cut_axis
                     if all(coords[ni[fi]][ax] > self.cut_value + 1e-9 for fi in f):
@@ -400,18 +544,24 @@ class SolidResultsViewer(QMainWindow):
         n_tris     = len(self.base_verts) // 3
         self.faces = np.arange(n_tris * 3, dtype=np.uint32).reshape(n_tris, 3)
 
+        if show_translucent_band:
+            self.colors[:,3] = .18
         self.mesh_item = GLMeshItem(
             vertexes=self.current_verts, faces=self.faces,
             faceColors=None, vertexColors=self.colors,
-            smooth=True, drawEdges=True,
+            smooth=True, drawEdges=not show_translucent_band,
             edgeColor=(0.15, 0.15, 0.15, 0.6),
         )
-        self.mesh_item.setGLOptions('opaque')
+        self.mesh_item.setGLOptions('translucent' if show_translucent_band else 'opaque')
         self.gl_view.addItem(self.mesh_item)
 
         self._update_highlight()
         if reinforcement_component:
             vmin, vmax = self._render_reinforcement(component)
+        band_values = self._render_phase_band(component)
+        if band_component:
+            vmin, vmax = (float(band_values.min()),float(band_values.max())) if len(band_values) else (0.,0.)
+        self._update_recovery_note()
 
         if not hasattr(self, '_camera_set') and len(self.base_verts):
             centre = self.base_verts.mean(axis=0)
@@ -432,12 +582,84 @@ class SolidResultsViewer(QMainWindow):
             )
         else:
             self.colorbar.update_range(vmin, vmax, f"{component} ({component_unit(component)})")
-            if component not in ("tensile_damage", "compression_damage", "crack_indicator"):
+            if component not in ("tensile_damage", "compression_damage", "crack_indicator", "phase", "degradation"):
                 ip_min, ip_max = vmin, vmax
             self.stats_label.setText(
                 f"IP Min: {ip_min:.3e}\nIP Max: {ip_max:.3e}\n\n"
                 f"Nodes: {n_nodes}\nElems: {len(elements)}"
             )
+            if component == "phase" and self._phase_values:
+                self.stats_label.setText(f"Corner phase Min: {min(self._phase_values.values()):.3e}\n"
+                    f"Corner phase Max: {max(self._phase_values.values()):.3e}\n"
+                    f"Nodes: {n_nodes}\nElems: {len(elements)}")
+            elif band_component:
+                self.stats_label.setText(f"Band normal strain Min: {vmin:.3e}\nMax: {vmax:.3e}")
+        if self._phase_values:
+            self.stats_label.setText(self.stats_label.text()+f"\nBand iso phase: {self.phase_level.value():.2f}; "
+                f"{len(band_values)} contour triangles")
+        if self._active_step_index is not None:
+            number, step = self._history_steps[self._active_step_index]
+            self.stats_label.setText(self._step_label(number, step)+"\n"+self.stats_label.text())
+        if not self._converged:
+            self.stats_label.setText("INCOMPLETE ANALYSIS\n"+self.stats_label.text())
+
+    def _update_recovery_note(self):
+        reinforcement = self._current_component.startswith("reinforcement_")
+        records = self.reinforcement_results if reinforcement else self.results
+        points = [point for record in records for point in record.get("integration_points", [])]
+        finite = any(point.get("strain_measure") == "green_lagrange" for point in points)
+        stress_measures = {point.get("stress_measure","cauchy") for point in points}
+        stress_label = ("Cauchy stress" if stress_measures == {"cauchy"} else
+                        "second Piola-Kirchhoff stress" if stress_measures <= {"second_piola_kirchhoff","second_piola"}
+                        else "mixed stress measures (see integration-point records)")
+        note = ("Green-Lagrange strain; "+stress_label+". " if finite else "Small-strain continuum results. ")
+        if reinforcement:
+            note = "Reinforcement axial "+("Green-Lagrange strain; "+stress_label+". " if finite
+                                           else "strain and stress. ")
+        note += "Stress and strain contours smooth weighted integration-point means. "
+        if self._phase_values:
+            note += "Phase uses the actual corner-linear field; tensile_energy is current W+ (J/m^3). "
+            note += "Tensile damage here denotes stiffness degradation, not a separate damage law."
+        else:
+            note += "Damage and crack indicators are not explicit physical cracks."
+        self.recovery_note.setText(note)
+
+    def _render_phase_band(self, component):
+        self._phase_item = None
+        if not self._phase_values or (not self.chk_phase_band.isChecked() and component != "band_normal_strain"):
+            return np.array([])
+        elements = [dict(element,strain_measure=next((point.get("strain_measure", "infinitesimal")
+                    for point in record.get("integration_points", [])),"infinitesimal"))
+                    for element,record in zip(self.dm.elements,self.results)]
+        base,displacement,owners,normal_strain = phase_isosurface(
+            elements,self._phase_values,self.U_full,self.phase_level.value())
+        triangles = base.reshape(-1,3,3)
+        if self.cut_enabled and len(triangles):
+            keep = np.any(triangles[:,:,self.cut_axis] <= self.cut_value+1e-9,axis=1)
+            base=triangles[keep].reshape(-1,3)
+            displacement=displacement.reshape(-1,3,3)[keep].reshape(-1,3)
+            owners=owners[keep]; normal_strain=normal_strain[keep]
+        self._phase_base_verts,self._phase_deltas = base,displacement
+        self._phase_owners,self._phase_normal_strain = owners,normal_strain
+        self._phase_faces = np.arange(len(base),dtype=np.uint32).reshape(-1,3)
+        if not len(base):
+            return normal_strain
+        if component == "band_normal_strain":
+            colors,_,_ = stress_to_colors(np.repeat(normal_strain,3))
+        else:
+            colors=np.tile([.55,.55,.55,1.],(len(base),1))
+            colors[np.repeat(normal_strain > 0,3)] = [1.,.15,.05,1.]
+            colors[np.repeat(normal_strain < 0,3)] = [.05,.25,1.,1.]
+        self._phase_colors = colors
+        self._phase_item = GLMeshItem(vertexes=base+displacement*self.scale_factor,
+            faces=self._phase_faces,vertexColors=colors,smooth=False,drawEdges=False)
+        self._phase_item.setGLOptions('opaque'); self.gl_view.addItem(self._phase_item)
+        return normal_strain
+
+    def _update_phase_geometry(self):
+        if self._phase_item is not None:
+            self._phase_item.setMeshData(vertexes=self._phase_base_verts+self._phase_deltas*self.scale_factor,
+                faces=self._phase_faces,vertexColors=self._phase_colors)
 
     def _render_reinforcement(self, component):
         """Display axial bar integration-point stresses/strains on line segments."""
@@ -790,7 +1012,9 @@ if __name__ == "__main__":
 
         app = QApplication(sys.argv)
         viewer = SolidResultsViewer(dm_proxy, stress_results, U_full=U_full,
-                                    reinforcement_results=data.get("reinforcement_results", []))
+                                    reinforcement_results=data.get("reinforcement_results", []),
+                                    steps=data.get("steps"),converged=data.get("convergence",{}).get("converged",
+                                        data.get("analysis",{}).get("converged",data.get("status") != "FAILED")))
         
         icon_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', 'graphic', 'logo.png'))
         if os.path.exists(icon_path):

@@ -10,11 +10,6 @@ from core.boundary import apply_restraint, Restraint
 from core.mesh import Slab, AreaElement 
 from core.units import unit_registry
 from core.reference_curve import sanitize_loaded_curves
-from core.solver.solid_elements.model_persistence import (
-    initialize_solid_model, load_solid_model_data, serialize_solid_model_data,
-    load_solid_material_data, serialize_solid_material_data,
-    inherit_solid_material_data,
-)
 import numpy as np
 from core.loads import LoadPattern, NodalLoad, MemberLoad, MemberPointLoad, AreaGravityLoad, AreaUniformLoad, GroundDisplacement
 class TSC2018Data:
@@ -147,7 +142,6 @@ class StructuralModel:
         
         self.nodes = {}                        
         self.elements = {}                             
-        initialize_solid_model(self)
         self.materials = {}                          
         self.sections = {}
         self.rebar_sizes = []
@@ -215,11 +209,6 @@ class StructuralModel:
         }
 
     def add_material(self, material):
-        previous = self.materials.get(material.name)
-        if previous is not None and not hasattr(material, "solid_metadata"):
-            # The ordinary material editor replaces Material objects. Preserve
-            # native-solid parameters while accepting its current E/nu/fy.
-            inherit_solid_material_data(material, previous)
         self.materials[material.name] = material
         return material
 
@@ -606,7 +595,6 @@ class StructuralModel:
             "pushover_param_sets": list(getattr(self, 'pushover_param_sets', [])),
             "reference_curves": list(getattr(self, 'reference_curves', []))
         }
-        data.update(serialize_solid_model_data(self))
 
         _p(f"Saving {len(self.load_cases)} load case(s)...")
         for lc in self.load_cases.values():
@@ -686,7 +674,6 @@ class StructuralModel:
                 "derived_from": getattr(mat, "derived_from", ""),
                 "nonlinear": nonlinear.to_dict() if nonlinear else None,
                 "damping": damping.to_dict() if damping else None,
-                **serialize_solid_material_data(mat),
             })
 
         _p(f"Saving {len(self.sections)} frame section(s)...")
@@ -1069,11 +1056,6 @@ class StructuralModel:
             data = json.load(f)
             
         _p("Clearing current model data...")
-        initialize_solid_model(self)
-        # Native solid files declare their own supported analysis cases. Keep
-        # constructor frame/modal defaults out of that explicit case list.
-        if data.get("solid_elements") and "load_cases" in data:
-            self.load_cases.clear()
         self.nodes.clear(); self.elements.clear(); self.materials.clear()
         self.sections.clear(); self.area_sections.clear(); self.load_patterns.clear(); self.loads.clear()
         self.hinge_properties.clear()
@@ -1126,7 +1108,6 @@ class StructuralModel:
             mat.nonlinear = NonlinearMaterialData.from_dict(m_data.get("nonlinear"))
             mat.damping = MaterialDamping.from_dict(m_data.get("damping"))
             mat.derived_from = m_data.get("derived_from", "")
-            load_solid_material_data(mat, m_data)
             self.add_material(mat)
 
         _p(f"Loading {len(data.get('sections', []))} frame section(s)...")
@@ -1696,15 +1677,6 @@ class StructuralModel:
                     self.loads.append(new_load)
         
         _p("Load complete.")
-
-        load_solid_model_data(self, data)
-        if self.solid_elements and "load_cases" in data:
-            # add_load_pattern also creates convenience frame cases. Native
-            # solids retain exactly the explicit cases declared by their file.
-            declared_cases = {record["name"] for record in data["load_cases"]}
-            for case_name in list(self.load_cases):
-                if case_name not in declared_cases:
-                    del self.load_cases[case_name]
 
         self.generate_tendon_loads()
 

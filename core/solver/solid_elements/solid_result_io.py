@@ -1,7 +1,8 @@
 """Atomic, JSON-only persistence and integration-point solid result access.
 
-Numerical integration-point records are authoritative. Display recovery uses
-weighted element means and is explicitly smoothing, not crack geometry.
+Integration-point histories and continuous corner phase DOFs are authoritative.
+Stress/strain display uses weighted means. Phase threshold surfaces come from
+the actual spatial field and represent a regularized band, not an opening jump.
 The legacy viewer keys remain available so existing solid launchers work.
 """
 
@@ -13,10 +14,15 @@ import tempfile
 
 import numpy as np
 
+_MODEL_NAMES = {"LinearElastic3D": "elastic", "J2Steel3D": "j2_steel",
+                "ConcreteDamage3D": "concrete_damage", "UniaxialSteel": "steel",
+                "UniaxialElastic": "uniaxial_elastic", "PhaseFieldMaterial3D": "at1_phase_field"}
 
 _STRESS_COMPONENTS = ("sxx", "syy", "szz", "sxy", "syz", "sxz")
 _STRAIN_COMPONENTS = ("exx", "eyy", "ezz", "gxy", "gyz", "gxz")
-_SCALAR_COMPONENTS = ("tensile_damage", "compression_damage", "crack_indicator")
+_ENERGY_COMPONENTS = ("tensile_energy", "compressive_energy", "stored_energy")
+_SCALAR_COMPONENTS = ("tensile_damage", "compression_damage", "crack_indicator",
+                      "phase", "degradation") + _ENERGY_COMPONENTS
 _PRINCIPAL_STRESS = tuple(f"principal_stress_{i}" for i in (1, 2, 3))
 _PRINCIPAL_STRAIN = tuple(f"principal_strain_{i}" for i in (1, 2, 3))
 RESULT_COMPONENTS = (("von_mises",) + _STRESS_COMPONENTS + _STRAIN_COMPONENTS
@@ -38,13 +44,11 @@ def _json_value(value):
         return value
     # Built-in material objects may be used by scripting callers. Save their
     # model parameters, never arbitrary object state or executable pickle data.
-    models = {"LinearElastic3D": "elastic", "J2Steel3D": "j2_steel",
-              "ConcreteDamage3D": "concrete_damage", "UniaxialSteel": "steel",
-              "UniaxialElastic": "uniaxial_elastic"}
-    model = models.get(type(value).__name__)
+    model = _MODEL_NAMES.get(type(value).__name__)
     if model is not None:
         parameters = {k: float(getattr(value, k)) for k in
-                      ("E", "nu", "fy", "H", "ft", "fc", "Gf", "Gc") if hasattr(value, k)}
+                      ("E", "nu", "fy", "H", "ft", "fc", "Gf", "Gc",
+                       "length_scale", "residual_stiffness") if hasattr(value, k)}
         if hasattr(value, "integrate_scalar"):
             return {"model": model, **parameters}
         return {"solid_material": {"model": model, **parameters},
@@ -74,16 +78,73 @@ def save_result(path, dm, result, metadata=None):
     steps = _result_value(result, "steps", [])
     converged = bool(_result_value(result, "converged", True))
     load_factor = float(_result_value(result, "load_factor", 1.0))
+    accepted_steps = int(_result_value(result,"accepted_step_count",len(steps)))
+    strain_measures = sorted({point.get("strain_measure", "infinitesimal")
+        for record in records for point in record.get("integration_points", [])}) or ["infinitesimal"]
+    stress_measures = sorted({point.get("stress_measure", "cauchy")
+        for record in records for point in record.get("integration_points", [])}) or ["cauchy"]
+    finite_strain = "green_lagrange" in strain_measures
+    phase_field = any("phase_field" in record for record in records)
+    material_models = set()
+    for element in dm.elements:
+        material = element.get("material")
+        if isinstance(material,dict):
+            definition = material.get("solid_material",material)
+            material_models.add(str(definition.get("model","elastic")))
+        else:
+            material_models.add(_MODEL_NAMES.get(type(material).__name__,type(material).__name__))
+    if phase_field:
+        material_models = {"at1_phase_field"}
+    kinematics = ("mixed" if len(strain_measures) > 1 else
+                  "total_lagrangian" if finite_strain else "small_strain")
+    material_nonlinear = bool(material_models-{"elastic","linear_elastic"})
+    nonlinearity = "spatial_fracture" if phase_field else "material" if material_nonlinear else "none"
+    if finite_strain and nonlinearity != "none":
+        nonlinearity += "_and_geometric"
+    elif finite_strain:
+        nonlinearity = "geometric"
+    path_factor = _result_value(result, "path_factor", None)
+    control_displacement = _result_value(result, "control_displacement", None)
+    external_loads = _result_value(result, "external_loads", None)
+    phase_material = getattr(getattr(dm,"solid_solver",None),"phase_material",None)
+    if phase_material is None:
+        phase_material = next((element.get("material") for element in dm.elements
+            if type(element.get("material")).__name__ == "PhaseFieldMaterial3D"),None)
+    phase_nodes, phase_values = None,None
+    if phase_field:
+        try:
+            from .phase_field_visualization import corner_phase_values
+        except ImportError:
+            from phase_field_visualization import corner_phase_values
+        phase = corner_phase_values(dm.elements,records)
+        phase_nodes = sorted(phase)
+        phase_values = [phase[node] for node in phase_nodes]
     payload = {
         "schema": {"name": "opencivil.solid_result", "version": 1},
-        "analysis": {"kinematics": "small_strain", "nonlinearity": "material",
-                     "converged": converged, "load_factor": load_factor},
+        "status": "SUCCESS" if converged else "FAILED",
+        "analysis": {"kinematics": kinematics, "nonlinearity": nonlinearity,
+                     "material_models": sorted(material_models),
+                     "strain_measures": strain_measures, "stress_measures": stress_measures,
+                     "fracture_model": "AT1" if phase_field else None,
+                     "phase_field_material": (_json_value(phase_material)["solid_material"]
+                                              if phase_material is not None else None),
+                     "converged": converged, "load_factor": load_factor,
+                     "path_factor": path_factor, "control_displacement": control_displacement},
         "voigt": {"order": ["xx", "yy", "zz", "xy", "yz", "xz"],
                   "strain_shear": "engineering", "stress_shear": "tensor"},
-        "display_recovery": "Volume-weighted integration-point element means; smoothed at nodes. "
-                            "Damage and crack indicators are not explicit physical cracks.",
+        "display_recovery": ("Volume-weighted integration-point stress/strain means; smoothed at nodes. "
+            + ("Phase is the continuous corner-linear field. Iso surfaces mark a regularized fracture band, "
+               "without displacement jumps or contact." if phase_field else
+               "Damage and crack indicators are not explicit physical cracks.")),
         "nodes": dm.nodes, "elements": dm.elements, "total_dofs": int(dm.total_dofs),
         "U_full": displacement,
+        "external_loads": external_loads,
+        "path_factor": path_factor,
+        "control_displacement": control_displacement,
+        "state_signature": _result_value(result,"state_signature",None),
+        "accepted_step_count": accepted_steps,
+        "phase_node_indices": phase_nodes,
+        "phase_values": phase_values,
         "reactions": _result_value(result, "reactions", None),
         "stress_results": records,
         "integration_points": [{"element_id": r["id"], "points": r.get("integration_points", [])}
@@ -93,9 +154,12 @@ def save_result(path, dm, result, metadata=None):
         "steps": steps,
         "reinforcement_results": _result_value(result, "reinforcement_results", []),
         "convergence": {"converged": converged, "load_factor": load_factor,
-                        "accepted_steps": len(steps),
+                        "path_factor": path_factor, "control_displacement": control_displacement,
+                        "external_load_norm": float(np.linalg.norm(external_loads)) if external_loads is not None else None,
+                        "accepted_steps": accepted_steps, "saved_steps": len(steps),
                         "step_diagnostics": [{k: v for k, v in step.items() if k not in
-                            ("displacements", "reactions", "element_results", "reinforcement_results")}
+                            ("displacements", "reactions", "external_loads", "phase_node_indices",
+                             "phase_values", "element_results", "reinforcement_results")}
                             for step in steps], "metadata": metadata or {}},
     }
     encoded = json.dumps(_json_value(payload), ensure_ascii=False, allow_nan=False,
@@ -134,9 +198,17 @@ def load_result(path):
         node["coords"] = np.asarray(node["coords"], dtype=float)
     for element in payload["elements"]:
         element["coords"] = np.asarray(element["coords"], dtype=float)
-    for key in ("U_full", "reactions"):
+    for key in ("U_full", "reactions", "external_loads", "phase_values"):
         if payload.get(key) is not None:
             payload[key] = np.asarray(payload[key], dtype=float)
+    if payload.get("phase_node_indices") is not None:
+        payload["phase_node_indices"] = np.asarray(payload["phase_node_indices"],dtype=int)
+    for step in payload.get("steps", []):
+        for key in ("displacements", "reactions", "external_loads", "phase_values"):
+            if step.get(key) is not None:
+                step[key] = np.asarray(step[key], dtype=float)
+        if step.get("phase_node_indices") is not None:
+            step["phase_node_indices"] = np.asarray(step["phase_node_indices"], dtype=int)
     return payload
 
 
@@ -234,4 +306,6 @@ def component_unit(component):
     """Unit of each scalar display field; engineering strain is dimensionless."""
     if component in (("von_mises",) + _STRESS_COMPONENTS + _PRINCIPAL_STRESS + ("reinforcement_stress",)):
         return "Pa"
+    if component in _ENERGY_COMPONENTS:
+        return "J/m^3"
     return "1"

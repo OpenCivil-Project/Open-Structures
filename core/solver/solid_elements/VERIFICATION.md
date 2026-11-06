@@ -64,14 +64,11 @@ analytical continuum/locking behavior; two verify experimental source integrity
 and execution of the explicitly limited comparison. Those last two passing
 software checks do not establish experimental prediction accuracy.
 
-The final current-source focused regression runs reported by the implementation
-driver are: Tet10 17 tests, constitutive materials 26, nonlinear equilibrium 18,
-solid results 14, solid pipeline 13, continuum/source benchmarks 9, native example
-1, and actual Gmsh integration 2: **100 solid checks**. Four protected node-order
-regressions also pass, for **104 focused checks**. One separately executed
-experimental diagnostic software test passes its reached-equilibrium and
-explicit-failure-reporting assertions. It is not an experimental accuracy pass.
-Older saved 500-assertion validation claims are not reused as current evidence.
+The initial local-solid increment was checked independently before the desktop
+workflow correction. The current focused execution ledger is below. Removed
+native-patch/GUI tests are excluded. Older saved 500-assertion validation claims
+are not reused as current evidence. The experimental diagnostic checks software
+reporting and explicitly records a failed physical comparison.
 
 ## Experimental reinforced-concrete comparison
 
@@ -167,47 +164,30 @@ effects, and cyclic concrete hysteresis require a separate calibrated and
 independently checked specimen reconstruction. The initial spectral damage
 material is insufficient to certify the full Gill cyclic response.
 
-## Native solid desktop Run path
+## Existing desktop workflow correction
 
-The ordinary desktop analysis worker now detects nonempty native
-`solid_elements` before frame result cleanup or frame-engine dispatch. The
-subprocess uses the same native route and publishes the existing exact
-`opencivil.solid_result` version-1 schema to the requested case's ordinary
-`*_results.json` path, with explicit `SUCCESS`/`FAILED`, native-solid engine and
-case metadata. No empty frame stiffness or counterfeit frame force payload is
-used. The process runner also propagates the solid domain and result paths.
+The native-solid desktop hooks/tests in commit7f05871 were removed after the user clarified the required existing editable-frame Solid Analysis workflow. Their historical133-test completion claim does not describe the current implementation. Current actual-menu, case-control, load, reinforcement and fracture verification is recorded below. Ordinary frame Run dispatch remains unchanged.
 
-Linear Static native cases use initial-elastic 3D solids and elastic embedded
-reinforcement, with the native prescribed-deformation boundary conditions.
-Nonlinear Static cases use the configured solid constitutive laws. Unsupported
-modal/dynamic/geometric cases, frame case chaining and mixed frame/shell/cable/
-link/tendon connectivity fail explicitly. Frame-only files retain their existing
-engine and cleanup route. Native batch analysis solves supported static cases
-and reports unsupported cases without invoking the frame engines.
+## Existing editable-frame load transfer
 
-Optional progress callbacks report the actual path target, accepted/rejected
-factor, iterations and equilibrium residual/tolerance. Notifications do not
-change the numerical equations or state acceptance. Failed native results keep
-their explicit failure status and any last accepted solid history.
+The corrected frame-to-solid workflow is covered independently by
+`test_solid_frame_loads.py`: 11 tests passed in 47.151 seconds against actual
+Gmsh meshes of ordinary `.mf` frames, using their existing load records.
+Uniform and partial piecewise-linear distributed forces, profile jumps,
+distributed moments, exact interior point forces/moments, nodal forces/moments,
+Global/Local axes, inclined members, offsets, cardinal positions, projection,
+self-weight, case factors and selected-submodel exclusions are exercised.
+The suite checks force AND moment resultants and exact quadratic displacement
+virtual work for single-member distributed loads. Hollow tube and concave
+arbitrary section cases also pass; circular/curved load introduction fails
+explicitly. Invalid load references and distances are not silently snapped.
 
-`tests/test_solid_gui_routing.py`: **10 tests pass in 7.766 seconds**. They run
-the real six-Tet10 RC patch through the worker, standalone subprocess and
-QProcessRunner, verifying finite displacements, max `ux=.0008 m`, nonzero
-reactions, five material-history steps, damage and embedded-steel records. They
-also check linear native behavior, batch dispatch, unsupported/mixed/invalid/
-unrestrained-zero-load failures and preservation of the frame dispatch route.
-The nonlinear 18-test and pipeline 13-test suites pass again after callback and
-dispatch integration (1.412 and 0.563 seconds). The long experimental study was
-not repeated because these changes do not modify its equations.
-
-The combined same-interpreter suite
-`python -m unittest discover -s tests -p "test_solid_[!e]*.py" -v` also completed:
-132 tests in 26.925 seconds, 131 passed and the existing opt-in native Windows
-capture test skipped. The Windows capture was separately selected and passed
-in the desktop integration run. Routing tests retain a widget-capable
-`QApplication`, so the subsequent result-viewer QWidget tests pass in the same
-process; the prior test-only QCoreApplication caused a fatal Qt exit. No route,
-viewer or mathematical test was skipped to resolve that lifecycle issue.
+The unchanged Gmsh extraction checks passed 2/2 in 0.396 seconds and existing
+frame/modal node-order regressions passed 4/4 in 1.057 seconds. No protected
+solver source diff was present for these changes. See
+[FRAME_LOAD_TRANSFER.md](FRAME_LOAD_TRANSFER.md) for the section traction
+formulation, input conventions and limitations. These are load-transfer checks,
+not evidence of concrete bending accuracy or physical crack propagation.
 
 ## Known numerical and physical limits
 
@@ -215,8 +195,7 @@ viewer or mathematical test was skipped to resolve that lifecycle issue.
   approaches 0.5 in nonuniform deformation. No B-bar, EAS, selective reduction
   or mixed-pressure capability is claimed. A constant-strain incompressible
   patch alone cannot establish freedom from locking.
-- Small strain/material nonlinearity only: no finite strain, geometric stiffness
-  or buckling behavior is included in this solid solver.
+- The additional total-Lagrangian continuum option includes objective Green strain and geometric stiffness. Reference-strain material laws are not general finite-strain plasticity. No solid eigenvalue buckling solver is added.
 - Concrete uses a limited three-dimensional spectral damage law with separate
   tensile/compressive history and exponential softening. It has no concrete
   plastic strain, confinement failure surface or calibrated cyclic hysteresis.
@@ -246,3 +225,63 @@ Protected frame, shell, modal, response-spectrum, buckling, production
 time-history, general nonlinear-frame, and unrelated GUI source files must
 remain outside this change. Regression outcomes and the precise modified-file
 list belong in the final implementation handoff.
+
+## Corrected workflow execution ledger (2026-11-06)
+
+The existing `.venv-build\Scripts\python.exe` was used, without installation,
+release rebuilding or validation-batch regeneration. All rows below passed.
+
+| Focused suite | Distinct tests | Recorded execution |
+|---|---:|---|
+| Combined `test_solid_[!epad]*.py` | 150 | 104.205 s; shape/benchmark/material/element, actual frame loads/rebar/cases, support planes, result IO/viewer and geometric element checks |
+| Additional engine nonstatic rejection | 1 | Final engine four-test suite passed in 0.939 s; its other three checks are already in the combined row |
+| Ordinary beam fixture grid/load/save/reload | 1 | 0.098 s; user file hash unchanged |
+| `test_solid_pipeline.py` | 13 | 0.779 s; retained legacy solid behavior and explicit failures |
+| `test_solid_displacement_control.py` | 14 | 5.577 s; true multiplier/control, full Newton without Armijo, limit point, rollback, cyclic steel and guarded persisted continuation |
+| `test_solid_dialog.py` | 10 | 60.087 s; actual MainWindow/menu/worker/Gmsh/AT1/result path, saved controls, original editable fields, partial-result labeling |
+| `test_solid_phase_field_material.py` | 12 | 0.564 s; potential derivatives, objectivity, engineering shear and closure |
+| `test_solid_phase_field.py` | 12 | Focused groups in PHASE_FIELD.md; includes actual 96-Tet10 notch growth, profile mesh convergence, phase KKT, closure, TL quadrature and failure rollback |
+| `test_solid_acceptance_case.py` | 1 | Four reduced cases on the unchanged user beam; measured elapsed 808.953 s before final assertions |
+| `test_solid_acceptance_report.py` | 1 | 0.031 s; independently compares executed force resultants/baselines with propped Timoshenko theory, without rerunning FEM |
+| Protected existing node-order/frame-load/model-history/graphics | 141 | 4 + 44 + 61 + 32 checks, all passed |
+
+This is 215 distinct solid checks plus 141 existing regressions across focused
+runs, rather than a claim that the entire application suite ran. Two earlier
+GUI reruns timed out at their unchanged 45-second asynchronous wait while a
+large beam analysis shared CPU; the final full ten-test GUI run passed. No
+physics tolerance was relaxed or failed numerical run reclassified.
+
+Representative commands:
+
+```powershell
+.\.venv-build\Scripts\python.exe -m unittest discover -s tests -p 'test_solid_[!epad]*.py' -v
+.\.venv-build\Scripts\python.exe -m unittest discover -s tests -p test_solid_displacement_control.py -v
+.\.venv-build\Scripts\python.exe -m unittest discover -s tests -p test_solid_dialog.py -v
+.\.venv-build\Scripts\python.exe -m unittest discover -s tests -p test_solid_acceptance_case.py -v
+```
+
+The actual editable user beam used 388 Tet10 elements, 913 mesh nodes and 1034
+embedded longitudinal segments, with four explicitly requested increments per
+case. Its saved 1000 increments per case were parsed and preserved, but were
+NOT executed. The four absolute targets -.03,+.03,-.03,+.03 m converged with
+zero rejected targets, carrying actual baseline forces through true zero
+crossings. Last-state residuals were below 0.00015 N, with control displacement
+matching the requested targets. These runs used an elastic host and the saved
+axial steel law; they do NOT establish concrete cracking accuracy.
+
+The independent propped-beam reference and measured comparison are recorded in
+`validation/solid_nonlinear/EDITABLE_BEAM_REFERENCE.md` and
+`EDITABLE_BEAM_RESULTS.json`. First-point force error is about 0.467%; all four
+final force errors are about 0.819%, within the independent 3% comparison.
+The complete reduced-engine unittest passed in 809.276 s. A new beam-theory
+assertion added afterward was checked against the executed report, avoiding
+another long FEM run; that full updated test body was not rerun.
+The earlier Gill No.2 nonlinear experimental
+comparison remains an engineering FAILURE. No calibrated cracked-RC experiment
+or generally mesh-converged fracture trajectory is claimed.
+
+Protected solver directories have no source diff. Canvas/model/tree/normal
+worker dispatch restore pre-native-GUI behavior; the remaining MainWindow
+changes are the solid-dialog lifetime and safe bound undo receiver. The original
+ordinary frame load/edit/history/render tests pass. Full modified-file details
+are in IMPLEMENTATION_REPORT.md.

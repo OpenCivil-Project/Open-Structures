@@ -1723,17 +1723,6 @@ class MainWindow(QMainWindow):
             self.status.showMessage(f"Could not load {label}: {e}", 8000)
             return False
 
-        if getattr(self.model, "solid_elements", None):
-            from app.solid_gui import display_solid_result, is_solid_result
-            try:
-                if not is_solid_result(new_res):
-                    raise ValueError("These are frame results. Run the native solid analysis for this model.")
-                display_solid_result(self, path)
-                return True
-            except Exception as e:
-                self.status.showMessage(f"Could not load solid results: {e}", 8000)
-                return False
-
         for cvs in (self.canvas, getattr(self, 'canvas2', None)):
             if cvs is not None:
                 if hasattr(cvs, 'clear_force_diagrams'):
@@ -5252,13 +5241,6 @@ class MainWindow(QMainWindow):
         try:
             with open(res_path, 'r') as f:
                 data = json.load(f)
-
-            if getattr(self.model, "solid_elements", None):
-                from app.solid_gui import display_solid_result, is_solid_result
-                if not is_solid_result(data):
-                    raise ValueError("These results came from the frame solver. Run the native solid analysis again.")
-                display_solid_result(self, res_path)
-                return
             
             if data.get("status") == "FAILED":
                 err_info = data.get("error", {})

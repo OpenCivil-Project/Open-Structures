@@ -1,215 +1,129 @@
-# Nonlinear Tet10 solids
+﻿# Nonlinear Tet10 solids
 
-This is a working, **small-strain material-nonlinear** continuum increment.
-It is not a validated general reinforced-concrete prediction model. See
-[VERIFICATION.md](VERIFICATION.md) for independent checks and experimental
-discrepancies, and [MATERIALS.md](MATERIALS.md) for constitutive equations.
+Use the existing editable beam/frame model, sections, reinforcement assignments
+and loads. In the desktop choose **Run Solid Analysis (Beta)**, select a saved
+static case, preview the Tet10 mesh, select a continuum material law and run.
+The mesh is analysis data; the original beams remain editable. Ordinary Run
+Analysis continues to use the original frame solvers. Solid results are saved
+as `<model>_<case>_solid_results.json`, preserving global frame results needed
+by the existing elastic submodel workflow.
 
-## Formulation and audit
+## Geometry and integration
 
-The original quadratic barycentric functions, Jacobian gradient transformation,
-engineering-shear B matrix and four-point elastic stiffness were correct for
-straight-sided Tet10. They are retained. Corner order is L1,L2,L3,L4; midsides
-are 01,12,20,03,13,23. Strain/stress order is xx,yy,zz,xy,yz,xz;
-strain shears are gamma=2 epsilon, stress shears are tensor components.
+Tet10 retains the validated quadratic barycentric functions and engineering
+shear B matrix. Voigt order is xx,yy,zz,xy,yz,xz; strain shear is gamma=2epsilon,
+stress shear is tensor shear. Corners are L1,L2,L3,L4; edges01,12,20,03,13,23.
+Raw Gmsh midsides8/9 are swapped into this ordering. Cached raw-order meshes
+require remeshing. Singular/folded quadratic reference mappings are rejected
+using full-domain Bernstein bounds, not hidden by absolute determinants.
 
-Actual Gmsh Tet10 uses 01,12,02,03,23,13, swapping the last two midsides.
-The production mesher now normalizes raw Gmsh connectivity with permutation
-0,1,2,3,4,5,6,7,9,8. Generated geometry/extraction/patch/rank tests verify this.
-Old cached or externally stored raw-Gmsh-order meshes need remeshing or explicit
-8/9 conversion; correctly ordered native solid connectivity stays unchanged.
+The four-point rule is exact for affine elastic stiffness. Positive Keast14
+is exact through degree5; Duffy product rules support higher-order studies.
+A pure-bending patch passes, but the displacement formulation can still
+volumetrically lock in nonuniform nearly incompressible deformation. No
+unverified B-bar/EAS/mixed reduction is applied.
 
-At each integration point:
+## Equilibrium and geometric nonlinearity
 
-```
-epsilon = B u_e
-(sigma, D_alg, trial_state) = material.integrate(epsilon, committed_state, h)
-f_int = sum_q B_q.T sigma_q dV_q
-K_t = sum_q B_q.T D_alg,q B_q dV_q
-```
-
-No geometric stiffness or finite-strain terms are included. Every point owns
-its history. Trial element and line-search evaluations leave committed state
-unchanged. A converged global increment commits all solid and bar states.
-Numerically nonsymmetric material tangents are assembled without symmetrizing.
-
-The four-point rule is degree-two exact, sufficient for affine elastic Tet10.
-Positive `duffy3`, `duffy4`, etc. rules support nonlinear/curved integration
-convergence studies; their exact polynomial degree is 2n-3. Nonlinear damaged
-stress fields require an integration-convergence study for each application.
-
-The cubic determinant is checked with Bernstein bounds over the complete
-reference tetrahedron and conservative subdivision. Constant negative
-orientation is valid under this coordinate convention. Singular, folded or
-uncertifiable mappings are rejected, rather than hidden by abs(detJ).
-Curved volumes and body forces are integrated with the actual mapping.
-
-Quadratic displacement represents a pure-bending patch without parasitic
-shear. This does not establish locking freedom for every mesh. The ordinary
-displacement Tet10 still exhibits volumetric locking in nonuniform nearly
-incompressible benchmarks. An unstabilized mean-dilation B-bar has rank at
-most 21 instead of 24 and introduces at least three spurious modes; its use
-was rejected. No unverified EAS, mixed or selective integration is substituted.
-
-## Equilibrium and load paths
-
-`NonlinearSolidSolver` is independent of all protected analysis solvers. It
-eliminates prescribed DOFs, assembles `r=P-f_int`, solves the consistent free
-tangent, and backtracks until residual decreases. Both residual and correction
-criteria must pass. The force tolerance is `atol + rtol*reference_force`, where
-the reference is the maximum norm of external forces, constrained internal
-forces and one force unit. Correction tolerance is an absolute length plus
-a relative fraction of the global displacement norm. Default units are SI.
-
-Failed increments are bisected along the prescribed path. Failed trial states
-are discarded. Exceeding the cutback limit raises `NonlinearConvergenceError`;
-its `partial_result` contains only converged substeps and is explicitly marked
-incomplete. `failed_attempts` records failures. A new `solve()` starts virgin
-history rather than accidentally continuing a previous analysis.
-
-Constant loads and prescribed values scale with the factors. A callback
-instead supplies the actual value at a path parameter. Callbacks must start
-from zero, so an axial preload followed by constant axial load and lateral
-loading can be represented explicitly. Factors may reverse for cyclic paths.
-No arc-length continuation is implemented; load-controlled postpeak snapback
-can fail and must not be reported as a converged physical response.
-The constrained virgin tangent is factored before the path to reject unloaded
-mechanisms and orphan DOFs; numerically rank-deficient models fail explicitly.
-
-Existing frame-to-solid meshing and submodel master DOFs remain supported via
-the legacy solid-specific 1e14 penalty rigid links. These links are approximate
-and can cause conditioning difficulties; verify their compatibility residuals
-for any submodel. Native solid meshes need no rigid links or Gmsh.
-
-## Embedded reinforcement
-
-The host displacement is interpolated by Tet10 shape functions. For a bar
-direction t, axial strain is `t_i u_i,j t_j`, evaluated along the physical
-line using host gradients. Axial force and tangent follow virtual work with
-the same strain operator; bar points have independent trial/committed steel
-histories. Bond is perfect. There are no independent bar translation DOFs.
-
-Straight bars are split exactly across straight-sided hosts. Shared-face
-segments are counted once; gaps outside the solid and overlapping host
-interiors are rejected. Curved hosts require explicit contained segments and
-host IDs. Steel stiffness/volume is additive: concrete displaced by bars is
-not subtracted. This approximation is appropriate only for dilute steel
-volume fractions and should be included in model sensitivity checks.
+Small strain: epsilon=B u, f_int=integral(B.T sigma), K=integral(B.T D_alg B).
+Existing case P-Delta or Corotational settings select the continuum
+**total-Lagrangian** formulation, not a frame hinge or frame geometric kernel:
 
 ```
-bars = [{"id": "bar1", "start": [0, .1, .1], "end": [1, .1, .1],
-         "area": 0.0003,
-         "material": {"model": "steel", "E": 200e9, "fy": 400e6, "H": 1e9}}]
+F = I + grad_X(u)
+E = (F.T F - I)/2
+f_int = integral(B_G.T S) dV0
+K = integral(B_G.T D_alg B_G + kron(gradN.T S_tensor gradN, I3)) dV0
+sigma_cauchy = F S_tensor F.T / det(F)
 ```
 
-## Use
+Materials receive engineering-Voigt Green-Lagrange strain and return
+second-Piola stress. Output records identify these measures and retain both
+reference and Cauchy stresses. Reference-strain steel plasticity is not a
+multiplicative finite-strain plasticity model. The legacy support-cap penalty
+links are linear kinematic relations; assess them for appreciable rotations.
+Inverted/collapsed trial deformations are rejected during backtracking.
 
-An existing meshed solid data manager can be solved directly:
+Newton checks force equilibrium and displacement corrections; failed trials
+never commit. Cutbacks preserve only accepted states. `frame_case.py` reads
+existing case loads, iterations, tolerances, increments and saved-state settings.
+Displacement control solves for the actual load multiplier lambda while
+imposing c.T u=q_target. c is the work-conjugate existing joint section-load
+vector. Bordered fallback permits a limit-point tangent when the augmented
+system is well posed. Path fraction and lambda are distinct results.
+Chained displacement-control cases restore concrete/fracture and steel point
+histories, actual baseline external forces and absolute control displacement.
+Unsupported chained load control, geometry changes and nonstatic cases fail
+explicitly. Failure retains the last accepted state with incomplete status.
 
-```python
-from core.solver.solid_elements.nonlinear_solver import NonlinearSolidSolver
-from core.solver.solid_elements.solid_result_io import save_result
+## Existing loads and section reinforcement
 
-solver = NonlinearSolidSolver(dm, reinforcement=bars, quadrature="four")
-result = solver.solve(load_vector=P, prescribed_displacements={dof: value},
-                      load_factors=[.1, .25, .5, .75, 1.])
-save_result("solid_results.json", dm, result)
+[FRAME_LOAD_TRANSFER.md](FRAME_LOAD_TRANSFER.md) documents exact section-resultant
+transfer from existing joint forces/moments, member point forces/moments and
+uniform/partial/piecewise-linear distributed force/moment records. Existing
+Local/Global directions, offsets/cardinal positions, projection and case factors
+are preserved. This is resultant load introduction, not a contact/indentation
+model. Curved sections and unsupported load records are rejected explicitly.
+Self-weight uses the application's weight density (N/m3), without another
+gravity multiplier; loads regenerate idempotently.
+
+`frame_reinforcement.py` reads existing beam/column section bar assignments,
+shared column layout and saved bar areas/materials. Longitudinal bars are
+embedded with perfect bond and no independent displacement DOFs. Reference
+axial small strain is t.grad(u).t. For geometric analysis the axial Green strain
+is (|F t|^2-1)/2; force/material and geometric tangents derive from that energy.
+Straight bars are clipped exactly into hosts with shared-face counting once.
+No transverse tie steel, confinement, bond slip, hooks or aggregate interlock
+is inferred. Steel volume is additive; host concrete volume is not removed.
+
+## Constitutive choices and spatial fracture
+
+Existing E/nu records remain elastic by default. Three-dimensional J2 steel
+uses a radial return and isotropic hardening. The local ConcreteDamage3D law
+provides irreversible tensile/compression damage from spectral strain energies
+and characteristic-length exponential softening, with explicit ft/fc/Gf/Gc.
+It does not reuse a uniaxial hysteretic law as a general3D law and has no concrete
+plastic strain/confinement or experimentally calibrated cyclic hysteresis.
+
+Spatial **AT1 phase-field fracture** is a separate option, using
+PhaseFieldMaterial3D and PhaseFieldSolidSolver. It minimizes the coupled energy
+
+```
+Pi = integral(g(d) W+(strain) + W-(strain)) dV0 - external_work
+     + 3 Gc/8 integral(d/l + l |grad_X d|^2) dV0
+g(d) = (1-k)(1-d)^2 + k
+0 <= d_committed <= d <= 1
 ```
 
-Assign continuum materials using the explicit `solid_material` dictionary:
+Tet10 displacement couples to continuous Tet4 barycentric phase on the same
+corner mesh. The current tensile energy drives a bound-constrained quadratic
+phase minimization. Fixed-phase Newton and phase minimization alternate until
+mechanical equilibrium, phase change and independently checked phase KKT all
+pass. Both fields and steel histories commit only then. No local tensile
+damage is added to this spatial law. It describes a regularized fracture
+band; it supplies no explicit displacement discontinuity/contact surface.
+Under negative-definite strain the compression branch recovers elastic
+stiffness while the irreversible phase does not heal. Lateral tensile strain
+in uniaxial compression can still activate the spectral tensile branch.
 
-```python
-material = {"E": 30e9, "nu": .2,
-            "solid_material": {"model": "concrete_damage", "ft": 3e6,
-                               "fc": 30e6, "Gf": 100., "Gc": 15000.}}
-```
+Gc (J/m2) and l (m) must be selected explicitly and independently checked.
+For nu=0 the homogeneous tensile onset obeys
+ft^2=3 E Gc/[8 l (1-k)]; strength and length are coupled. The maximum corner
+edge must not exceed l by default. Mesh/quadrature convergence and calibrated
+material data remain essential; bypassing the resolution check is explicitly
+recorded as unresolved and does not establish accuracy.
 
-`Gc` is an explicit assumed/calibrated compression energy, never an invented
-default. Existing E/nu material dictionaries and generic Concrete/Steel or
-uniaxial OpenSees selectors remain elastic unless solids explicitly opt in.
+## Results and verification
 
-The existing solid pipeline also accepts `nonlinear=True`, `nonlinear_options`,
-`reinforcement`, `load_factors`, `prescribed_displacements` and `result_path`.
-It returns `(success, dm, point_results, displacement)` consistently on success
-and failure. Converged reactions and history are in `dm.solid_result`.
+JSON retains quadrature tensors/weights, internal histories, accepted states,
+actual external forces and control multipliers, reinforcement and phase corners.
+The viewer browses accepted states, plots stress/principals/damage and displays
+the corner-interpolated phase and a labeled regularized fracture isosurface.
+That surface is a display threshold, not an observed physical crack.
+Integration-point records remain authoritative for stresses.
 
-Ready-to-run idealized RC tension compatibility example:
-
-```python
-from core.solver.solid_elements.solid_main_engine import run_solid_analysis
-success, dm, points, displacement = run_solid_analysis(
-    "validation/solid_nonlinear/rc_tension_patch.mf",
-    case_name="RC_TENSION_PATCH", result_path="rc_tension_results.json")
-```
-
-This small native model has six Tet10 elements and an embedded plastic steel
-bar. It uses nu=0 and a prescribed homogeneous axial field to verify exact
-material/work compatibility; it is not an experimental structural prediction.
-
-Native solid JSON `.mf` analysis files may provide these additional keys:
-
-```
-solid_elements: [{id: 1, node_ids: [ten existing node IDs], mat_name: "concrete"}]
-solid_analysis: {nonlinear: true, quadrature: "four", load_factors: [.1, .5, 1]}
-solid_prescribed_displacements: [{node_id: 12, ux: .001}]
-solid_reinforcement: [bar definitions above]
-```
-
-Nodes, materials, load_patterns, load_cases and nodal loads use the existing
-file format. Native connectivity is loaded before the mesher; Gmsh is not
-needed. The desktop loads and saves these keys, draws the exterior Tet10 mesh,
-and routes the ordinary **Analyze > Run Analysis** command to the native solid
-solver. Existing frame-derived solid models follow the old meshing path.
-
-To run the example in the desktop, open
-`validation/solid_nonlinear/rc_tension_patch.mf`, choose `RC_TENSION_PATCH` in
-Run Analysis, and click **Run Now**. The model browser shows six Tet10 solids.
-The completed run opens the solid results viewer with stress/strain, damage,
-principal values, reinforcement stress/strain and deformation scaling. The
-example reaches 0.8 mm axial displacement, with five accepted load factors and
-24 concrete integration points; it is a prescribed-field compatibility test.
-Zero applied nodal loads are intentional here: prescribed displacement drives
-the response. The end forces and material histories must be nonzero.
-
-Only native Linear Static and Nonlinear Static cases are supported by the
-desktop solid route. Mixed frame/shell/solid analysis, native modal/time-history,
-geometric nonlinearity, case chaining and nonlinear load-combination
-superposition are rejected explicitly. The GUI preserves native mesh/material/
-reinforcement records; dedicated mesh and reinforcement authoring dialogs are
-not yet provided. Deformation in the solid viewer is supported; ordinary frame
-animation does not animate the solid mesh.
-
-Solid output uses `opencivil.solid_result` schema version 1. Obsolete results
-from the frame solver are rejected for native solid models. The solid dialog
-uses worker signals for logging and does not redirect global stdout into a
-disposable Qt widget. Accepted/rejected load factors emit progress with actual
-iterations and residuals. Saving after deleting or renaming a referenced native
-node/material is rejected until its solid references are updated.
-
-OpenCivil `rho` is weight density, force/volume. Solid self-weight now uses
-consistent shape-function body loads, applies pattern and case factors once,
-and regenerates idempotently.
-
-## Results and limits
-
-JSON preserves stress, engineering strain, principal values, internal states,
-damage/indicators, physical point coordinates/weights, converged steps,
-reinforcement point stresses/strains, reactions and deformed nodal displacement.
-The solid viewer displays smoothed integration-point means; these are not
-explicit physical cracks. The raw points remain authoritative for verification.
-
-Concrete currently derives stress from separate tensile/compressive spectral
-strain energies with irreversible damage and reversible fixed-history
-unloading/reloading. A previous effective-stress split was rejected because
-unequal damage could create energy in closed multiaxial cycles. The current
-potential-based law passes the energy-cycle and tangent checks. Exponential
-branch damage is regularized for a specified characteristic length. Exact
-uniaxial envelope/work calibration applies at nu=0; nonzero Poisson ratio
-couples the branches, and compression may activate transverse tensile energy.
-It has no concrete plastic strain, realistic
-compression ascending curve, confinement enhancement, bond slip, aggregate
-interlock, cyclic calibration or proven general mesh objectivity. Steel uses
-isotropic hardening, without the Bauschinger effect. Experimental Gill column
-comparison is diagnostic and has material discrepancies; full nonlinear RC
-experimental validation remains unmet. Do not use this increment as a certified
-design solver.
+See [VERIFICATION.md](VERIFICATION.md) and [IMPLEMENTATION_REPORT.md](IMPLEMENTATION_REPORT.md)
+for tests actually run, experimental comparisons, changed files and limitations.
+The earlier GillNo2 local-damage experimental comparison FAILED and remains
+unvalidated. AT1 energy consistency and crack-profile checks alone do not
+establish calibrated RC structural/experimental accuracy.

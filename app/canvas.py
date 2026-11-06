@@ -18,7 +18,6 @@ from graphic.vbo_engine import VBORenderManager, VectorizedLTHAEngine
 from graphic.sdf_text import SDFTextBuilder
 from graphic.area_load_render import AreaLoadDisplayMixin
 from graphic.frame_load_render import FrameLoadDisplayMixin
-from graphic.solid_render import SolidModelDisplayMixin
 from graphic._vbo_supports import build_boundary_visuals, build_ltha_spring_plates
 from core.ForceComputationWorker import ForceComputationWorker
 
@@ -163,7 +162,7 @@ def vec_extruded_metadata(params, show_edges, edge_c, nseg=10):
 
 _GL_PROFILE = __import__('os').environ.get('OS_GL_PROFILE', '0') == '1'                                                    
 
-class MCanvas3D(SolidModelDisplayMixin, FrameLoadDisplayMixin, AreaLoadDisplayMixin, gl.GLViewWidget):
+class MCanvas3D(FrameLoadDisplayMixin, AreaLoadDisplayMixin, gl.GLViewWidget):
     signal_canvas_clicked = pyqtSignal(float, float, float)
     signal_right_clicked = pyqtSignal()
     signal_box_selection = pyqtSignal(list, list, list, list, list, bool, bool) 
@@ -1908,7 +1907,6 @@ void main() {
         _p("Initializing OpenGL render context...")
         model = self._resolve_draw_model(model)
         self.current_model = model
-        self._solid_support_scale_cache = None
         if not getattr(self, '_deform_toggle', False):
                                                                            
             self._zoom_coord_cache = None
@@ -1987,10 +1985,6 @@ void main() {
                     self._store_undeformed_frames(model)
             self._draw_tendons_wireframe(model)
             self._draw_cables_wireframe(model)
-
-        if getattr(model, 'solid_elements', None) or getattr(self, '_solid_items', None):
-            _p("Building native Tet10 exterior surfaces...")
-            self._draw_solids(model)
 
         if (self.show_loads and not in_analysis_mode) or self.show_hinges:
             _p("Generating applied load geometries...")
@@ -2659,8 +2653,7 @@ void main() {
                                                                                          
             visible_nodes = {nid: n for nid, n in self._boundary_nodes_sparse(model).items() if self._node_vis(n) == 2}
             
-            scale = (self._solid_support_scale(model) if getattr(model, 'solid_elements', None)
-                     else self._screen_scale())
+            scale = self._screen_scale()
             links_dict = {k: v for k, v in getattr(model, 'links', {}).items() if self._vo_state('link', k) == 2}
             link_props = getattr(model, 'link_properties', {})
             
@@ -4011,8 +4004,7 @@ void main() {
             self.node_items = [item for item in self.node_items if id(item) not in _old]
             return
 
-        scale = (self._solid_support_scale(self.current_model)
-                 if getattr(self.current_model, 'solid_elements', None) else self._screen_scale())
+        scale = self._screen_scale()
 
         last_scale = self._last_support_rebuild_scale
         if last_scale is not None and last_scale > 0:

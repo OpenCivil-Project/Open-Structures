@@ -1,7 +1,8 @@
 """Independent quasi-static Newton solver for nonlinear 3D Tet10 solids.
 
-Uses total small strain, consistent material tangents, elimination of
-prescribed DOFs, backtracking and automatic path cutbacks. No frame, shell,
+Uses small strain or total-Lagrangian continuum kinematics, consistent material
+and geometric tangents, prescribed DOFs, displacement control and cutbacks.
+Optional backtracking leaves saved full-Newton semantics explicit. No frame, shell,
 modal or time-history solver is called or modified. Legacy solid rigid-link
 penalties may be included for compatibility with the existing solid mesher.
 """
@@ -12,12 +13,13 @@ import warnings
 import operator
 
 import numpy as np
-from scipy.sparse import coo_matrix, csc_matrix
+from scipy.sparse import coo_matrix, csc_matrix, bmat, diags
 from scipy.sparse.linalg import MatrixRankWarning, spsolve, splu
 
 from .embedded_reinforcement import build_embedded_bars
 from .materials import material_from_dict
 from .nonlinear_element import NonlinearTet10
+from .total_lagrangian import TotalLagrangianTet10, InvalidDeformationError
 
 
 @dataclass
@@ -31,8 +33,12 @@ class NewtonOptions:
     max_cutbacks: int = 12
     minimum_step: float = 1e-6
     store_history: bool = True
+    line_search: bool = True
 
     def __post_init__(self):
+        if not isinstance(self.line_search,(bool,np.bool_)):
+            raise ValueError('Newton option line_search must be a boolean')
+        self.line_search=bool(self.line_search)
         for name in ("max_iterations", "line_search_steps", "max_cutbacks"):
             value = getattr(self, name)
             if isinstance(value, bool) or int(value) != value or value < (1 if name != "max_cutbacks" else 0):
@@ -54,6 +60,10 @@ class NonlinearSolidResult:
     steps: list = field(default_factory=list)
     converged: bool = True
     load_factor: float = 0.0
+    external_loads: np.ndarray = None
+    path_factor: float = 0.0
+    control_displacement: float = None
+    state_signature: object = field(default=None, repr=False)
 
 
 class NonlinearConvergenceError(RuntimeError):
@@ -68,8 +78,13 @@ class _IncrementFailure(RuntimeError):
 
 
 class NonlinearSolidSolver:
-    def __init__(self, dm, quadrature="four", options=None, reinforcement=None):
+    def __init__(self, dm, quadrature="four", options=None, reinforcement=None,
+                 geometric_nonlinearity=False):
         self.dm = dm
+        if not isinstance(geometric_nonlinearity,(bool,np.bool_)):
+            raise ValueError('geometric_nonlinearity must be a boolean')
+        self.geometric_nonlinearity=bool(geometric_nonlinearity)
+        element_type=TotalLagrangianTet10 if self.geometric_nonlinearity else NonlinearTet10
         self.options = options or NewtonOptions()
         if not isinstance(self.options, NewtonOptions):
             raise TypeError("options must be NewtonOptions")
@@ -115,7 +130,7 @@ class NonlinearSolidSolver:
                 raise ValueError('Tet10 coordinates disagree with connected solid nodes')
             material_data = data["material"]
             material = material_data if hasattr(material_data, "integrate") else material_from_dict(material_data)
-            self.elements.append(NonlinearTet10(data["coords"], material, quadrature))
+            self.elements.append(element_type(data["coords"], material, quadrature))
             self.dofs.append((indices[:, None]*3+np.arange(3)).ravel())
             self.element_ids.append(data["id"])
         if len(set(self.element_ids)) != len(self.element_ids):
@@ -227,7 +242,10 @@ class NonlinearSolidSolver:
         last_correction = 0.0
         residual_history = []
         for iteration in range(options.max_iterations+1):
-            stiffness, force, responses, bar_responses = self.assemble(u)
+            try:
+                stiffness, force, responses, bar_responses = self.assemble(u)
+            except InvalidDeformationError as exc:
+                raise _IncrementFailure(str(exc)) from exc
             residual = load-force
             residual_norm = float(np.linalg.norm(residual[free]))
             force_scale = max(float(np.linalg.norm(load)), float(np.linalg.norm(force[~free])), 1.0)
@@ -239,6 +257,7 @@ class NonlinearSolidSolver:
                     (iteration == 0 or last_correction <= displacement_tolerance)):
                 return u, force-load, responses, bar_responses, {
                     "load_factor": float(target), "iterations": iteration,
+                    "path_factor": float(target), "external_loads": load.tolist(),
                     "residual_norm": residual_norm, "force_tolerance": force_tolerance,
                     "correction_norm": last_correction,
                     "displacement_tolerance": displacement_tolerance,
@@ -256,12 +275,17 @@ class NonlinearSolidSolver:
                 raise _IncrementFailure("Nonfinite Newton correction")
             alpha = 1.0
             accepted = False
-            for _ in range(options.line_search_steps):
+            for _ in range(options.line_search_steps if options.line_search else 1):
                 candidate = u.copy()
                 candidate[free] += alpha*correction
-                _, candidate_force, _, _ = self.assemble(candidate)
+                try:
+                    _, candidate_force, _, _ = self.assemble(candidate)
+                except InvalidDeformationError:
+                    alpha *= 0.5
+                    continue
                 candidate_norm = float(np.linalg.norm((load-candidate_force)[free]))
-                if candidate_norm <= (1-1e-4*alpha)*residual_norm or candidate_norm <= force_tolerance:
+                if np.isfinite(candidate_norm) and (not options.line_search or
+                        candidate_norm <= (1-1e-4*alpha)*residual_norm or candidate_norm <= force_tolerance):
                     u = candidate
                     last_correction = float(np.linalg.norm(alpha*correction))
                     accepted = True
@@ -307,6 +331,7 @@ class NonlinearSolidSolver:
             bar.committed_response = None
         self.failed_attempts = []
         self.result = None
+        signature = self._state_signature()
         u, current, steps = np.zeros(self.total_dofs), 0.0, []
         zero_load = self._load_vector(source, 0.0)
         if np.any(zero_load != 0) or any(callable(v) and v(0.0) != 0 for v in boundary_values.values()):
@@ -357,7 +382,9 @@ class NonlinearSolidSolver:
                              "reinforcement_results": deepcopy(bar_records)})
             steps.append(step)
             self.result = NonlinearSolidResult(u.copy(), reactions.copy(), records,
-                                              bar_records, deepcopy(steps), True, current)
+                                              bar_records, list(steps), True, current,
+                                              np.asarray(step['external_loads']), current,
+                                              state_signature=signature)
             notify(f"Solid Newton: accepted factor {current:.6g}; iterations {step['iterations']}; "
                    f"residual {step['residual_norm']:.6g} N (tolerance {step['force_tolerance']:.6g} N)",
                    10 + int(target_index / len(factors) * 80))
@@ -367,4 +394,302 @@ class NonlinearSolidSolver:
             advance(float(target), 0)
             notify(f"Solid Newton: completed path step {target_index+1}/{len(factors)}",
                    10 + int((target_index+1) / len(factors) * 80))
+        return self.result
+
+    def _state_signature(self):
+        """Guard continuation against a different mesh, quadrature or material."""
+        def material_signature(material):
+            names=('E','nu','fy','H','ft','fc','Gf','Gc','length_scale','residual_stiffness')
+            return (type(material).__name__, tuple((name,float(getattr(material,name)))
+                    for name in names if hasattr(material,name)))
+        return {
+            'geometric_nonlinearity':self.geometric_nonlinearity,
+            'elements': [(eid,type(element).__name__,tuple(dofs),
+                          tuple(element.kinematics.coords.ravel()),
+                          tuple(element.kinematics.weights),material_signature(element.material))
+                         for eid,element,dofs in zip(self.element_ids,self.elements,self.dofs)],
+            'bars': [(self.element_ids[index],bar.bar_id,tuple(bar.start),tuple(bar.end),bar.area,
+                      material_signature(bar.material)) for index,bar in self.bars],
+            'total_dofs':self.total_dofs,
+        }
+
+    def capture_state(self):
+        """Copy an accepted checkpoint for branching/continuation on this mesh."""
+        if self.result is None:
+            raise ValueError('No accepted solid state is available to capture')
+        return {'signature':self._state_signature(),
+                'displacements':self.result.displacements.copy(),
+                'external_loads':self.result.external_loads.copy(),
+                'element_states':[deepcopy(element.committed_states) for element in self.elements],
+                'bar_states':[deepcopy(bar.committed_states) for _,bar in self.bars]}
+
+    @staticmethod
+    def _result_field(result, name, default=None):
+        return result.get(name,default) if isinstance(result,dict) else getattr(result,name,default)
+
+    @staticmethod
+    def _signature_equal(first,second):
+        def normalized(value):
+            if isinstance(value,dict):
+                return tuple((key,normalized(item)) for key,item in sorted(value.items()))
+            if isinstance(value,(list,tuple,np.ndarray)):
+                return tuple(normalized(item) for item in value)
+            return value.item() if isinstance(value,np.generic) else value
+        return normalized(first)==normalized(second)
+
+    def _restore_continuation(self, initial_result, initial_state):
+        """Restore point histories, without integrating an increment or resetting steel."""
+        signature=self._state_signature()
+        if initial_state is not None:
+            if not self._signature_equal(initial_state.get('signature'),signature):
+                raise ValueError('Solid continuation checkpoint mesh/material signature differs')
+            states=initial_state.get('element_states',[]); bar_states=initial_state.get('bar_states',[])
+        else:
+            previous_signature=self._result_field(initial_result,'state_signature')
+            if previous_signature is not None and not self._signature_equal(previous_signature,signature):
+                raise ValueError('Solid continuation result mesh/material signature differs')
+            if previous_signature is None:
+                raise ValueError('Solid continuation result requires a mesh/material state_signature')
+            records=self._result_field(initial_result,'element_results',None)
+            if records is None: records=self._result_field(initial_result,'stress_results',[])
+            by_id={record['id']:record for record in records}
+            if set(by_id) != set(self.element_ids):
+                raise ValueError('Solid continuation result has different element IDs')
+            states=[[deepcopy(point.get('state')) for point in by_id[eid].get('integration_points',[])]
+                    for eid in self.element_ids]
+            bars=self._result_field(initial_result,'reinforcement_results',[])
+            if len(bars) != len(self.bars):
+                raise ValueError('Solid continuation has a different reinforcement segment count')
+            bar_states=[]
+            for (index,bar),record in zip(self.bars,bars):
+                if (record['host_element_id'] != self.element_ids[index] or
+                        record['id'] != bar.bar_id or record['area'] != bar.area or
+                        not np.array_equal(record['start'],bar.start) or not np.array_equal(record['end'],bar.end)):
+                    raise ValueError('Solid continuation reinforcement geometry differs')
+                bar_states.append([deepcopy(point.get('state')) for point in record.get('integration_points',[])])
+        if len(states) != len(self.elements) or len(bar_states) != len(self.bars):
+            raise ValueError('Solid continuation has a different material state count')
+        if any(len(saved)!=len(element.committed_states) for saved,element in zip(states,self.elements)):
+            raise ValueError('Solid continuation integration-point count differs')
+        if any(len(saved)!=len(bar.committed_states) for saved,(_,bar) in zip(bar_states,self.bars)):
+            raise ValueError('Solid continuation reinforcement integration-point count differs')
+        for element,saved in zip(self.elements,states):
+            element.committed_states=deepcopy(saved); element.committed_response=None
+        for (_,bar),saved in zip(self.bars,bar_states):
+            bar.committed_states=deepcopy(saved); bar.committed_response=None
+
+    def _control_correction(self, stiffness, residual, reference, control, control_residual):
+        """Exact bordered Newton solve; K alone may be singular at a limit point."""
+        if np.linalg.norm(reference)==0 or np.linalg.norm(control)==0:
+            raise _IncrementFailure('Displacement control requires a free reference load and free control DOF')
+        try:
+            factorization=splu(stiffness.tocsc())
+        except (RuntimeError,ValueError):
+            factorization=None
+        if factorization is not None:
+            solutions=factorization.solve(np.column_stack((residual,reference)))
+            a,b=solutions[:,0],solutions[:,1]
+            denominator=float(control @ b)
+            threshold=100*np.finfo(float).eps*np.linalg.norm(control)*np.linalg.norm(b)
+            if not np.all(np.isfinite(solutions)) or abs(denominator)<=threshold:
+                raise _IncrementFailure('Singular displacement-control denominator c^T K^-1 P')
+            delta_factor=(float(control_residual)-float(control @ a))/denominator
+            correction=a+b*delta_factor
+        else:
+            # Scale both variables and the control equation to avoid comparing
+            # force/length tangent pivots with dimensionless constraint pivots.
+            diagonal=np.abs(stiffness.diagonal())
+            scale=np.sqrt(np.maximum(diagonal,max(float(diagonal.max()),1.)*1e-12))
+            inverse=1./scale; D=diags(inverse)
+            p=reference*inverse; c=control*inverse
+            pn=float(np.linalg.norm(p)); cn=float(np.linalg.norm(c))
+            augmented=bmat([[D @ stiffness @ D,csc_matrix((-p/pn)[:,None])],
+                            [csc_matrix((c/cn)[None,:]),csc_matrix((1,1))]],format='csc')
+            try:
+                lu=splu(augmented)
+                pivots=np.abs(lu.U.diagonal())
+                if not np.all(np.isfinite(pivots)) or pivots.min()<=100*np.finfo(float).eps*pivots.max():
+                    raise ValueError('rank deficient augmented tangent')
+                solution=lu.solve(np.r_[residual*inverse,float(control_residual)/cn])
+            except (RuntimeError,ValueError) as exc:
+                raise _IncrementFailure(f'Singular augmented displacement-control tangent: {exc}') from exc
+            correction=solution[:-1]*inverse; delta_factor=float(solution[-1]/pn)
+        if not np.all(np.isfinite(correction)) or not np.isfinite(delta_factor):
+            raise _IncrementFailure('Nonfinite displacement-control Newton correction')
+        return correction,float(delta_factor)
+
+    def _displacement_increment(self, initial, initial_factor, reference, baseline,
+                                control, target, boundary_values, control_tolerance):
+        options=self.options; u=initial.copy(); factor=float(initial_factor)
+        free=np.ones(self.total_dofs,dtype=bool); free[list(boundary_values)]=False
+        for dof,value in boundary_values.items(): u[dof]=value
+        last_correction=0.; history=[]; control_history=[]
+        control_scale=max(abs(float(target)),abs(float(control @ initial)),1e-12)
+        reference_scale=max(float(np.linalg.norm(reference)),float(np.linalg.norm(baseline)),1.)
+        for iteration in range(options.max_iterations+1):
+            stiffness,force,responses,bar_responses=self.assemble(u)
+            load=baseline+factor*reference; residual=load-force
+            residual_norm=float(np.linalg.norm(residual[free])); error=float(target-control @ u)
+            force_scale=max(float(np.linalg.norm(load)),float(np.linalg.norm(force[~free])),1.)
+            force_tolerance=options.absolute_force_tolerance+options.relative_force_tolerance*force_scale
+            displacement_tolerance=(options.absolute_displacement_tolerance+
+                options.relative_displacement_tolerance*max(float(np.linalg.norm(u)),1e-12))
+            history.append(residual_norm); control_history.append(abs(error))
+            if (residual_norm<=force_tolerance and abs(error)<=control_tolerance and
+                    (iteration==0 or last_correction<=displacement_tolerance)):
+                return u,factor,force-load,responses,bar_responses,{
+                    'load_factor':factor,'control_displacement':float(control @ u),
+                    'target_control_displacement':float(target),'control_residual':error,
+                    'control_tolerance':control_tolerance,'iterations':iteration,
+                    'residual_norm':residual_norm,'force_tolerance':force_tolerance,
+                    'correction_norm':last_correction,'displacement_tolerance':displacement_tolerance,
+                    'residual_history':history,'control_residual_history':control_history,
+                    'external_loads':load.tolist(),
+                }
+            if iteration==options.max_iterations: break
+            correction,delta_factor=self._control_correction(
+                stiffness[free,:][:,free],residual[free],reference[free],control[free],error)
+            merit=np.hypot(residual_norm/reference_scale,error/control_scale)
+            alpha=1.; accepted=False
+            for _ in range(options.line_search_steps if options.line_search else 1):
+                candidate=u.copy(); candidate[free]+=alpha*correction
+                candidate_factor=factor+alpha*delta_factor
+                try:
+                    _,candidate_force,_,_=self.assemble(candidate)
+                except ValueError:
+                    alpha*=.5; continue
+                candidate_load=baseline+candidate_factor*reference
+                candidate_norm=float(np.linalg.norm((candidate_load-candidate_force)[free]))
+                candidate_error=float(target-control @ candidate)
+                candidate_merit=np.hypot(candidate_norm/reference_scale,candidate_error/control_scale)
+                if np.isfinite(candidate_merit) and (not options.line_search or
+                        candidate_merit<=(1.-1e-4*alpha)*merit or
+                        (candidate_norm<=force_tolerance and abs(candidate_error)<=control_tolerance)):
+                    u=candidate; factor=candidate_factor
+                    last_correction=float(np.linalg.norm(alpha*correction)); accepted=True; break
+                alpha*=.5
+            if not accepted:
+                raise _IncrementFailure('Newton backtracking could not reduce the force/control residual')
+        raise _IncrementFailure(f'Displacement-control Newton failed after {options.max_iterations} iterations; '
+                                f'force residual {history[-1]:.6g}; control residual {control_history[-1]:.6g}')
+
+    def solve_displacement_control(self, reference_load, control_vector, target_displacement,
+                                   load_factors=None, prescribed_displacements=None,
+                                   initial_result=None, initial_state=None, initial_load_vector=None,
+                                   control_tolerance=None, progress_callback=None):
+        """Follow c.T*u=q while solving the actual load multiplier as an unknown.
+
+        ``target_displacement`` is an absolute work-conjugate displacement.
+        Case path factors interpolate from the accepted initial c.T*u to this
+        target. Actual external loads are P_initial + lambda*reference_load;
+        lambda starts at zero for each continued case. It is independent of
+        case path progress and is not required to lie between zero and one.
+        Initial point histories can be restored from an accepted result or a
+        capture_state checkpoint. No controlled solid DOF is prescribed.
+        """
+        reference=np.asarray(reference_load,dtype=float).copy()
+        control=np.asarray(control_vector,dtype=float).copy()
+        for vector,name in ((reference,'Reference load'),(control,'Control vector')):
+            if vector.shape!=(self.total_dofs,) or not np.all(np.isfinite(vector)):
+                raise ValueError(f'{name} must be a finite global DOF vector')
+        target_displacement=float(target_displacement)
+        if not np.isfinite(target_displacement): raise ValueError('Control displacement must be finite')
+        factors=np.asarray(list(load_factors) if load_factors is not None else np.linspace(.1,1.,10),dtype=float)
+        if factors.ndim!=1 or len(factors)==0 or not np.all(np.isfinite(factors)):
+            raise ValueError('Displacement-control path requires finite scalar factors')
+        boundary_values=self._boundary_values(prescribed_displacements)
+        if any(callable(value) for value in boundary_values.values()):
+            raise ValueError('Displacement-control support values must be constant absolute displacements')
+        free=np.ones(self.total_dofs,dtype=bool); free[list(boundary_values)]=False
+        if np.linalg.norm(control[free])==0 or np.linalg.norm(reference[free])==0:
+            raise ValueError('Displacement control requires a free control vector and reference load')
+        resumed=initial_result is not None or initial_state is not None
+        initial_data=initial_state if initial_state is not None else initial_result
+        if resumed:
+            initial_u=self._result_field(initial_data,'displacements',None)
+            if initial_u is None: initial_u=self._result_field(initial_data,'U_full',None)
+            if initial_load_vector is None:
+                initial_load_vector=self._result_field(initial_data,'external_loads',None)
+            if initial_load_vector is None:
+                raise ValueError('Continuation requires the previous actual external load vector')
+            u=np.asarray(initial_u,dtype=float).copy()
+        else:
+            u=np.zeros(self.total_dofs)
+            if initial_load_vector is None: initial_load_vector=np.zeros(self.total_dofs)
+        baseline=np.asarray(initial_load_vector,dtype=float).copy()
+        if u.shape!=(self.total_dofs,) or baseline.shape!=(self.total_dofs,) or not np.all(np.isfinite(u)) or not np.all(np.isfinite(baseline)):
+            raise ValueError('Initial displacement and external loads must be finite global vectors')
+        if any(not np.isclose(u[dof],value,rtol=0,atol=self.options.absolute_displacement_tolerance)
+               for dof,value in boundary_values.items()):
+            raise ValueError('Initial solid state does not satisfy the held support displacements')
+        q0=float(control @ u)
+        if control_tolerance is None:
+            control_tolerance=self.options.absolute_displacement_tolerance+self.options.relative_displacement_tolerance*max(
+                abs(target_displacement),abs(q0),1e-12)
+        if not np.isfinite(control_tolerance) or control_tolerance<=0:
+            raise ValueError('Control tolerance must be finite and positive')
+        original=[(deepcopy(obj.committed_states),deepcopy(obj.committed_response))
+                  for obj in self.elements+[bar for _,bar in self.bars]]
+        try:
+            if resumed: self._restore_continuation(initial_result,initial_state)
+            else:
+                for obj in self.elements+[bar for _,bar in self.bars]:
+                    obj.committed_states=[None for _ in obj.committed_states]; obj.committed_response=None
+            stiffness,force,responses,bar_responses=self.assemble(u)
+            initial_tolerance=self.options.absolute_force_tolerance+self.options.relative_force_tolerance*max(
+                float(np.linalg.norm(baseline)),float(np.linalg.norm(force[~free])),1.)
+            if np.linalg.norm((baseline-force)[free])>initial_tolerance:
+                raise ValueError('Continuation initial state is not in equilibrium with its actual external loads')
+            # An unloaded zero residual cannot hide an orphan/mechanism; test
+            # the bordered system, which can remain nonsingular at a limit point.
+            self._control_correction(stiffness[free,:][:,free],np.zeros(np.count_nonzero(free)),
+                                     reference[free],control[free],0.)
+        except Exception as failure:
+            for obj,(states,response) in zip(self.elements+[bar for _,bar in self.bars],original):
+                obj.committed_states=states; obj.committed_response=response
+            if isinstance(failure,_IncrementFailure):
+                raise NonlinearConvergenceError(f'Invalid initial displacement-control tangent: {failure}') from failure
+            raise
+        for element,response in zip(self.elements,responses): element.commit(response)
+        for (_,bar),response in zip(self.bars,bar_responses): bar.commit(response)
+        current=0.; factor=0.; steps=[]; self.failed_attempts=[]
+        records=[element.result_record(eid) for element,eid in zip(self.elements,self.element_ids)]
+        bar_records=[bar.result_record(self.element_ids[index]) for index,bar in self.bars]
+        signature=self._state_signature()
+        self.result=NonlinearSolidResult(u.copy(),force-baseline,records,bar_records,[],True,0.,baseline.copy(),0.,q0,signature)
+        target_index=0
+        def notify(message):
+            if progress_callback is not None:
+                try: progress_callback(str(message),10+int(target_index/len(factors)*80))
+                except Exception: pass
+        def advance(target,depth):
+            nonlocal u,current,factor
+            qtarget=q0+float(target)*(target_displacement-q0)
+            try:
+                outcome=self._displacement_increment(u,factor,reference,baseline,control,qtarget,
+                                                      boundary_values,float(control_tolerance))
+            except _IncrementFailure as failure:
+                self.failed_attempts.append({'from':current,'target':float(target),
+                                             'target_control_displacement':qtarget,'reason':str(failure)})
+                notify(f'Solid displacement control: rejected path {target:.6g}; {failure}')
+                if depth>=self.options.max_cutbacks or abs(target-current)/2<self.options.minimum_step:
+                    self.result.converged=False
+                    raise NonlinearConvergenceError(f'Solid displacement path failed at {qtarget:.6g}: {failure}',self.result) from failure
+                midpoint=(current+target)/2; advance(midpoint,depth+1); advance(target,depth+1); return
+            displacement,new_factor,reactions,responses,bar_responses,step=outcome
+            for element,response in zip(self.elements,responses): element.commit(response)
+            for (_,bar),response in zip(self.bars,bar_responses): bar.commit(response)
+            u=displacement; current=float(target); factor=float(new_factor)
+            records=[element.result_record(eid) for element,eid in zip(self.elements,self.element_ids)]
+            bar_records=[bar.result_record(self.element_ids[index]) for index,bar in self.bars]
+            step['path_factor']=current
+            if self.options.store_history:
+                step.update({'displacements':u.tolist(),'reactions':reactions.tolist(),
+                             'element_results':deepcopy(records),'reinforcement_results':deepcopy(bar_records)})
+            steps.append(step)
+            self.result=NonlinearSolidResult(u.copy(),reactions.copy(),records,bar_records,list(steps),
+                True,factor,baseline+factor*reference,current,float(control @ u),signature)
+            notify(f'Solid displacement control: accepted path {current:.6g}; lambda {factor:.6g}; '
+                   f'q {self.result.control_displacement:.6g}; residual {step["residual_norm"]:.6g} N')
+        for target_index,target in enumerate(factors): advance(float(target),0)
         return self.result

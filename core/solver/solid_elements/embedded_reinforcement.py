@@ -23,12 +23,15 @@ class BarResponse:
 
 
 class EmbeddedBarSegment:
-    def __init__(self, host, start, end, area, material, bar_id=None, order=3):
+    def __init__(self, host, start, end, area, material, bar_id=None, order=3,
+                 geometric_nonlinearity=False):
         self.host = host
         self.start = np.asarray(start, dtype=float)
         self.end = np.asarray(end, dtype=float)
         self.area = float(area)
         self.bar_id = bar_id
+        self.geometric_nonlinearity = bool(geometric_nonlinearity or
+                                          getattr(host, 'geometric_nonlinearity', False))
         delta = self.end - self.start
         self.length = float(np.linalg.norm(delta))
         if (self.start.shape != (3,) or self.end.shape != (3,)
@@ -60,25 +63,45 @@ class EmbeddedBarSegment:
             self.shape_values.append(n)
             self.B.append(axial_projection @ b)
         self.B = np.asarray(self.B)
+        # dN/dX . t follows directly from the cached axial small-strain B.
+        # Its node blocks are (dN/dX . t)*t for any isoparametric host.
+        self.directional_gradients = self.B.reshape(-1, 10, 3) @ self.direction
         self.committed_states = [None for _ in self.weights]
         self.committed_response = None
 
     def evaluate(self, displacement):
         u = np.asarray(displacement, dtype=float)
+        if u.shape != (30,) or not np.all(np.isfinite(u)):
+            raise ValueError("Embedded bar displacement must be a finite 30-vector")
         stiffness, force = np.zeros((30, 30)), np.zeros(30)
         points, states = [], []
         for q, (b, weight) in enumerate(zip(self.B, self.weights)):
-            strain = float(b @ u)
+            if self.geometric_nonlinearity:
+                gradient = self.directional_gradients[q]
+                deformed_tangent = self.direction + u.reshape(10, 3).T @ gradient
+                stretch = float(np.linalg.norm(deformed_tangent))
+                if stretch <= 1e-10:
+                    from .total_lagrangian import InvalidDeformationError
+                    raise InvalidDeformationError("Embedded bar trial deformation collapsed")
+                strain = (stretch*stretch - 1)/2
+                b = (gradient[:, None]*deformed_tangent).ravel()
+            else:
+                strain = float(b @ u)
             response = self.material.integrate_scalar(strain, deepcopy(self.committed_states[q]))
             stress, tangent = float(response.stress), float(response.tangent)
             if not np.all(np.isfinite([strain, stress, tangent])):
                 raise ValueError("Nonfinite reinforcement response")
             force += b*stress*self.area*weight
             stiffness += np.outer(b, b)*tangent*self.area*weight
+            if self.geometric_nonlinearity:
+                stiffness += np.kron(np.outer(gradient, gradient), np.eye(3))*stress*self.area*weight
             point = {"coordinates": self.positions[q].tolist(),
                      "weight": float(weight), "strain": strain, "stress": stress,
                      "state": deepcopy(response.state)}
             point.update(deepcopy(response.outputs))
+            if self.geometric_nonlinearity:
+                point.update(strain_measure="green_lagrange", stress_measure="second_piola",
+                             stretch=stretch, axial_force=stress*stretch*self.area)
             points.append(point)
             states.append(deepcopy(response.state))
         return BarResponse(stiffness, force, points, states)

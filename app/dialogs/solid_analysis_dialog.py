@@ -1,8 +1,12 @@
 import sys
 import os
+import math
+import re
+from copy import deepcopy
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, 
                              QPushButton, QComboBox, QLineEdit, QTextEdit, 
-                             QApplication, QMessageBox, QGroupBox, QWidget, QFrame)
+                             QApplication, QMessageBox, QGroupBox, QWidget, QFrame,
+                             QFormLayout, QSpinBox, QCheckBox, QScrollArea)
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QFont, QCursor
 
@@ -14,13 +18,17 @@ class SolidAnalysisWorker(QThread):
     finished = pyqtSignal(bool, object, list, object)
     log_message = pyqtSignal(str)
 
-    def __init__(self, mf_path, case_name, mesh_size, mode="full", selected_ids=None):
+    def __init__(self, mf_path, case_name, mesh_size, mode="full", selected_ids=None,
+                 analysis_config=None):
         super().__init__()
         self.mf_path = mf_path
         self.case_name = case_name
         self.mesh_size = mesh_size
         self.mode = mode
         self.selected_ids = selected_ids
+        self.analysis_config = deepcopy(analysis_config or {})
+        safe_case = re.sub(r'[<>:"/\\|?*]', '_', case_name)
+        self.result_path = os.path.splitext(mf_path)[0] + f"_{safe_case}_solid_results.json"
 
     def run(self):
         try:
@@ -34,11 +42,50 @@ class SolidAnalysisWorker(QThread):
                 )
                 self.finished.emit(success, dm, stresses, U)
             else:
+                config = self.analysis_config
+                existing_dm = None
+                reinforcement = None
+                phase_material = None
+                if config.get("nonlinear"):
+                    self.log_message.emit("Generating Tet10 mesh from the current beam geometry and sections.")
+                    success, existing_dm = run_mesh_only(self.mf_path,self.case_name,self.mesh_size)
+                    if not success:
+                        self.finished.emit(False,existing_dm,[],None)
+                        return
+                    name = config["material_name"]
+                    if name not in existing_dm.materials:
+                        raise ValueError(f"Continuum material '{name}' is missing from the saved model")
+                    material = dict(existing_dm.materials[name])
+                    phase_definition = config.get("phase_field_material")
+                    material["solid_material"] = {"model":"elastic"} if phase_definition else deepcopy(config["material"])
+                    if phase_definition:
+                        from core.solver.solid_elements.phase_field_material import PhaseFieldMaterial3D
+                        phase_material = PhaseFieldMaterial3D(material["E"],material["nu"],**phase_definition)
+                        self.log_message.emit("AT1 spatial fracture: explicit surface energy and length scale; "
+                                              "corner mesh must resolve the length scale.")
+                    # This initial frame-to-volume bridge is a uniform domain.
+                    # The choice is explicit in the dialog; section geometry,
+                    # boundary conditions and current loads remain unchanged.
+                    for element in existing_dm.elements:
+                        element["material"] = material
+                    self.log_message.emit(f"Uniform 3D continuum material: {name} / {config['material']['model']}")
+                    if config.get("section_reinforcement"):
+                        from core.solver.solid_elements.frame_reinforcement import reinforcement_from_frame_model
+                        reinforcement = reinforcement_from_frame_model(existing_dm.raw)
+                        self.log_message.emit(f"Embedded longitudinal section bars: {len(reinforcement)} definitions; ties and confinement are not generated.")
                 success, dm, stresses, U = run_solid_analysis(
                     self.mf_path, self.case_name, self.mesh_size, launch_viewer=False,
-                    result_path=os.path.splitext(self.mf_path)[0] + f"_{self.case_name}_results.json",
+                    existing_dm=existing_dm, nonlinear=bool(config.get("nonlinear")),
+                    nonlinear_options=config.get("options"),load_factors=config.get("load_factors"),
+                    reinforcement=reinforcement,result_path=self.result_path,
+                    use_case_controls=config.get("use_case_controls",True),
+                    phase_field_material=phase_material,phase_options=config.get("phase_options"),
                     progress_callback=lambda message, percent: self.log_message.emit(f"[{percent:3d}%] {message}"),
                 )
+                if success and config.get("nonlinear") and os.path.exists(self.result_path):
+                    self.log_message.emit(f"Solid results: {self.result_path}")
+                if not success and getattr(dm,"solid_error",None):
+                    self.log_message.emit(dm.solid_error)
                 self.finished.emit(success, dm, stresses, U)
         except Exception as e:
             self.log_message.emit(f"Worker Error: {e}")
@@ -73,10 +120,7 @@ class SolidAnalysisDialog(QDialog):
 
         # Worker signals own the dialog log. Never install a global stdout
         # wrapper pointing to a Qt widget that can be hidden or destroyed.
-        if getattr(main_window.model, "solid_elements", None):
-            self.txt_mesh_size.setEnabled(False)
-            self.btn_submodel.setEnabled(False)
-            self.btn_preview.setText("Preview Existing Tet10 Mesh")
+        self._on_case_changed()
 
     def _build_ui(self):
         main_layout = QVBoxLayout(self)
@@ -107,6 +151,67 @@ class SolidAnalysisDialog(QDialog):
         config_layout.addStretch()
         config_group.setLayout(config_layout)
         main_layout.addWidget(config_group, stretch=0)
+
+        nonlinear_group = QGroupBox("Solid Material Analysis")
+        nonlinear_layout = QFormLayout(nonlinear_group)
+        self.cmb_analysis = QComboBox()
+        self.cmb_analysis.addItems(["Elastic solid", "Nonlinear continuum solid"])
+        nonlinear_layout.addRow("Analysis:",self.cmb_analysis)
+        self.cmb_material = QComboBox()
+        self.cmb_material.addItems(list(getattr(self.main_window.model,"materials",{})))
+        first_member = next(iter(getattr(self.main_window.model,"elements",{}).values()),None)
+        member_material = getattr(getattr(first_member,"section",None),"material",None)
+        if member_material is not None:
+            self.cmb_material.setCurrentText(member_material.name)
+        nonlinear_layout.addRow("Uniform continuum material:",self.cmb_material)
+        self.cmb_constitutive = QComboBox()
+        self.cmb_constitutive.addItem("Elastic 3D","elastic")
+        self.cmb_constitutive.addItem("Concrete damage 3D","concrete_damage")
+        self.cmb_constitutive.addItem("J2 steel 3D","j2_steel")
+        self.cmb_constitutive.addItem("AT1 spatial fracture (spectral elasticity)","at1_phase_field")
+        nonlinear_layout.addRow("3D material model:",self.cmb_constitutive)
+        self.material_fields = {}
+        self.material_labels = {}
+        for key,label,default in (("ft","Tensile strength ft (Pa):","3e6"),
+            ("fc","Compressive strength fc (Pa):","30e6"),
+            ("Gf","Tensile fracture energy Gf (N/m):","100"),
+            ("Gc","Compression softening energy Gc (N/m):","15000"),
+            ("fy","Steel yield stress fy (Pa):","400e6"),
+            ("H","Steel hardening modulus H (Pa):","0"),
+            ("phase_Gc","AT1 tensile fracture energy Gc (J/m^2):",""),
+            ("length_scale","AT1 regularization length (m):","")):
+            field = QLineEdit(default)
+            self.material_fields[key] = field
+            self.material_labels[key] = QLabel(label)
+            nonlinear_layout.addRow(self.material_labels[key],field)
+        self.chk_case_controls = QCheckBox("Use saved step and convergence controls")
+        self.chk_case_controls.setChecked(True)
+        nonlinear_layout.addRow(self.chk_case_controls)
+        self.case_summary = QLabel(); self.case_summary.setWordWrap(True)
+        nonlinear_layout.addRow(self.case_summary)
+        self.spin_increments = QSpinBox(); self.spin_increments.setRange(1,2147483647); self.spin_increments.setValue(10)
+        self.spin_iterations = QSpinBox(); self.spin_iterations.setRange(2,1000000); self.spin_iterations.setValue(30)
+        nonlinear_layout.addRow("Proportional load increments:",self.spin_increments)
+        nonlinear_layout.addRow("Maximum Newton iterations:",self.spin_iterations)
+        self.chk_reinforcement = QCheckBox("Use longitudinal section bars (perfect bond)")
+        self.chk_reinforcement.setChecked(True)
+        nonlinear_layout.addRow(self.chk_reinforcement)
+        self.material_note = QLabel(
+            "Section geometry and selected-case loads come from the current beam model. "
+            "The initial solid domain uses one selected material. Concrete inputs are editable "
+            "model parameters; damage contours are not explicit cracks.")
+        self.material_note.setWordWrap(True)
+        nonlinear_layout.addRow(self.material_note)
+        material_scroll = QScrollArea()
+        material_scroll.setWidget(nonlinear_group); material_scroll.setWidgetResizable(True)
+        material_scroll.setMinimumHeight(180); material_scroll.setMaximumHeight(500)
+        main_layout.addWidget(material_scroll,stretch=1)
+        self.cmb_analysis.currentIndexChanged.connect(self._on_analysis_type_changed)
+        self.cmb_constitutive.currentIndexChanged.connect(self._on_analysis_type_changed)
+        self.cmb_material.currentIndexChanged.connect(self._on_material_changed)
+        self.cmb_cases.currentIndexChanged.connect(self._on_case_changed)
+        self.chk_case_controls.toggled.connect(self._on_analysis_type_changed)
+        self._on_material_changed()
 
         action_group = QGroupBox("Execution Dashboard")
         action_layout = QHBoxLayout()
@@ -176,21 +281,149 @@ class SolidAnalysisDialog(QDialog):
         try:
             model = self.main_window.model
             if model is not None:
-                cases = list(model.load_cases)
+                cases = [name for name,case in model.load_cases.items()
+                         if "static" in str(getattr(case,"case_type","Linear Static")).lower()]
                 if cases:
                     self.cmb_cases.addItems(cases)
                     return
         except Exception:
             pass
-        self.cmb_cases.addItem("DEAD")
+        # Do not invent a case absent from the editable model.
 
     def _get_params(self):
         case = self.cmb_cases.currentText()
         try:
             ms = float(self.txt_mesh_size.text())
         except ValueError:
-            ms = 0.15
+            QMessageBox.warning(self,"Mesh Size","Enter a positive mesh size in metres.")
+            return None
+        if not case or not math.isfinite(ms) or ms <= 0:
+            QMessageBox.warning(self,"Solid Analysis","Select a static load case and a positive mesh size.")
+            return None
         return case, ms
+
+    def _on_material_changed(self):
+        material = getattr(self.main_window.model,"materials",{}).get(self.cmb_material.currentText())
+        if material is not None:
+            kind = str(getattr(material,"mat_type","")).lower()
+            choice = "concrete_damage" if "concrete" in kind else "j2_steel" if any(
+                token in kind for token in ("steel","rebar")) else "elastic"
+            self.cmb_constitutive.setCurrentIndex(self.cmb_constitutive.findData(choice))
+            if getattr(material,"fy",0.) > 0:
+                self.material_fields["fy"].setText(f"{material.fy:.9g}")
+                if "concrete" in kind:
+                    self.material_fields["fc"].setText(f"{material.fy:.9g}")
+        self._on_analysis_type_changed()
+
+    def _case_chain(self):
+        cases = getattr(self.main_window.model,"load_cases",{})
+        names,seen = [],set()
+        name = self.cmb_cases.currentText()
+        while name:
+            if name in seen:
+                raise ValueError("Selected case continuation chain contains a cycle")
+            if name not in cases:
+                raise ValueError(f"Continuation case '{name}' is missing from the model")
+            seen.add(name); names.append(name)
+            name = getattr(cases[name],"continue_from_case",None)
+        return names[::-1]
+
+    def _on_case_changed(self):
+        case = getattr(self.main_window.model,"load_cases",{}).get(self.cmb_cases.currentText())
+        if case is None:
+            self.case_summary.setText("No static load case selected.")
+            return
+        nonlinear = self._case_requires_nonlinear()
+        self.cmb_analysis.setCurrentIndex(1 if nonlinear else 0)
+        steps = int(getattr(case,"max_total_steps",200))
+        iterations = int(getattr(case,"max_nr_iter",40))
+        self.spin_increments.setValue(steps); self.spin_iterations.setValue(iterations)
+        geometry = str(getattr(case,"geom_nonlin","None"))
+        continuum = "small strain" if geometry.lower() in ("none","","linear") else "total Lagrangian continuum"
+        try:
+            chain = " -> ".join(self._case_chain())
+        except ValueError as exc:
+            chain = str(exc)
+        application = str(getattr(case,"load_application","Full Load"))
+        control = (f"; node {getattr(case,'disp_control_node_id',None)}, "
+            f"{getattr(case,'disp_control_dof','U1')}, target {getattr(case,'disp_control_magnitude',0.):.6g} m"
+            if "disp" in application.lower() else "")
+        self.case_summary.setText(f"Case chain: {chain}\nSaved controls: {application}{control}; "
+            f"{steps} steps; {iterations} Newton iterations; tolerance {getattr(case,'iter_conv_tol',1e-4):.6g}.\n"
+            f"Geometry: {geometry} -> {continuum}; results: {getattr(case,'results_saved','Final State Only')}.")
+        self._on_analysis_type_changed()
+
+    def _case_requires_nonlinear(self):
+        cases = getattr(self.main_window.model,"load_cases",{})
+        try:
+            names = self._case_chain()
+        except ValueError:
+            names = [self.cmb_cases.currentText()]
+        for name in names:
+            case = cases.get(name)
+            if case is None:
+                continue
+            if ("nonlinear" in str(getattr(case,"case_type","")).lower()
+                    or str(getattr(case,"geom_nonlin","None")).lower() not in ("none","","linear")
+                    or "disp" in str(getattr(case,"load_application","Full Load")).lower()):
+                return True
+        return False
+
+    def _on_analysis_type_changed(self):
+        nonlinear = self.cmb_analysis.currentIndex() == 1
+        model = self.cmb_constitutive.currentData()
+        active = ({"ft","fc","Gf","Gc"} if model == "concrete_damage" else {"fy","H"} if model == "j2_steel"
+                  else {"phase_Gc","length_scale"} if model == "at1_phase_field" else set())
+        for key,field in self.material_fields.items():
+            field.setVisible(key in active)
+            self.material_labels[key].setVisible(key in active)
+            field.setEnabled(nonlinear)
+        for control in (self.cmb_material,self.cmb_constitutive,self.chk_case_controls,
+                        self.chk_reinforcement):
+            control.setEnabled(nonlinear)
+        for control in (self.spin_increments,self.spin_iterations):
+            control.setEnabled(nonlinear and not self.chk_case_controls.isChecked())
+        self.material_note.setText(
+            "Current sections, loads, case geometry and continuation remain editable in the existing model. "
+            "One saved material supplies continuum E and nu. " +
+            ("AT1 needs explicit tensile fracture energy and length scale; strength depends on both. "
+             "The mesh must resolve that length. It uses spectral elastic fracture without concrete crushing plasticity."
+             if model == "at1_phase_field" else "Concrete model parameters are explicit inputs; local damage contours are not physical crack surfaces."))
+        if hasattr(self,"btn_submodel"):
+            self.btn_submodel.setEnabled(not nonlinear and not self._case_requires_nonlinear())
+            self.btn_submodel.setToolTip("Subsection retains the existing elastic global-boundary workflow.")
+
+    def _analysis_config(self):
+        if self.cmb_analysis.currentIndex() == 0:
+            if self._case_requires_nonlinear():
+                raise ValueError("The selected case/chain requires nonlinear continuum equilibrium. "
+                    "Choose Nonlinear continuum solid; Elastic 3D remains available as its material law.")
+            return {"nonlinear":False,"use_case_controls":True}
+        name = self.cmb_material.currentText()
+        if not name:
+            raise ValueError("Define a continuum material in the current model first")
+        material = {"model":self.cmb_constitutive.currentData()}
+        keys = (("ft","fc","Gf","Gc") if material["model"] == "concrete_damage" else
+                ("fy","H") if material["model"] == "j2_steel" else
+                ("phase_Gc","length_scale") if material["model"] == "at1_phase_field" else ())
+        for key in keys:
+            value = float(self.material_fields[key].text())
+            if not math.isfinite(value) or value < 0 or (key != "H" and value == 0):
+                raise ValueError(f"{key} must be finite and {'nonnegative' if key == 'H' else 'positive'}")
+            material[key] = value
+        if material["model"] == "concrete_damage" and material["fc"] <= material["ft"]:
+            raise ValueError("Concrete compressive strength must exceed tensile strength")
+        self._case_chain()
+        config = {"nonlinear":True,"material_name":name,"material":material,
+                  "use_case_controls":True,
+                  "section_reinforcement":self.chk_reinforcement.isChecked()}
+        if material["model"] == "at1_phase_field":
+            config["phase_field_material"] = {"Gc":material["phase_Gc"],"length_scale":material["length_scale"]}
+        if not self.chk_case_controls.isChecked():
+            count = self.spin_increments.value()
+            config.update(options={"max_iterations":self.spin_iterations.value(),"store_history":True},
+                          load_factors=[(i+1)/count for i in range(count)])
+        return config
 
     def _set_ui_enabled(self, enabled):
         self.btn_preview.setEnabled(enabled)
@@ -199,20 +432,30 @@ class SolidAnalysisDialog(QDialog):
         self.btn_close.setEnabled(enabled)
         self.cmb_cases.setEnabled(enabled)
         self.txt_mesh_size.setEnabled(enabled)
-        if getattr(self.main_window.model, "solid_elements", None):
-            self.txt_mesh_size.setEnabled(False)
-            self.btn_submodel.setEnabled(False)
+        self.cmb_analysis.setEnabled(enabled)
+        if enabled:
+            self._on_analysis_type_changed()
+        else:
+            for control in (self.cmb_material,self.cmb_constitutive,self.chk_case_controls,self.spin_increments,self.spin_iterations,
+                            self.chk_reinforcement,*self.material_fields.values()):
+                control.setEnabled(False)
 
     def _on_preview_clicked(self):
-        case, ms = self._get_params()
+        params = self._get_params()
+        if params is None: return
+        case, ms = params
         self._run_worker(mode="mesh_only", case=case, ms=ms)
 
     def _on_run_clicked(self):
-        case, ms = self._get_params()
+        params = self._get_params()
+        if params is None: return
+        case, ms = params
         self._run_worker(mode="full", case=case, ms=ms)
 
     def _on_submodel_clicked(self):
-        case, ms = self._get_params()
+        params = self._get_params()
+        if params is None: return
+        case, ms = params
 
         selected_elements = list(getattr(self.main_window, 'selected_ids', []))
         if not selected_elements:
@@ -221,7 +464,7 @@ class SolidAnalysisDialog(QDialog):
             return
 
         model = self.main_window.model
-        if not model or not model.file_path:
+        if not model or not getattr(model,"file_path",None):
             QMessageBox.warning(self, "No File",
                                 "Please save your model first before running solid analysis.")
             return
@@ -239,8 +482,8 @@ class SolidAnalysisDialog(QDialog):
 
     def _run_worker(self, mode, case, ms, selected_ids=None):
         model = self.main_window.model
-        if not model or not model.file_path:
-            print("Error: No active .mf file saved. Save model first.")
+        if not model or not getattr(model,"file_path",None):
+            self.log_output.append("Error: No active .mf file saved. Save model first.")
             return
         if not os.path.exists(model.file_path):
             self.log_output.append(f"Error: File not found at {model.file_path}")
@@ -249,10 +492,17 @@ class SolidAnalysisDialog(QDialog):
         if not self.main_window.on_save_model():
             return
 
+        try:
+            analysis_config = self._analysis_config() if mode == "full" else {"nonlinear":False}
+        except (ValueError,TypeError) as exc:
+            QMessageBox.warning(self,"Solid Material",str(exc))
+            return
+
         self.log_output.clear()
         self._set_ui_enabled(False)
 
-        self.worker = SolidAnalysisWorker(model.file_path, case, ms, mode=mode, selected_ids=selected_ids)
+        self.worker = SolidAnalysisWorker(model.file_path, case, ms, mode=mode, selected_ids=selected_ids,
+                                          analysis_config=analysis_config)
         self.worker.log_message.connect(self.log_output.append)
         self.worker.finished.connect(self._on_worker_finished)
         self.worker.start()
@@ -261,10 +511,14 @@ class SolidAnalysisDialog(QDialog):
         self._set_ui_enabled(True)
 
         if not success or not dm:
-            self.log_output.append("Analysis failed or cancelled. See the solver terminal for details.")
-            return
-
-        self.log_output.append(f"Completed: {len(dm.elements)} solid elements, {len(dm.nodes)} nodes.")
+            partial = getattr(dm,"solid_result",None)
+            if partial is None or not getattr(partial,"element_results",None):
+                self.log_output.append("Analysis failed or cancelled. See the solver terminal for details.")
+                return
+            stresses,U = partial.element_results,partial.displacements
+            self.log_output.append("INCOMPLETE ANALYSIS: showing accepted states; requested target was not reached.")
+        else:
+            self.log_output.append(f"Completed: {len(dm.elements)} solid elements, {len(dm.nodes)} nodes.")
 
         self.hide()
 
@@ -278,6 +532,7 @@ class SolidAnalysisDialog(QDialog):
             self.viewer = SolidResultsViewer(
                 dm, stresses, U_full=U,
                 reinforcement_results=getattr(result, "reinforcement_results", None),
+                steps=getattr(result, "steps", None),
             )
 
             icon_path = os.path.abspath(

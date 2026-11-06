@@ -65,7 +65,7 @@ def run_mesh_only(mf_path, case_name="DEAD", mesh_size=0.15):
         _fail(f"Data Manager error: {e}")
         return False, None
 
-    print("[2/2] Meshing frame elements → Tet10 solid...")
+    print("[2/2] Meshing frame elements -> Tet10 solid...")
     try:
         if not dm.elements:
             _mesh_frame_model(dm, mesh_size)
@@ -89,7 +89,8 @@ def run_solid_analysis(mf_path, case_name="DEAD",
                        nonlinear=False, nonlinear_options=None,
                        reinforcement=None, load_factors=None,
                        prescribed_displacements=None, result_path=None,
-                       progress_callback=None):
+                       progress_callback=None, use_case_controls=True,
+                       phase_field_material=None, phase_options=None):
     """
     Full solid FEM pipeline.
 
@@ -101,13 +102,16 @@ def run_solid_analysis(mf_path, case_name="DEAD",
                         steps 1+2 are skipped entirely — no re-meshing.
                         Pass the dm returned by run_mesh_only().
         launch_viewer : if True, opens SolidResultsViewer window after solve
-        nonlinear     : opt in to the independent small-strain material solver
+        nonlinear     : opt in to the independent continuum nonlinear solver
         nonlinear_options : NewtonOptions or a dictionary of its fields
         reinforcement : optional perfect-bond bar segment definitions
         load_factors  : quasi-static path factors; default ten increments
         prescribed_displacements : global DOF -> final value or path callback
         result_path   : optional nonlinear result JSON, including point histories
         progress_callback : optional (message, percent) accepted/rejected-step notifications
+        use_case_controls : reuse existing static case loads/controls/continuation
+        phase_field_material : optional PhaseFieldMaterial3D for spatial AT1 fracture
+        phase_options : optional PhaseFieldOptions (mesh resolution/KKT controls)
 
     Returns:
         (success, dm, stress_results, U)
@@ -144,7 +148,7 @@ def run_solid_analysis(mf_path, case_name="DEAD",
             _fail(f"Data Manager error: {e}")
             return False, None, [], None
 
-        print("[2/5] Meshing frame elements → Tet10 solid...")
+        print("[2/5] Meshing frame elements -> Tet10 solid...")
         try:
             if not dm.elements:
                 _mesh_frame_model(dm, mesh_size)
@@ -161,7 +165,18 @@ def run_solid_analysis(mf_path, case_name="DEAD",
         dm.solid_solver = None
     dm.solid_error = None
     config = getattr(dm, 'raw', {}).get('solid_analysis', {})
-    nonlinear = bool(nonlinear or config.get('nonlinear', False))
+    nonlinear = bool(nonlinear or config.get('nonlinear', False) or phase_field_material is not None)
+    if use_case_controls and getattr(dm, 'raw', {}).get('elements'):
+        case = next((c for c in dm.raw.get('load_cases', []) if c.get('name') == case_name), None)
+        if case is None or case.get('type', 'Linear Static') not in ('Linear Static', 'Nonlinear Static'):
+            dm.solid_error = 'Solid continuum analysis requires an existing Linear Static or Nonlinear Static case'
+            _fail(dm.solid_error)
+            return False, dm, [], None
+        if not nonlinear and case.get('type') == 'Nonlinear Static':
+            dm.solid_error = ('The selected Nonlinear Static case requires the nonlinear solid '
+                              'equilibrium engine; choose it even for an elastic continuum material')
+            _fail(dm.solid_error)
+            return False, dm, [], None
     if nonlinear:
         if __package__:
             from .nonlinear_solver import NonlinearSolidSolver, NewtonOptions, NonlinearConvergenceError
@@ -184,24 +199,115 @@ def run_solid_analysis(mf_path, case_name="DEAD",
                     for component, key in enumerate(('ux', 'uy', 'uz')):
                         if key in item:
                             prescribed_displacements[index*3+component] = float(item[key])
-            solver = NonlinearSolidSolver(dm, quadrature=config.get('quadrature', 'four'),
-                                          options=options, reinforcement=reinforcement)
-            dm.solid_solver = solver
-            result = solver.solve(prescribed_displacements=prescribed_displacements,
-                                  load_factors=load_factors, progress_callback=progress_callback)
+            if reinforcement is None and getattr(dm, 'raw', {}).get('elements'):
+                from core.solver.solid_elements.frame_reinforcement import frame_reinforcement_definitions
+                reinforcement = frame_reinforcement_definitions(dm)
+            plans = []
+            if use_case_controls and getattr(dm, 'raw', {}).get('elements'):
+                from core.solver.solid_elements.frame_case import resolve_case_chain, plan_solid_case
+                plans = [plan_solid_case(dm, case['name']) for case in resolve_case_chain(dm.raw, case_name)]
+            result, case_results = None, []
+            # The same mesh, material parameters and accepted histories are
+            # used for all predecessor cases. Frame hinges/solvers are unused.
+            for plan in plans or [None]:
+                geometry = plan.geometric_nonlinearity if plan is not None else False
+                case_options = options if nonlinear_options is not None or plan is None else plan.options
+                case_factors = load_factors if load_factors is not None or plan is None else plan.load_factors
+                if phase_field_material is not None:
+                    from core.solver.solid_elements.phase_field_solver import PhaseFieldSolidSolver, PhaseFieldOptions
+                    resolved_phase_options = phase_options
+                    if isinstance(resolved_phase_options, dict):
+                        resolved_phase_options = PhaseFieldOptions(**resolved_phase_options)
+                    solver = PhaseFieldSolidSolver(
+                        dm, phase_field_material, quadrature=config.get('quadrature', 'keast14'),
+                        options=case_options, reinforcement=reinforcement,
+                        phase_options=resolved_phase_options,
+                        formulation='total_lagrangian' if geometry else 'small_strain')
+                else:
+                    solver = NonlinearSolidSolver(
+                        dm, quadrature=config.get('quadrature', 'keast14' if geometry else 'four'),
+                        options=case_options, reinforcement=reinforcement,
+                        geometric_nonlinearity=geometry)
+                dm.solid_solver = solver
+                if plan is not None:
+                    print(f"Solid case: {plan.name}; {plan.load_application}; {plan.kinematics}")
+                if plan is not None and plan.control_vector is not None:
+                    result = solver.solve_displacement_control(
+                        reference_load=plan.reference_load,
+                        control_vector=plan.control_vector,
+                        target_displacement=plan.target_displacement,
+                        control_tolerance=plan.control_tolerance,
+                        prescribed_displacements=prescribed_displacements,
+                        load_factors=case_factors, initial_result=result,
+                        progress_callback=progress_callback)
+                else:
+                    if result is not None:
+                        raise ValueError('Continuing into a load-control solid case is not supported; use an existing displacement-control case')
+                    result = solver.solve(
+                        load_vector=plan.reference_load if plan is not None else None,
+                        prescribed_displacements=prescribed_displacements,
+                        load_factors=case_factors, progress_callback=progress_callback)
+                case_name_run = plan.name if plan is not None else case_name
+                result.accepted_step_count = len(result.steps)
+                for step in result.steps:
+                    step['case_name'] = case_name_run
+                diagnostics = [{k: v for k, v in step.items() if k not in
+                               ('displacements', 'reactions', 'external_loads', 'element_results',
+                                'reinforcement_results', 'phase_node_indices', 'phase_values')}
+                               for step in result.steps]
+                if plan is not None and nonlinear_options is None:
+                    from core.solver.solid_elements.frame_case import select_saved_steps
+                    # Final-only storage still supplies an actual accepted
+                    # snapshot to the viewer, never a diagnostics-only record.
+                    if result.steps:
+                        result.steps[-1].update(
+                            displacements=result.displacements.tolist(),
+                            reactions=result.reactions.tolist(),
+                            element_results=result.element_results,
+                            reinforcement_results=result.reinforcement_results)
+                    result.steps = select_saved_steps(plan, result.steps)
+                case_results.append({'name': case_name_run, 'result': result,
+                                     'accepted_step_count': result.accepted_step_count,
+                                     'step_diagnostics': diagnostics,
+                                     'failed_attempts': list(solver.failed_attempts)})
+            dm.solid_case_results = case_results
+            if len(case_results) > 1:
+                result.steps = [step for item in case_results for step in item['result'].steps]
+                result.accepted_step_count = sum(item['accepted_step_count'] for item in case_results)
             dm.solid_result = result
             if result_path is not None:
                 save_result(result_path, dm, result,
-                            metadata={'quadrature': config.get('quadrature', 'four'),
-                                      'options': asdict(options),
+                            metadata={'quadrature': solver.elements[0].kinematics.quadrature,
+                                      'options': asdict(solver.options),
                                       'failed_attempts': solver.failed_attempts,
-                                      'concrete_formulation': 'spectral_strain_energy_split'})
+                                      'case_chain': [item['name'] for item in case_results],
+                                      'case_diagnostics': [{'name': item['name'], 'steps': item['step_diagnostics'],
+                                                           'failed_attempts': item['failed_attempts']}
+                                                          for item in case_results],
+                                      'material_models': sorted({type(el.material).__name__ for el in solver.elements}),
+                                      'concrete_formulation': ('spatial_AT1_spectral_strain_energy' if phase_field_material is not None
+                                          else 'spectral_strain_energy_split' if any(type(el.material).__name__ == 'ConcreteDamage3D'
+                                                                                  for el in solver.elements) else None)})
             if launch_viewer:
                 _launch_viewer(dm, result.element_results, result.displacements)
             return True, dm, result.element_results, result.displacements
         except NonlinearConvergenceError as exc:
             dm.solid_result = exc.partial_result
             dm.solid_error = str(exc)
+            prior = locals().get('case_results', [])
+            if dm.solid_result is not None:
+                partial = dm.solid_result
+                for step in partial.steps:
+                    step['case_name'] = plan.name if plan is not None else case_name
+                partial.steps = [step for item in prior for step in item['result'].steps] + partial.steps
+                partial.converged = False
+            dm.solid_case_results = prior
+            if result_path is not None:
+                failed = dm.solid_result or {'converged': False, 'element_results': [],
+                                             'steps': [], 'load_factor': 0.}
+                save_result(result_path, dm, failed,
+                            metadata={'error': str(exc), 'requested_case': case_name,
+                                      'failed_attempts': getattr(dm.solid_solver, 'failed_attempts', [])})
             _fail(f'Nonlinear solid analysis: {exc}')
             return False, dm, [], None
         except Exception as exc:
@@ -340,7 +446,8 @@ def _launch_viewer(dm, stress_results, U_full):
         solid_result = getattr(dm, 'solid_result', None)
         reinforcement_results = getattr(solid_result, 'reinforcement_results', None)
         viewer = SolidResultsViewer(dm, stress_results, U_full=U_full,
-                                    reinforcement_results=reinforcement_results)
+                                    reinforcement_results=reinforcement_results,
+                                    steps=getattr(solid_result, 'steps', None))
         viewer.show()
 
         if not QApplication.instance():

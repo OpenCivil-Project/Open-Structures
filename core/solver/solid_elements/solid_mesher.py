@@ -1,21 +1,41 @@
 """
 SolidMesher — OpenCivil (Gmsh Edition)
 =======================================
-Converts frame elements from a .mf model into a continuous Tet4 solid mesh
+Converts frame elements from a .mf model into a conforming Tet10 solid mesh
 using the Gmsh OpenCASCADE kernel. 
 
 Features:
-- Boolean union (fuse) of all overlapping structural members.
+- Boolean fragments of overlapping members, preserving joint interfaces.
 - Unstructured tetrahedral meshing.
 - Automatic boundary condition mapping to joint faces.
 """
 
 import numpy as np
 import gmsh
+from functools import wraps
+from threading import RLock
 if __package__:
     from ..linear_static.element_library import get_rotation_matrix
 else:
     from linear_static.element_library import get_rotation_matrix
+
+_GMSH_LOCK = RLock()
+
+
+def _gmsh_session(method):
+    """Serialize this global library and finalize even when meshing fails."""
+    @wraps(method)
+    def run(*args, **kwargs):
+        with _GMSH_LOCK:
+            if gmsh.isInitialized():
+                raise RuntimeError('Solid meshing requires its own Gmsh session')
+            gmsh.initialize(interruptible=False)
+            try:
+                return method(*args, **kwargs)
+            finally:
+                gmsh.finalize()
+    return run
+
 
 class SolidMesher:
     def __init__(self, solid_data_manager, mesh_size=0.15, merge_tol=1e-6, **kwargs):
@@ -31,6 +51,7 @@ class SolidMesher:
 
         self._frame_nodes = list(self.dm.nodes)
 
+    @_gmsh_session
     def mesh_all(self):
         """
         Builds CSG geometry, meshes via Gmsh, and populates dm.
@@ -41,16 +62,11 @@ class SolidMesher:
 
         print(f"SolidMesher: Building geometry in Gmsh (mesh_size={self.mesh_size})...")
 
-        import signal as _signal
-        _orig_signal = _signal.signal
-        _signal.signal = lambda *a, **kw: None
-        gmsh.initialize()
-        _signal.signal = _orig_signal
         gmsh.option.setNumber("General.Terminal", 0)
         gmsh.model.add("OpenCivil_Joint")
 
         vols = []
-        global_mat = None
+        global_mat = self._material_for_frames(raw_elements, raw_sections)
 
         for el in raw_elements:
             sec = raw_sections.get(el['sec_name'])
@@ -87,12 +103,11 @@ class SolidMesher:
 
         if not vols:
             print("  SolidMesher: No valid volumes generated.")
-            gmsh.finalize()
             return
 
-        print("  SolidMesher: Executing Boolean Union (Fuse)...")
+        print("  SolidMesher: Creating conforming member/joint interfaces...")
         if len(vols) > 1:
-            gmsh.model.occ.fuse([vols[0]], vols[1:])
+            gmsh.model.occ.fragment([vols[0]], vols[1:])
         gmsh.model.occ.synchronize()
 
         gmsh.model.occ.removeAllDuplicates()
@@ -106,7 +121,6 @@ class SolidMesher:
         gmsh.model.mesh.generate(3)
 
         self._extract_and_populate(global_mat, raw_elements, raw_sections)
-        gmsh.finalize()
 
         self.dm._generate_self_weight()
 
@@ -115,6 +129,7 @@ class SolidMesher:
               f"{len(self.dm.elements)} elements, "
               f"{self.dm.total_dofs} DOFs.")
 
+    @_gmsh_session
     def mesh_subset(self, selected_element_ids):
         """
         Builds CSG geometry ONLY for the selected frame elements,
@@ -133,16 +148,11 @@ class SolidMesher:
 
         print(f"SolidMesher: Building subset geometry for elements {selected_element_ids} (mesh_size={self.mesh_size})...")
 
-        import signal as _signal
-        _orig_signal = _signal.signal
-        _signal.signal = lambda *a, **kw: None
-        gmsh.initialize()
-        _signal.signal = _orig_signal
         gmsh.option.setNumber("General.Terminal", 0)
         gmsh.model.add("OpenCivil_Submodel")
 
         vols = []
-        global_mat = None
+        global_mat = self._material_for_frames(target_elements, raw_sections)
 
         for el in target_elements:
             sec = raw_sections.get(el['sec_name'])
@@ -179,12 +189,11 @@ class SolidMesher:
 
         if not vols:
             print("  SolidMesher: No valid volumes generated for subset.")
-            gmsh.finalize()
             return
 
-        print("  SolidMesher: Executing Boolean Union (Fuse) on subset...")
+        print("  SolidMesher: Creating conforming subset interfaces...")
         if len(vols) > 1:
-            gmsh.model.occ.fuse([vols[0]], vols[1:])
+            gmsh.model.occ.fragment([vols[0]], vols[1:])
         gmsh.model.occ.synchronize()
 
         print("  SolidMesher: Generating Tet10 mesh for subset...")
@@ -195,7 +204,6 @@ class SolidMesher:
         gmsh.model.mesh.generate(3)
 
         self._extract_and_populate(global_mat, target_elements, raw_sections)
-        gmsh.finalize()
 
         self.dm._generate_self_weight()
 
@@ -203,6 +211,21 @@ class SolidMesher:
               f"{len(self.dm.nodes)} nodes, "
               f"{len(self.dm.elements)} elements, "
               f"{self.dm.total_dofs} DOFs.")
+
+    def _material_for_frames(self, elements, sections):
+        """A fused mesh presently has one material; never misassign another."""
+        names = set()
+        for element in elements:
+            section = sections.get(element.get('sec_name'))
+            if section is None:
+                raise ValueError(f"Unknown solid source section {element.get('sec_name')}")
+            name = section.get('mat_name')
+            if name not in self.dm.materials:
+                raise ValueError(f"Unknown solid source material {name}")
+            names.add(name)
+        if len(names) > 1:
+            raise ValueError('The fused solid mesh requires one host material; separate concrete/steel material domains are not yet supported')
+        return self.dm.materials[next(iter(names))] if names else None
 
     def _add_section_volume(self, sec, L, cp_y=0.0, cp_z=0.0):
         """
@@ -404,12 +427,14 @@ class SolidMesher:
             })
 
         raw_nodes_map_local = {n['id']: n for n in self.dm.raw['nodes']}
+        self.dm.rigid_links = []
 
         for fn in self._frame_nodes:
             if not any(fn['restraints']):
                 continue
 
-            connected = []                                        
+            slave_indices = set()
+            connected_count = 0
             for el in raw_elements:
                 n1d = raw_nodes_map_local.get(el['n1_id'])
                 n2d = raw_nodes_map_local.get(el['n2_id'])
@@ -417,39 +442,40 @@ class SolidMesher:
                     continue
                 p1 = np.array([n1d['x'], n1d['y'], n1d['z']], dtype=float)
                 p2 = np.array([n2d['x'], n2d['y'], n2d['z']], dtype=float)
-                vec = None
+                p1 += np.asarray(el.get('off_i', [0., 0., 0.]), dtype=float)
+                p2 += np.asarray(el.get('off_j', [0., 0., 0.]), dtype=float)
+                endpoint = None
                 if el['n1_id'] == fn['id']:
-                    vec = p2 - p1
+                    endpoint = p1
                 elif el['n2_id'] == fn['id']:
-                    vec = p1 - p2
-                if vec is not None and np.linalg.norm(vec) > 1e-9:
-                    axis = vec / np.linalg.norm(vec)
+                    endpoint = p2
+                if endpoint is not None and np.linalg.norm(p2-p1) > 1e-9:
+                    connected_count += 1
+                    rotation = get_rotation_matrix(p1, p2, el.get('beta', 0.))
                     sec  = raw_sections.get(el.get('sec_name', ''), {})
                     sb, sh = self._section_bbox(sec)
-                    connected.append((axis, sb, sh))
-
-            if not connected:
-                continue
-
-            for axis, sec_b, sec_h in connected:
-                half_diag = np.sqrt(sec_b**2 + sec_h**2) / 2.0 + 1e-3
-                face_tol  = self.mesh_size * 0.6
-                
-                slave_indices = []
-                for n in new_nodes:
-                    delta = n['coords'] - fn['coords']
-                    along = float(np.dot(delta, axis))
-                    perp  = np.linalg.norm(delta - along * axis)
-
-                    if abs(along) < face_tol and perp < half_diag:
-                        slave_indices.append(n['idx'])
-                                                                          
-                if slave_indices:
-                    self.dm.rigid_links.append({
-                        'master_coords': fn['coords'].copy(),
-                        'restraints': fn['restraints'],                         
-                        'slave_indices': slave_indices
-                    })
+                    cp_y, cp_z = self._cardinal_offset(el.get('cardinal', 10), sb, sh)
+                    y_bounds, z_bounds = (-sb/2, sb/2), (-sh/2, sh/2)
+                    if sec.get('type') == 'arbitrary' and sec.get('vertices'):
+                        vertices = np.asarray(sec['vertices'], dtype=float)
+                        y_bounds = (vertices[:, 0].min(), vertices[:, 0].max())
+                        z_bounds = (vertices[:, 1].min(), vertices[:, 1].max())
+                    tolerance = max(self.merge_tol, np.linalg.norm(p2-p1)*1e-9)
+                    local = (coords-endpoint) @ rotation.T
+                    on_cap = ((np.abs(local[:, 0]) <= tolerance)
+                              & (local[:, 1] >= y_bounds[0]-cp_y-tolerance)
+                              & (local[:, 1] <= y_bounds[1]-cp_y+tolerance)
+                              & (local[:, 2] >= z_bounds[0]-cp_z-tolerance)
+                              & (local[:, 2] <= z_bounds[1]-cp_z+tolerance))
+                    slave_indices.update(np.flatnonzero(on_cap).tolist())
+            if connected_count and not slave_indices:
+                raise ValueError(f"No mesh nodes on the support section at joint {fn['id']}; refine or partition the mesh at that joint")
+            if slave_indices:
+                self.dm.rigid_links.append({
+                    'master_coords': fn['coords'].copy(),
+                    'restraints': fn['restraints'],
+                    'slave_indices': sorted(slave_indices)
+                })
 
         self.dm.node_id_to_idx = {n['id']: n['idx'] for n in new_nodes}
         self.dm.nodes          = new_nodes
@@ -485,175 +511,22 @@ class SolidMesher:
                 })
 
         self.dm.elements = new_elems
-        self._remap_loads()
+        self._remap_loads(raw_elements)
 
-    def _remap_loads(self):
-        """
-        Distributes original frame nodal loads over all solid nodes on the
-        loaded face. 
+    def _remap_loads(self, frame_elements=None):
+        """Attach consistent section-resultant transfer without changing .mf loads."""
+        if frame_elements is None:
+            frame_elements = self.dm.raw.get('elements', [])
+        if not frame_elements:
+            return
+        if __package__:
+            from .solid_load_transfer import SolidFrameLoadTransfer
+        else:
+            from solid_load_transfer import SolidFrameLoadTransfer
+        self.dm.solid_load_transfer = SolidFrameLoadTransfer(
+            self.dm, frame_elements, self._section_bbox, self._cardinal_offset)
 
-        Fix: instead of grabbing the first connected element (random for joints),
-        we collect ALL connected elements and pick the one whose inward axis is
-        most aligned with the load force direction. This ensures a vertical force
-        always finds the horizontal face, not a random one.
 
-        For moment-only loads (no translational force), falls back to first element.
-        For isolated nodes (no connected element), falls back to nearest node.
-        """
-        old_id_to_coord = {fn['id']: fn['coords'] for fn in self._frame_nodes}
-        raw_elements     = self.dm.raw.get('elements', [])
-        raw_sections     = {s['name']: s for s in self.dm.raw.get('sections', [])}
-        raw_nodes_map    = {n['id']: n for n in self.dm.raw['nodes']}
-
-        loads_to_remove = []
-        loads_to_add    = []
-
-        for load in self.dm.raw.get('loads', []):
-            if load.get('type') != 'nodal':
-                continue
-            old_coord = old_id_to_coord.get(load['node_id'])
-            if old_coord is None:
-                continue
-
-            connected = []                                        
-            for el in raw_elements:
-                n1d = raw_nodes_map.get(el['n1_id'])
-                n2d = raw_nodes_map.get(el['n2_id'])
-                if n1d is None or n2d is None:
-                    continue
-                p1  = np.array([n1d['x'], n1d['y'], n1d['z']], dtype=float)
-                p2  = np.array([n2d['x'], n2d['y'], n2d['z']], dtype=float)
-                vec = None
-                if el['n1_id'] == load['node_id']:
-                    vec = p2 - p1                                       
-                elif el['n2_id'] == load['node_id']:
-                    vec = p1 - p2                                       
-                if vec is not None and np.linalg.norm(vec) > 1e-9:
-                    axis = vec / np.linalg.norm(vec)
-                    sec  = raw_sections.get(el.get('sec_name', ''), {})
-                    sb, sh = self._section_bbox(sec)
-                    connected.append((axis, sb, sh))
-
-            if not connected:
-                                                            
-                best_id, best_dist = None, float('inf')
-                for n in self.dm.nodes:
-                    d = np.linalg.norm(n['coords'] - old_coord)
-                    if d < best_dist:
-                        best_dist = d
-                        best_id   = n['id']
-                if best_id is not None:
-                    load['node_id'] = best_id
-                continue
-
-            fx = load.get('fx', 0.0)
-            fy = load.get('fy', 0.0)
-            fz = load.get('fz', 0.0)
-            force_vec = np.array([fx, fy, fz], dtype=float)
-            force_mag = np.linalg.norm(force_vec)
-
-            if force_mag > 1e-12:
-                force_dir = force_vec / force_mag
-                                                                     
-                best_idx = max(range(len(connected)),
-                            key=lambda i: abs(np.dot(connected[i][0], force_dir)))
-            else:
-                                                                     
-                best_idx = 0
-
-            axis, sec_b, sec_h = connected[best_idx]
-
-            half_diag  = np.sqrt(sec_b**2 + sec_h**2) / 2.0 + 1e-3
-            face_tol   = self.mesh_size * 0.6
-            face_nodes = []
-            for n in self.dm.nodes:
-                delta = n['coords'] - old_coord
-                along = float(np.dot(delta, axis))
-                perp  = np.linalg.norm(delta - along * axis)
-                if abs(along) < face_tol and perp < half_diag:
-                    face_nodes.append(n['id'])
-
-            if not face_nodes:
-                                                                          
-                best_id, best_dist = None, float('inf')
-                for n in self.dm.nodes:
-                    d = np.linalg.norm(n['coords'] - old_coord)
-                    if d < best_dist:
-                        best_dist = d
-                        best_id   = n['id']
-                if best_id is not None:
-                    load['node_id'] = best_id
-                print(f"  _remap_loads: WARNING node {load['node_id']} face not found, "
-                    f"snapped to nearest.")
-                continue
-
-            mid_face_nodes = [nid for nid in face_nodes if self.dm.nodes[self.dm.node_id_to_idx[nid]]['is_midedge']]
-            
-            target_nodes = mid_face_nodes if mid_face_nodes else face_nodes
-            
-            mx = load.get('mx', 0.0)
-            my = load.get('my', 0.0)
-            mz = load.get('mz', 0.0)
-            moment_vec = np.array([mx, my, mz], dtype=float)
-
-            n_face  = len(target_nodes)
-            fx_each = fx / n_face
-            fy_each = fy / n_face
-            fz_each = fz / n_face
-
-            has_moment = np.linalg.norm(moment_vec) > 1e-12
-            omega = np.zeros(3)
-            centroid = np.zeros(3)
-            
-            if has_moment:
-                                                                
-                target_coords = []
-                for nid in target_nodes:
-                    idx = self.dm.node_id_to_idx[nid]
-                    target_coords.append(self.dm.nodes[idx]['coords'])
-                target_coords = np.array(target_coords)
-                centroid = np.mean(target_coords, axis=0)
-
-                J = np.zeros((3, 3))
-                for coords in target_coords:
-                    r = coords - centroid
-                    r2 = np.dot(r, r)
-                    J += r2 * np.eye(3) - np.outer(r, r)
-                
-                try:
-                    omega = np.linalg.solve(J, moment_vec)
-                except np.linalg.LinAlgError:
-                    omega = np.zeros(3)                                                    
-
-            loads_to_remove.append(load)
-            
-            for nid in target_nodes:
-                idx = self.dm.node_id_to_idx[nid]
-                
-                f_mom = np.zeros(3)
-                if has_moment:
-                    r = self.dm.nodes[idx]['coords'] - centroid
-                    f_mom = np.cross(omega, r)
-                
-                loads_to_add.append({
-                    'type':    'nodal',
-                    'pattern': load['pattern'],
-                    'node_id': nid,
-                    'fx': fx_each + f_mom[0], 
-                    'fy': fy_each + f_mom[1], 
-                    'fz': fz_each + f_mom[2],
-                    'mx': 0.0, 'my': 0.0, 'mz': 0.0,
-                })
-
-            print(f"  _remap_loads: node {load['node_id']} → "
-                f"distributed over {n_face} face nodes "
-                f"(axis={np.round(axis,2)}, "
-                f"f=[{fx_each:.2e},{fy_each:.2e},{fz_each:.2e}] N each).")
-
-        for l in loads_to_remove:
-            self.dm.raw['loads'].remove(l)
-        self.dm.raw['loads'].extend(loads_to_add)
-        
 def patch_data_manager(dm):
     dm.sections_raw = {
         s['name']: {'mat_name': s['mat_name']}

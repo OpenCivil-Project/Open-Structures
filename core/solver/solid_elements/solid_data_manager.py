@@ -47,12 +47,14 @@ class SolidDataManager:
         self._map_native_solids()
         self._generate_self_weight()                                        
 
-        print(f"SolidDataManager: {len(self.nodes)} nodes → {self.total_dofs} DOFs")
+        print(f"SolidDataManager: {len(self.nodes)} nodes -> {self.total_dofs} DOFs")
         print(f"SolidDataManager: materials = {list(self.materials.keys())}")
         print(f"SolidDataManager: load case = '{self._load_case['name']}' "
               f"patterns = {self._load_case['patterns']}")
 
     def build_load_vector(self):
+        if hasattr(self, 'solid_load_transfer'):
+            return self.solid_load_transfer.build(self._load_case['patterns'])
         P = np.zeros(self.total_dofs)
         active = self._load_case['patterns']
 
@@ -73,169 +75,7 @@ class SolidDataManager:
             P[start    ] += load.get('fx', 0.0) * scale
             P[start + 1] += load.get('fy', 0.0) * scale
             P[start + 2] += load.get('fz', 0.0) * scale
-
-        self._add_member_dist_loads(P, active)
-
         return P
-
-    def _add_member_dist_loads(self, P, active_patterns):
-        """
-        Converts member_dist loads into equivalent nodal forces on the solid mesh.
-
-        Strategy — surface traction:
-        For each distributed load, find all solid nodes that lie on the
-        loaded face of the member (the face perpendicular to the load direction
-        in local coordinates). Apply equivalent nodal forces weighted by
-        tributary area so the total resultant equals w * L.
-
-        Works for inclined members — R_3x3 handles the rotation naturally.
-        Works for wx, wy, wz simultaneously.
-        """
-        raw_elements  = self.raw.get('elements', [])
-        raw_sections  = {s['name']: s for s in self.raw.get('sections', [])}
-        raw_nodes_map = {n['id']: n for n in self.raw['nodes']}
-
-        for load in self.raw.get('loads', []):
-            if load.get('type') != 'member_dist':
-                continue
-            pat = load.get('pattern', '')
-            if pat not in active_patterns:
-                continue
-
-            scale = active_patterns[pat]
-
-            el_raw = next((e for e in raw_elements
-                        if e['id'] == load['element_id']), None)
-            if el_raw is None:
-                print(f"  Warning: member_dist references unknown element "
-                    f"{load['element_id']}, skipped.")
-                continue
-
-            n1d = raw_nodes_map.get(el_raw['n1_id'])
-            n2d = raw_nodes_map.get(el_raw['n2_id'])
-            if n1d is None or n2d is None:
-                continue
-
-            p1 = np.array([n1d['x'], n1d['y'], n1d['z']], dtype=float)
-            p2 = np.array([n2d['x'], n2d['y'], n2d['z']], dtype=float)
-            L  = np.linalg.norm(p2 - p1)
-            if L < 1e-9:
-                continue
-
-            sec  = raw_sections.get(el_raw.get('sec_name', ''), {})
-            sec_b, sec_h = self._get_section_bbox(sec)
-            half_b = sec_b / 2.0 + 1e-3
-            half_h = sec_h / 2.0 + 1e-3
-
-            beta = el_raw.get('beta', 0.0)
-            R    = get_rotation_matrix(p1, p2, beta)                            
-
-            vx = R[0]                             
-            vy = R[1]            
-            vz = R[2]            
-
-            w_defined = np.array([load.get('wx', 0.0),
-                                load.get('wy', 0.0),
-                                load.get('wz', 0.0)], dtype=float) * scale
-
-            if load.get('coord', 'Global') == 'Global':
-                w_local = R @ w_defined                       
-            else:
-                w_local = w_defined                         
-
-            wx_l, wy_l, wz_l = w_local                                        
-
-            member_nodes = []                                       
-
-            for n in self.nodes:
-                delta   = n['coords'] - p1
-                x_along = float(np.dot(delta, vx))
-                y_loc   = float(np.dot(delta, vy))
-                z_loc   = float(np.dot(delta, vz))
-
-                if (-1e-3 <= x_along <= L + 1e-3 and
-                        abs(y_loc) <= half_b and
-                        abs(z_loc) <= half_h):
-                    member_nodes.append((n, x_along, y_loc, z_loc))
-
-            if not member_nodes:
-                print(f"  Warning: member_dist on element {load['element_id']} "
-                    f"— no solid nodes found inside member volume, skipped.")
-                continue
-
-            print(f"  DEBUG elem {load['element_id']}: found {len(member_nodes)} nodes inside volume "
-                f"x_range=[{min(t[1] for t in member_nodes):.3f}, {max(t[1] for t in member_nodes):.3f}] "
-                f"L={L:.3f}")
-
-            def build_slices():
-                """Groups member_nodes into x-slices (cross-section layers)."""
-                slice_tol = self.mesh_size * 0.3
-                slices = []                              
-                for n, x_a, y_l, z_l in sorted(member_nodes, key=lambda t: t[1]):
-                    placed = False
-                    for sl in slices:
-                        if abs(x_a - sl[0]) < slice_tol:
-                            sl[1].append(n)
-                            placed = True
-                            break
-                    if not placed:
-                        slices.append([x_a, [n]])
-                slices.sort(key=lambda s: s[0])
-                return slices
-
-            def distribute_to_face(component_val, face_axis):
-                if abs(component_val) < 1e-14:
-                    return
-                slices = build_slices()
-                print(f"    slices={len(slices)} mesh_size={self.mesh_size} slice_tol={self.mesh_size*0.3:.4f}")
-                if not slices:
-                    return
-                xs   = np.array([s[0] for s in slices])
-                trib = np.zeros(len(slices))
-                for i in range(len(slices)):
-                    left  = (xs[i] - xs[i-1]) / 2.0 if i > 0              else xs[i]
-                    right = (xs[i+1] - xs[i]) / 2.0 if i < len(slices)-1  else L - xs[i]
-                    trib[i] = left + right
-                for i, (x_mean, nodes_in_slice) in enumerate(slices):
-                                             
-                    mid_nodes = [n for n in nodes_in_slice if n.get('is_midedge', False)]
-                    target_nodes = mid_nodes if mid_nodes else nodes_in_slice
-                    
-                    f_each   = component_val * trib[i] / len(target_nodes)                        
-                    f_global = f_each * vy if face_axis == 'y' else f_each * vz
-                    for n in target_nodes:                        
-                        idx = n['idx'] * 3
-                        P[idx    ] += f_global[0]
-                        P[idx + 1] += f_global[1]
-                        P[idx + 2] += f_global[2]
-
-            distribute_to_face(wy_l, 'y')
-            distribute_to_face(wz_l, 'z')
-
-            if abs(wx_l) > 1e-14:
-                slices = build_slices()
-                xs   = np.array([s[0] for s in slices])
-                trib = np.zeros(len(slices))
-                for i in range(len(slices)):
-                    left  = (xs[i] - xs[i-1]) / 2.0 if i > 0              else xs[i]
-                    right = (xs[i+1] - xs[i]) / 2.0 if i < len(slices)-1  else L - xs[i]
-                    trib[i] = left + right
-                for i, (x_mean, nodes_in_slice) in enumerate(slices):
-                                             
-                    mid_nodes = [n for n in nodes_in_slice if n.get('is_midedge', False)]
-                    target_nodes = mid_nodes if mid_nodes else nodes_in_slice
-                    
-                    f_each = wx_l * trib[i] / len(target_nodes)                        
-                    for n in target_nodes:                        
-                        idx = n['idx'] * 3
-                        P[idx    ] += f_each * vx[0]
-                        P[idx + 1] += f_each * vx[1]
-                        P[idx + 2] += f_each * vx[2]
-
-            total_applied = (abs(wx_l) + abs(wy_l) + abs(wz_l)) * L
-            print(f"  member_dist elem {load['element_id']}: "
-                f"w_local=[{wx_l:.2e},{wy_l:.2e},{wz_l:.2e}] N/m  "
-                f"L={L:.3f}m  total≈{total_applied:.2e} N")
 
     def _get_section_bbox(self, sec):
         """Returns (width_y, height_z) — mirrors SolidMesher._section_bbox."""

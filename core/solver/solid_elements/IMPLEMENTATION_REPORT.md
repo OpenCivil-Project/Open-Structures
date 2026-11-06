@@ -1,198 +1,175 @@
 # Nonlinear solid implementation report
 
-Delivered a working small-strain material-nonlinear Tet10 continuum increment
-with independent 3D constitutive integration, quasi-static equilibrium,
-perfect-bond reinforcement and integration-point results. **The full reliable
-reinforced-concrete mission remains incomplete:** concrete plasticity,
-confinement, general locking resistance, mesh-objective fracture and accurate
-experimental cyclic prediction are not delivered.
+The implementation extends the EXISTING frame-to-solid Solid Analysis workflow.
+Editable beams, sections, section reinforcement and existing loads remain the
+source model. No independent editable solid element, custom reinforcement editor
+or ordinary-frame Run dispatch is added. The earlier native-solid GUI additions
+in `7f05871` are removed, including their native RC patch. The retained solid
+mathematical modules remain useful through the existing mesher and scripting API.
 
-## Implementation
+## Implemented
 
-- Retained the mathematically correct affine elastic Tet10 formulation and
-  batch stiffness. Added certified curved mapping validity, integrated volumes,
-  body-force consistency, inverse mapping and positive higher integration rules.
-  Corrected the production Gmsh-to-internal midside8/9 permutation, verified
-  against actual Gmsh-generated geometry rather than assuming its node order.
-- Added a six-component, engineering-shear 3D material interface with pure trial
-  states, algorithmic tangents and point-owned committed history. Implemented
-  isotropic elasticity, J2 steel and axial reinforcement plasticity.
-- Concrete is a limited potential-based spectral strain-energy damage model
-  with separate tension/compression histories and energy regularization.
-  The first effective-stress split was rejected after a closed-cycle energy
-  defect was found. The replacement passes potential/tangent/dissipation checks;
-  it is not concrete damage plasticity or a calibrated RC cyclic material.
-- Added Newton residual/tangent assembly, prescribed displacement elimination,
-  backtracking, cutbacks, explicit failure/partial results and nonproportional
-  callback paths. Failed trials never commit material history.
-- Added host-gradient-compatible reinforcement with independent axial material
-  histories, exact line clipping across affine Tet10 hosts, shared-face handling
-  and rejection of outside or overlapping host intervals. Steel volume is
-  additive and bond is perfect.
-- Added native solid analysis-file connectivity and solid-only material
-  selectors. Corrected solid load
-  rebuild accumulation, single case-factor scaling of self-weight, and sorted
-  node indexing. Legacy E/nu solid models retain elastic analysis.
-- Preserved point tensors/states, physical integration weights, accepted-step
-  histories, reactions and steel response in atomic JSON. Solid viewer supports
-  principal/strain/damage fields, quadratic face deformation and bar contours.
-  Display smoothing is explicitly distinct from raw results and physical cracks.
+- Validated Tet10 quadratic kinematics, mapping, quadrature and tensor recovery.
+- Independent 3D material trial/commit interface, elasticity, J2 steel, local
+  spectral tensile/compression concrete damage and axial embedded steel.
+- Existing joint, member point and distributed force and moment transfer with exact
+  section resultants and polynomial virtualwork; saved directions/profiles,
+  offsets, cardinal positions, projection and load factors are reused.
+- Existing beam/column longitudinal reinforcement layouts and saved steel
+  properties embedded with perfect bond into host Tet10 displacements.
+- Independent Newton force equilibrium, actual-load-multiplier displacement
+  control, cutbacks, pure trial rollback and accepted-state continuation.
+- Existing static case plans/absolute displacement targets/previous-case chains.
+- Objective total-Lagrangian Tet10 and embedded-bar geometric stiffness for
+  saved P-Delta/large-rotation continuum requests. Stress measures are explicit.
+- Spatial irreversible AT1 phase-field fracture using Tet10 displacement and
+  continuous corner-linear phase; current tensile-energy minimization and
+  independent phase KKT plus full mechanical convergence before commit.
+- Saved quadrature/history/phase/reinforcement results, accepted-step browser,
+  phase contours and labeled regularized fracture iso-surface; computed band
+  extension/compression does not claim an explicit displacement gap.
+- Existing Solid Analysis dialog material inputs, saved-case controls, worker
+  signal logging, editable-model save, preview and separate solid resultfiles.
+- Solid support caps now use actual endplanes instead of a mesh-dependent rigid
+  slab; Boolean fragments preserve intermediate joint interfaces. Gmsh sessions
+  finalize on failure and do not replace the process signal handler.
 
-## Desktop integration correction
+## Verification and benchmark limits
 
-The initial API tests did not verify the complete desktop workflow. The desktop
-ignored native solid keys, removed them when saving, displayed only joints, and
-sent the model to frame solvers that returned zero/invalid results. Those runs
-are invalid. The repaired workflow preserves native connectivity/material/
-reinforcement/prescribed fields, displays exterior quadratic faces in the main
-canvas and model browser, dispatches normal Run to the native solid solver, and
-opens its solid results viewer. Frame solver mathematics remain unchanged.
-Wrong-domain and unsupported mixed/modal/geometric/chained cases fail explicitly.
-Solid logging no longer retains global stdout wrappers for deleted Qt widgets;
-the main window's undo clean-state signal uses its bound receiver for teardown.
+215 distinct solid tests and 141 existing regressions passed across the focused
+runs recorded in VERIFICATION.md. On the unchanged user beam, all four absolute
+targets (-30,+30,-30,+30 mm) converged with 16 accepted steps and no rejected
+targets. The reduced run took 809.276 s. Final load magnitudes agree with an
+independent reinforced-section propped Timoshenko reference within 0.819%.
+This run deliberately used an elastic concrete host; spatial fracture behavior
+is independently tested in the phase-field suite. It is not a cracked-RC
+experimental accuracy claim or an execution of the saved 1000 steps per case.
 
-New integration source: `app/graphic/solid_render.py`, `app/solid_gui.py`,
-`gui_adapter.py`, and `model_persistence.py` (the latter two in this directory).
-Necessary shared hooks: `core/model.py`, `core/model_tree.py`, `app/canvas.py`,
-`app/main.py`, `app/solver_worker.py`, `app/solver_process.py`,
-`app/solver_runner.py`, and `app/dialogs/solid_analysis_dialog.py`.
-Tests cover actual model load/save, native canvas geometry, worker/subprocess/
-QProcess routing, and a real MainWindow open/save/Run/result sequence. An
-explicit Windows OpenGL check captures the visible model and damage viewer.
+Refer to VERIFICATION.md for exact commands and outcomes actually executed, and
+PHASE_FIELD.md for AT1 energy, crack-profile/mesh and TL quadrature comparisons.
+The real desktop test opens/saves an ordinary frame model and uses its existing
+menu, Gmsh, reinforcement, actual solver and viewer. This establishes workflow
+compatibility; it alone does not establish concrete flexural accuracy.
 
-## Verification actually executed
+The user supplied 12 m nonlinearstatic.mf defines two 6 m beams, actual .3x.6 m
+B30x50 section and existing column-layout longitudinal bars, middle GRAV
+-100kN, and four chained absolute U3 targets -.03,+.03,-.03,+.03m with P-Delta.
+Saved settings request 1000 increments per case. Reduced integration tests must
+state their explicit override and must not be reported as 1000-step verification.
+The user file is preserved; a minimal ordinary-frame test fixture provides
+reproducibility when that local source file is absent.
 
-Existing `.venv-build` Python and dependencies were used. Outside-sandbox shell
-approval was required because the sandbox could not read its base interpreter.
-No dependencies were installed, releases rebuilt or validation batches regenerated.
+The previous Gill No.2 experimental local-damage benchmark FAILED: first point
+was 34.71% too strong and later targets were unreached. It was not repeated or
+reclassified by these changes. AT1 homogeneous onset, profileenergy and actual
+notched-field growth establish specific mathematical/numerical behavior, not
+calibrated RC experiments, arbitrary mesh-independent crack paths or certified
+structural predictions.
 
-| Focused suite | Passing methods |
-|---|---:|
-| `test_solid_tet10.py` | 17 |
-| `test_solid_materials.py` | 26 |
-| `test_solid_nonlinear.py` | 18 |
-| `test_solid_results.py` | 15 |
-| `test_solid_pipeline.py` | 13 |
-| `test_solid_benchmarks.py` | 9 |
-| `test_solid_gmsh.py` | 2 |
-| `test_solid_example.py` | 1 |
-| `test_solid_model_persistence.py` | 9 |
-| `test_solid_canvas.py` | 11 |
-| `test_solid_gui_routing.py` | 10 |
-| `test_solid_gui.py` | 1 desktop + 1 explicitly selected native Windows capture |
-| Existing `test_solver_node_order.py` | 4 |
-| Existing `test_graphics_canvas.py` | 8 |
-| Existing `test_frame_load_render.py` | 13 |
-| Existing `test_model_history*.py` | 61 |
+## Known limitations
 
-These 219 focused checks (133 solid including the explicitly selected Windows
-capture, plus 86 existing shared/frame regressions) include diagnostic/provenance
-software checks; a passing
-diagnostic execution does not mean experimental prediction accuracy passed.
-The active experimental displacement study is reported separately in
-[VERIFICATION.md](VERIFICATION.md). That report records discrepancies and any
-unreached targets without fitting parameters or relaxing equilibrium criteria.
+- AT1 produces a diffuse fracture band, not explicit crack faces or contact.
+  Compression closure uses the spectral strain split; friction, aggregate
+  interlock and arbitrary transverse tensile contact states are absent.
+- Concrete plasticity, confinement, compression failure surfaces and calibrated
+  cyclic hysteresis remain unavailable. Local compression damage and spatial
+  tensile fracture are separate alternatives, not a combined verified CDP law.
+- Existing longitudinal steel is supported; ties, hooks and bond slip are not
+  automatically included. Isotropic steel hardening omits Bauschinger behavior.
+- The fused/fragmented host mesh has one continuum material. Heterogeneous
+  concrete/structural-steel host domains fail explicitly instead of silently
+  using the first material. Reference-strain steel is not finite-strain plasticity.
+- Legacy linear support-cap penalty kinematics and conditioning require checks
+  when rotations are appreciable. Displacement Tet10 can volumetrically lock.
+- AT1 length/strength are coupled, mesh resolution is enforced by default, and
+  TL/nonpolynomial integration still needs application-specific convergence.
+- Staggered AT1 convergence finds a stationary constrained solution; no global
+  minimum/path uniqueness is guaranteed. Unstable snapback may still fail.
+- Chained Full Load continuations and nonstatic continuum cases are rejected.
+  Large 3D meshes with many fully saved states can be expensive in time/memory.
 
-Final combined run:
+## Files changed by the correction
 
-```powershell
-.\.venv-build\Scripts\python.exe -m unittest discover -s tests -p "test_solid_[!e]*.py" -v
-```
+Solid sources: solid_data_manager.py, solid_mesher.py, solid_load_transfer.py,
+frame_reinforcement.py, frame_case.py, nonlinear_element.py, nonlinear_solver.py,
+embedded_reinforcement.py, total_lagrangian.py, phase_field_material.py,
+phase_field_solver.py, phase_field_visualization.py, tet10.py, solid_main_engine.py,
+solid_result_io.py, solid_results_viewer.py. Documentation: this report,
+NONLINEAR_SOLIDS.md, VERIFICATION.md, FRAME_LOAD_TRANSFER.md, PHASE_FIELD.md,
+and validation/solid_nonlinear/EDITABLE_BEAM_REFERENCE.md, EDITABLE_BEAM_RESULTS.json
+and editable_beam_reference.py.
 
-The repaired desktop increment ran 132 tests in 26.925 seconds: 131 passed,
-with the optional native Windows capture skipped in this offscreen combined
-run. Its separately selected Windows run passed both desktop checks in
-35.576 seconds, and the native example's analytical check passed separately
-in 1.214 seconds. Model history (61) and frame/modal node-order (4) regressions
-passed in 4.655 and 1.314 seconds; existing graphics (8) and frame-load rendering
-(13) regressions also passed. The initial combined attempt exposed a test-only
-QCoreApplication/QApplication conflict; retaining a widget-capable QApplication
-fixed it without skipping checks. Native model/damage screenshots were captured
-with a valid Windows OpenGL context and visually inspected.
+Existing GUI: app/dialogs/solid_analysis_dialog.py; app/main.py retains only
+SolidAnalysisDialog lifetime and safe bound undo callback. app/canvas.py,
+app/solver_worker.py,app/solver_runner.py,app/solver_process.py,core/model.py and
+core/model_tree.py restore their pre-native-GUI behavior. Removed modules:
+app/solid_gui.py,app/graphic/solid_render.py,solid_elements/gui_adapter.py,
+solid_elements/model_persistence.py, their native-GUI tests and nativepatch.
 
-The prior experimental reporter's software check passed, but its engineering
-benchmark failed; that expensive study was not rerun for desktop integration:
-199.037 kN predicted versus147.75 kN measured at0.49068 mm (+34.71%); the next
-three targets were unreached. The 144-element run took2,238.287 seconds and
-ended after21accepted/20rejected attempts, last displacement0.556231 mm.
-This is a convergence, accuracy and practical runtime limitation.
+Tests cover existing frame loads/rebar/cases, actual desktop flow, augmented
+control, geometric elements/bars, supports, phase constitutive/global behavior,
+quadrature and resultdisplay/persistence. Protected frame/beam/cable/shell,
+linear-static/modal/RSA/buckling/generalframe-nonlinear/time-history/OpenSees
+analysis mathematics are unchanged. See final verification for regression
+results and source-diff checks before relying on this statement.
 
-The minimum requested analytical categories are represented by independent
-patch, tension, compression, 3D elasticity, end-moment cantilever, nearly
-incompressible, distorted geometry, material integration and global equilibrium
-tests. The nearly incompressible nonuniform test detects locking rather than
-certifying its absence. The published Gill comparison uses local sourced data;
-the original publication and inferred data units still need independent review.
+## Complete correction file list
 
-Offscreen Qt verification checks actual widget/mesh/selector/rebar data plumbing.
-It does not establish visually correct GPU painting on a displayed window.
-The existing saved 500 numerical assertions were not rerun: their aggregate
-solver-source digest includes changed solid files and is now stale.
-
-## Changed files
-
-All implementation changes are inside `core/solver/solid_elements/`:
-
-| File | Purpose |
-|---|---|
-| `tet10.py` (new) | Shared kinematics, mapping certificate, integration, body loads |
-| `solid_element_library.py` | Tet10 elastic compatibility using verified geometry |
-| `materials.py` (new) | 3D/axial material interfaces and constitutive laws |
-| `nonlinear_element.py` (new) | Internal forces, tangent and point state management |
-| `nonlinear_solver.py` (new) | Independent quasi-static nonlinear equilibrium |
-| `embedded_reinforcement.py` (new) | Perfect-bond bars and host clipping |
-| `solid_assembler.py` | Package imports and idempotent legacy elastic load build |
-| `solid_data_manager.py` | Native solids, material options, ordering and self-weight |
-| `solid_main_engine.py` | Nonlinear/native pipeline, consistent failure return, persistence |
-| `solid_mesher.py` | Package-safe bridge and correct Gmsh midside normalization |
-| `solid_result_io.py` (new) | Atomic JSON, states and point/component recovery |
-| `solid_color_mapper.py` | Weighted IP smoothing and quadratic surface facets |
-| `solid_results_viewer.py` | Solid-only result selectors, correct units and rebar overlays |
-| `MATERIALS.md` (new) | Constitutive derivations, calibration and physical limits |
-| `NONLINEAR_SOLIDS.md` (new) | Tet10/Newton/bar equations, API/file use and limitations |
-| `VERIFICATION.md` (new) | Analytical tolerances, experimental comparison and limits |
-| `IMPLEMENTATION_REPORT.md` (new) | Delivery/file map and execution record |
-
-New verification files: `tests/solid_test_support.py`,
-`tests/test_solid_tet10.py`, `tests/test_solid_materials.py`,
-`tests/test_solid_nonlinear.py`, `tests/test_solid_results.py`,
-`tests/test_solid_pipeline.py`, `tests/test_solid_benchmarks.py`,
-`tests/test_solid_experimental.py`, `tests/test_solid_gmsh.py`,
-`tests/test_solid_example.py`.
-
-New benchmark artifacts: `validation/solid_nonlinear/README.md`,
-`experimental_comparison.py`, `gill_no2_source.json`,
-`gill_no2_elastic_comparison.json`, `gill_no2_displacement_comparison.json` and
-`rc_tension_patch.mf`, plus the explicitly rejected historical study under
-`archive/`. Existing PEER
-observations and frame numerical outputs were not modified.
-
-Local ignored `.agent/PROJECT_MEMORY.md` and `.agent/HANDOFF.md` were updated.
-They remain untracked as requested.
-
-The supplied RC tension patch runs directly through the native solid pipeline
-without Gmsh. It matches the analytical material/steel envelopes and work, with
-five accepted states, 24 concrete integration points and maximum displacement
-0.0008 m. Its nu=0/homogeneous-field idealizations are explicit.
-
-## Protected systems
-
-No frame, beam, cable, shell, linear-static, modal, response-spectrum, buckling,
-general nonlinear-frame, production time-history or OpenSees analysis
-formulation source was changed. Protected solver directory diffs are empty.
-Necessary shared desktop loading/saving/drawing/dispatch/result hooks are listed
-above; frame routing, rendering, node-order and model-history regressions pass.
-Unrelated GUI behavior was not refactored.
-
-## Remaining engineering work
-
-1. Select and independently verify concrete plasticity/confinement and cyclic
-   laws suitable for RC, rather than promoting this damage research increment.
-2. Reconstruct experimental boundaries, units, measured/calibrated materials and
-   transverse reinforcement before accepting quantitative specimen predictions.
-3. Verify a stabilized mixed/EAS/locking treatment; the simple mean B-bar option
-   was rejected because it introduces at least three spurious modes.
-4. Establish nonlinear quadrature and mesh convergence, orientation-sensitive
-   crack-band behavior and fracture objectivity on independent benchmarks.
-5. Address bond-slip, steel Bauschinger behavior, concrete displacement by bars
-   and unstable postpeak continuation where the application requires them.
+- `app/canvas.py`
+- `app/dialogs/solid_analysis_dialog.py`
+- `app/graphic/solid_render.py`
+- `app/main.py`
+- `app/solid_gui.py`
+- `app/solver_process.py`
+- `app/solver_runner.py`
+- `app/solver_worker.py`
+- `core/model.py`
+- `core/model_tree.py`
+- `core/solver/solid_elements/IMPLEMENTATION_REPORT.md`
+- `core/solver/solid_elements/NONLINEAR_SOLIDS.md`
+- `core/solver/solid_elements/VERIFICATION.md`
+- `core/solver/solid_elements/embedded_reinforcement.py`
+- `core/solver/solid_elements/gui_adapter.py`
+- `core/solver/solid_elements/model_persistence.py`
+- `core/solver/solid_elements/nonlinear_element.py`
+- `core/solver/solid_elements/nonlinear_solver.py`
+- `core/solver/solid_elements/solid_data_manager.py`
+- `core/solver/solid_elements/solid_main_engine.py`
+- `core/solver/solid_elements/solid_mesher.py`
+- `core/solver/solid_elements/solid_result_io.py`
+- `core/solver/solid_elements/solid_results_viewer.py`
+- `core/solver/solid_elements/tet10.py`
+- `tests/test_solid_canvas.py`
+- `tests/test_solid_example.py`
+- `tests/test_solid_gui.py`
+- `tests/test_solid_gui_routing.py`
+- `tests/test_solid_model_persistence.py`
+- `tests/test_solid_results.py`
+- `validation/solid_nonlinear/rc_tension_patch.mf`
+- `core/solver/solid_elements/FRAME_LOAD_TRANSFER.md`
+- `core/solver/solid_elements/PHASE_FIELD.md`
+- `core/solver/solid_elements/frame_case.py`
+- `core/solver/solid_elements/frame_reinforcement.py`
+- `core/solver/solid_elements/phase_field_material.py`
+- `core/solver/solid_elements/phase_field_solver.py`
+- `core/solver/solid_elements/phase_field_visualization.py`
+- `core/solver/solid_elements/solid_load_transfer.py`
+- `core/solver/solid_elements/total_lagrangian.py`
+- `tests/fixtures/solid_existing_beam.mf`
+- `tests/test_solid_acceptance_case.py`
+- `tests/test_solid_acceptance_report.py`
+- `tests/test_solid_dialog.py`
+- `tests/test_solid_displacement_control.py`
+- `tests/test_solid_fixture.py`
+- `tests/test_solid_frame_case.py`
+- `tests/test_solid_frame_engine.py`
+- `tests/test_solid_frame_loads.py`
+- `tests/test_solid_frame_reinforcement.py`
+- `tests/test_solid_keast_quadrature.py`
+- `tests/test_solid_phase_field.py`
+- `tests/test_solid_phase_field_material.py`
+- `tests/test_solid_support_mapping.py`
+- `tests/test_solid_total_lagrangian.py`
+- `validation/solid_nonlinear/EDITABLE_BEAM_REFERENCE.md`
+- `validation/solid_nonlinear/EDITABLE_BEAM_RESULTS.json`
+- `validation/solid_nonlinear/editable_beam_reference.py`

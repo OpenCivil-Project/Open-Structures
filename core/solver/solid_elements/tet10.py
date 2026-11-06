@@ -12,6 +12,7 @@ reduced-integration or mean-dilation stabilization is silently applied.
 """
 
 import math
+from itertools import permutations
 import numpy as np
 
 
@@ -73,6 +74,21 @@ def tetrahedron_quadrature(rule="four"):
         a = (5 + 3 * np.sqrt(5)) / 20
         b = (5 - np.sqrt(5)) / 20
         return np.array(((a, b, b), (b, a, b), (b, b, a), (b, b, b))), np.full(4, 1 / 24)
+    if rule == "keast14":
+        # Positive degree-five Keast rule. Published normalized weights sum
+        # to one; reference tetrahedron weights below sum to its volume 1/6.
+        points, weights = [], []
+        for barycentric, weight in (
+                ((.7217942490673264, .0927352503108912, .0927352503108912, .0927352503108912),
+                 .07349304311636195),
+                ((.06734224221009817, .3108859192633006, .3108859192633006, .3108859192633006),
+                 .11268792571801585),
+                ((.45449629587435035, .45449629587435035, .04550370412564965, .04550370412564965),
+                 .042546020777081466)):
+            for point in sorted(set(permutations(barycentric))):
+                points.append(point[:3])
+                weights.append(weight/6)
+        return np.asarray(points), np.asarray(weights)
     if isinstance(rule, str) and rule.startswith("duffy"):
         try:
             order = int(rule[5:])

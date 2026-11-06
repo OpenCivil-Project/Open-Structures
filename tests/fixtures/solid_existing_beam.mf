@@ -1,0 +1,478 @@
+{
+  "info": {
+    "name": "Existing editable reinforced cyclic beam fixture",
+    "units": "kN, mm, C",
+    "active_dofs": [
+      true,
+      false,
+      true,
+      false,
+      true,
+      false
+    ]
+  },
+  "grid": {
+    "x_lines": [
+      {"id": "1", "ord": 0.0, "visible": true, "bubble": "Start"},
+      {"id": "2", "ord": 6.0, "visible": true, "bubble": "Start"},
+      {"id": "3", "ord": 12.0, "visible": true, "bubble": "Start"},
+      {"id": "4", "ord": 18.0, "visible": true, "bubble": "Start"}
+    ],
+    "y_lines": [
+      {"id": "1", "ord": 0.0, "visible": true, "bubble": "Start"},
+      {"id": "2", "ord": 6.0, "visible": true, "bubble": "Start"},
+      {"id": "3", "ord": 12.0, "visible": true, "bubble": "Start"}
+    ],
+    "z_lines": [
+      {"id": "Z1", "ord": 0.0, "visible": true, "bubble": "Start"},
+      {"id": "Z2", "ord": 3.0, "visible": true, "bubble": "Start"},
+      {"id": "Z3", "ord": 5.0, "visible": true, "bubble": "Start"}
+    ],
+    "bubble_size": 1.25,
+    "bubble_alpha": 1.0,
+    "bubble_line_width": 1.5,
+    "bubble_ext_line_width": null,
+    "bubble_extension": 3.125,
+    "style": {
+      "preset": "Auto", "custom": {}, "show_floor": true,
+      "floor_spacing": 0.0, "floor_major_every": 5,
+      "width_lines": 1.5, "width_floor": 1.0
+    }
+  },
+  "nodes": [
+    {
+      "id": 1,
+      "x": 6.0,
+      "y": 0.0,
+      "z": 3.0,
+      "restraints": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "diaphragm": null
+    },
+    {
+      "id": 2,
+      "x": 12.0,
+      "y": 0.0,
+      "z": 3.0,
+      "restraints": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "diaphragm": null
+    },
+    {
+      "id": 3,
+      "x": 18.0,
+      "y": 0.0,
+      "z": 3.0,
+      "restraints": [
+        true,
+        true,
+        true,
+        false,
+        false,
+        false
+      ],
+      "diaphragm": null
+    }
+  ],
+  "materials": [
+    {
+      "name": "C30",
+      "type": "concrete",
+      "E": 31999999999.999996,
+      "nu": 0.2,
+      "G": 13333333333.333332,
+      "rho": 0.0,
+      "fy": 28000000.0,
+      "fu": 0.0,
+      "fye": 28000000.0,
+      "fue": 0.0,
+      "grade": ""
+    },
+    {
+      "name": "Rebar",
+      "type": "rebar",
+      "E": 199900000000.0,
+      "nu": 0.0,
+      "G": 99950000000.0,
+      "rho": 76972.9,
+      "fy": 413685500.0,
+      "fu": 620528200.0,
+      "fye": 455054000.0,
+      "fue": 682581000.0,
+      "grade": "Gr60"
+    }
+  ],
+  "sections": [
+    {
+      "name": "B30x50",
+      "mat_name": "C30",
+      "color": [
+        0.259,
+        0.11,
+        0.749,
+        1.0
+      ],
+      "modifiers": {
+        "A": 1.0,
+        "As2": 1.0,
+        "As3": 1.0,
+        "J": 1.0,
+        "I2": 1.0,
+        "I3": 1.0,
+        "Mass": 1.0,
+        "Weight": 1.0
+      },
+      "properties": {
+        "A": 0.18,
+        "J": 0.0037078593749999994,
+        "I33": 0.0013499999999999996,
+        "I22": 0.0053999999999999986,
+        "As2": 0.15,
+        "As3": 0.15,
+        "theta_p": 0.0
+      },
+      "type": "rectangular",
+      "b": 0.3,
+      "h": 0.6,
+      "reinforcement": {
+        "long_bar_material": "Rebar",
+        "tie_bar_material": "Rebar",
+        "design_type": "column",
+        "config": "rectangular",
+        "confinement_type": "ties",
+        "clear_cover": 0.05,
+        "num_bars_3dir": 3,
+        "num_bars_2dir": 4,
+        "num_bars_circ": 0,
+        "long_bar_size": "#9",
+        "tie_bar_size": "#4",
+        "tie_spacing": 0.12,
+        "num_ties_3dir": 4,
+        "num_ties_2dir": 3,
+        "cover_top": 0.0,
+        "cover_bottom": 0.0,
+        "cover_side": 0.0,
+        "top_bar_size": "",
+        "top_bar_count": 0,
+        "bottom_bar_size": "",
+        "bottom_bar_count": 0
+      }
+    }
+  ],
+  "rebar_sizes": [
+    {
+      "id": "#4",
+      "area": 0.000129,
+      "diameter": 0.0127
+    },
+    {
+      "id": "#9",
+      "area": 0.0006452,
+      "diameter": 0.028575
+    }
+  ],
+  "elements": [
+    {
+      "id": 1,
+      "n1_id": 1,
+      "n2_id": 2,
+      "sec_name": "B30x50",
+      "beta": 0.0,
+      "rel_i": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "rel_j": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "cardinal": 10,
+      "off_i": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "off_j": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "end_off_i": 0.0,
+      "end_off_j": 0.0,
+      "rz_factor": 0.0
+    },
+    {
+      "id": 2,
+      "n1_id": 2,
+      "n2_id": 3,
+      "sec_name": "B30x50",
+      "beta": 0.0,
+      "rel_i": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "rel_j": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "cardinal": 10,
+      "off_i": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "off_j": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "end_off_i": 0.0,
+      "end_off_j": 0.0,
+      "rz_factor": 0.0
+    }
+  ],
+  "load_patterns": [
+    {
+      "name": "DEAD",
+      "type": "DEAD",
+      "sw_mult": 1.0,
+      "auto_lateral": "None"
+    },
+    {
+      "name": "GRAV",
+      "type": "DEAD",
+      "sw_mult": 0.0,
+      "auto_lateral": "None"
+    }
+  ],
+  "load_cases": [
+    {
+      "name": "DEAD",
+      "type": "Linear Static",
+      "loads": [
+        [
+          "DEAD",
+          1.0
+        ]
+      ],
+      "geom_nonlin": "None",
+      "nl_params": {
+        "max_total_steps": 200,
+        "max_nr_iter": 40,
+        "iter_conv_tol": 0.0001,
+        "use_iteration": true,
+        "use_line_search": false,
+        "auto_cutback": true,
+        "min_step_frac": 0.0001,
+        "max_step_attempts": 0,
+        "use_event_stepping": true,
+        "results_saved": "Final State Only",
+        "min_saved_states": 1,
+        "max_saved_states": 100,
+        "save_positive_disp_only": false,
+        "continue_from_case": null,
+        "load_application": "Full Load",
+        "disp_control_node_id": null,
+        "disp_control_dof": "U1",
+        "disp_control_magnitude": 0.1,
+        "disp_control_tol": 1e-06
+      }
+    },
+    {
+      "name": "MODAL",
+      "type": "Modal",
+      "loads": [],
+      "geom_nonlin": "None",
+      "nl_params": {
+        "max_total_steps": 200,
+        "max_nr_iter": 40,
+        "iter_conv_tol": 0.0001,
+        "use_iteration": true,
+        "use_line_search": false,
+        "auto_cutback": true,
+        "min_step_frac": 0.0001,
+        "max_step_attempts": 0,
+        "use_event_stepping": true,
+        "results_saved": "Final State Only",
+        "min_saved_states": 1,
+        "max_saved_states": 100,
+        "save_positive_disp_only": false,
+        "continue_from_case": null,
+        "load_application": "Full Load",
+        "disp_control_node_id": null,
+        "disp_control_dof": "U1",
+        "disp_control_magnitude": 0.1,
+        "disp_control_tol": 1e-06
+      }
+    },
+    {
+      "name": "GRAV",
+      "type": "Nonlinear Static",
+      "loads": [
+        [
+          "GRAV",
+          1.0
+        ]
+      ],
+      "geom_nonlin": "P-Delta",
+      "nl_params": {
+        "max_total_steps": 1000,
+        "max_nr_iter": 40,
+        "iter_conv_tol": 0.0001,
+        "use_iteration": true,
+        "use_line_search": false,
+        "auto_cutback": true,
+        "min_step_frac": 0.0001,
+        "max_step_attempts": 0,
+        "use_event_stepping": false,
+        "results_saved": "Multiple States",
+        "min_saved_states": 1000,
+        "max_saved_states": 1000,
+        "save_positive_disp_only": false,
+        "continue_from_case": null,
+        "load_application": "Displacement Control",
+        "disp_control_node_id": 2,
+        "disp_control_dof": "U3",
+        "disp_control_magnitude": -0.03,
+        "disp_control_tol": 1e-06
+      }
+    },
+    {
+      "name": "GRAV-1",
+      "type": "Nonlinear Static",
+      "loads": [
+        [
+          "GRAV",
+          -1.0
+        ]
+      ],
+      "geom_nonlin": "P-Delta",
+      "nl_params": {
+        "max_total_steps": 1000,
+        "max_nr_iter": 40,
+        "iter_conv_tol": 0.0001,
+        "use_iteration": true,
+        "use_line_search": false,
+        "auto_cutback": true,
+        "min_step_frac": 0.0001,
+        "max_step_attempts": 0,
+        "use_event_stepping": false,
+        "results_saved": "Multiple States",
+        "min_saved_states": 1000,
+        "max_saved_states": 1000,
+        "save_positive_disp_only": false,
+        "continue_from_case": "GRAV",
+        "load_application": "Displacement Control",
+        "disp_control_node_id": 2,
+        "disp_control_dof": "U3",
+        "disp_control_magnitude": 0.03,
+        "disp_control_tol": 1e-06
+      }
+    },
+    {
+      "name": "GRAV-2",
+      "type": "Nonlinear Static",
+      "loads": [
+        [
+          "GRAV",
+          1.0
+        ]
+      ],
+      "geom_nonlin": "P-Delta",
+      "nl_params": {
+        "max_total_steps": 1000,
+        "max_nr_iter": 40,
+        "iter_conv_tol": 0.0001,
+        "use_iteration": true,
+        "use_line_search": false,
+        "auto_cutback": true,
+        "min_step_frac": 0.0001,
+        "max_step_attempts": 0,
+        "use_event_stepping": false,
+        "results_saved": "Multiple States",
+        "min_saved_states": 1000,
+        "max_saved_states": 1000,
+        "save_positive_disp_only": false,
+        "continue_from_case": "GRAV-1",
+        "load_application": "Displacement Control",
+        "disp_control_node_id": 2,
+        "disp_control_dof": "U3",
+        "disp_control_magnitude": -0.03,
+        "disp_control_tol": 1e-06
+      }
+    },
+    {
+      "name": "GRAV-3",
+      "type": "Nonlinear Static",
+      "loads": [
+        [
+          "GRAV",
+          -1.0
+        ]
+      ],
+      "geom_nonlin": "P-Delta",
+      "nl_params": {
+        "max_total_steps": 1000,
+        "max_nr_iter": 40,
+        "iter_conv_tol": 0.0001,
+        "use_iteration": true,
+        "use_line_search": false,
+        "auto_cutback": true,
+        "min_step_frac": 0.0001,
+        "max_step_attempts": 0,
+        "use_event_stepping": false,
+        "results_saved": "Multiple States",
+        "min_saved_states": 1000,
+        "max_saved_states": 1000,
+        "save_positive_disp_only": false,
+        "continue_from_case": "GRAV-2",
+        "load_application": "Displacement Control",
+        "disp_control_node_id": 2,
+        "disp_control_dof": "U3",
+        "disp_control_magnitude": 0.03,
+        "disp_control_tol": 1e-06
+      }
+    }
+  ],
+  "loads": [
+    {
+      "pattern": "GRAV",
+      "type": "nodal",
+      "node_id": 2,
+      "fx": 0.0,
+      "fy": 0.0,
+      "fz": -100000.0,
+      "mx": 0.0,
+      "my": 0.0,
+      "mz": 0.0
+    }
+  ]
+}

@@ -44,6 +44,12 @@ class NonlinearTet10:
         self.committed_states = [None for _ in self.kinematics.weights]
         self.committed_response = None
 
+    def material_response(self, strain, q):
+        """Pure integration hook shared by local and spatial constitutive laws."""
+        return self.material.integrate(
+            strain, deepcopy(self.committed_states[q]),
+            characteristic_length=self.kinematics.characteristic_length)
+
     def evaluate(self, displacement):
         u = np.asarray(displacement, dtype=float)
         if u.shape != (30,) or not np.all(np.isfinite(u)):
@@ -54,9 +60,7 @@ class NonlinearTet10:
         kin = self.kinematics
         for q, (b, weight) in enumerate(zip(kin.B_matrices, kin.weights)):
             strain = b @ u
-            response = self.material.integrate(
-                strain, deepcopy(self.committed_states[q]),
-                characteristic_length=kin.characteristic_length)
+            response = self.material_response(strain, q)
             stress = np.asarray(response.stress, dtype=float)
             tangent = np.asarray(response.tangent, dtype=float)
             if (stress.shape != (6,) or tangent.shape != (6, 6)

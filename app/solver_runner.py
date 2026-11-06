@@ -31,9 +31,6 @@ class SolverProcessRunner(QObject):
 
         self.batch_failed_steps = []
         self.batch_case_failures = []
-        self.analysis_domain = "frame"
-        self.result_schema = None
-        self.result_paths = []
 
         self._proc = None
         self._payload_path = None
@@ -170,9 +167,6 @@ class SolverProcessRunner(QObject):
         if self._final is not None:
             self.batch_failed_steps = self._final.get("failed_steps", []) or []
             self.batch_case_failures = self._final.get("case_failures", []) or []
-            self.analysis_domain = self._final.get("analysis_domain", "frame")
-            self.result_schema = self._final.get("result_schema")
-            self.result_paths = self._final.get("result_paths", []) or []
             self.signal_finished.emit(bool(self._final.get("ok")), str(self._final.get("msg", "")))
         else:
             self.signal_finished.emit(
