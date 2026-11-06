@@ -157,9 +157,35 @@ solid_reinforcement: [bar definitions above]
 
 Nodes, materials, load_patterns, load_cases and nodal loads use the existing
 file format. Native connectivity is loaded before the mesher; Gmsh is not
-needed. This is an analysis-file/API extension; the general model GUI does
-not author or round-trip these new native-solid keys. Keep such files separate
-from GUI edits. Existing frame-derived solid models follow the old meshing path.
+needed. The desktop loads and saves these keys, draws the exterior Tet10 mesh,
+and routes the ordinary **Analyze > Run Analysis** command to the native solid
+solver. Existing frame-derived solid models follow the old meshing path.
+
+To run the example in the desktop, open
+`validation/solid_nonlinear/rc_tension_patch.mf`, choose `RC_TENSION_PATCH` in
+Run Analysis, and click **Run Now**. The model browser shows six Tet10 solids.
+The completed run opens the solid results viewer with stress/strain, damage,
+principal values, reinforcement stress/strain and deformation scaling. The
+example reaches 0.8 mm axial displacement, with five accepted load factors and
+24 concrete integration points; it is a prescribed-field compatibility test.
+Zero applied nodal loads are intentional here: prescribed displacement drives
+the response. The end forces and material histories must be nonzero.
+
+Only native Linear Static and Nonlinear Static cases are supported by the
+desktop solid route. Mixed frame/shell/solid analysis, native modal/time-history,
+geometric nonlinearity, case chaining and nonlinear load-combination
+superposition are rejected explicitly. The GUI preserves native mesh/material/
+reinforcement records; dedicated mesh and reinforcement authoring dialogs are
+not yet provided. Deformation in the solid viewer is supported; ordinary frame
+animation does not animate the solid mesh.
+
+Solid output uses `opencivil.solid_result` schema version 1. Obsolete results
+from the frame solver are rejected for native solid models. The solid dialog
+uses worker signals for logging and does not redirect global stdout into a
+disposable Qt widget. Accepted/rejected load factors emit progress with actual
+iterations and residuals. Saving after deleting or renaming a referenced native
+node/material is rejected until its solid references are updated.
+
 OpenCivil `rho` is weight density, force/volume. Solid self-weight now uses
 consistent shape-function body loads, applies pattern and case factors once,
 and regenerates idempotently.

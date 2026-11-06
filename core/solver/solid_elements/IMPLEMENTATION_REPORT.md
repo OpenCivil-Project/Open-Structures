@@ -30,13 +30,35 @@ experimental cyclic prediction are not delivered.
   and rejection of outside or overlapping host intervals. Steel volume is
   additive and bond is perfect.
 - Added native solid analysis-file connectivity and solid-only material
-  selectors without modifying the general model GUI. Corrected solid load
+  selectors. Corrected solid load
   rebuild accumulation, single case-factor scaling of self-weight, and sorted
   node indexing. Legacy E/nu solid models retain elastic analysis.
 - Preserved point tensors/states, physical integration weights, accepted-step
   histories, reactions and steel response in atomic JSON. Solid viewer supports
   principal/strain/damage fields, quadratic face deformation and bar contours.
   Display smoothing is explicitly distinct from raw results and physical cracks.
+
+## Desktop integration correction
+
+The initial API tests did not verify the complete desktop workflow. The desktop
+ignored native solid keys, removed them when saving, displayed only joints, and
+sent the model to frame solvers that returned zero/invalid results. Those runs
+are invalid. The repaired workflow preserves native connectivity/material/
+reinforcement/prescribed fields, displays exterior quadratic faces in the main
+canvas and model browser, dispatches normal Run to the native solid solver, and
+opens its solid results viewer. Frame solver mathematics remain unchanged.
+Wrong-domain and unsupported mixed/modal/geometric/chained cases fail explicitly.
+Solid logging no longer retains global stdout wrappers for deleted Qt widgets;
+the main window's undo clean-state signal uses its bound receiver for teardown.
+
+New integration source: `app/graphic/solid_render.py`, `app/solid_gui.py`,
+`gui_adapter.py`, and `model_persistence.py` (the latter two in this directory).
+Necessary shared hooks: `core/model.py`, `core/model_tree.py`, `app/canvas.py`,
+`app/main.py`, `app/solver_worker.py`, `app/solver_process.py`,
+`app/solver_runner.py`, and `app/dialogs/solid_analysis_dialog.py`.
+Tests cover actual model load/save, native canvas geometry, worker/subprocess/
+QProcess routing, and a real MainWindow open/save/Run/result sequence. An
+explicit Windows OpenGL check captures the visible model and damage viewer.
 
 ## Verification actually executed
 
@@ -49,14 +71,23 @@ No dependencies were installed, releases rebuilt or validation batches regenerat
 | `test_solid_tet10.py` | 17 |
 | `test_solid_materials.py` | 26 |
 | `test_solid_nonlinear.py` | 18 |
-| `test_solid_results.py` | 14 |
+| `test_solid_results.py` | 15 |
 | `test_solid_pipeline.py` | 13 |
 | `test_solid_benchmarks.py` | 9 |
 | `test_solid_gmsh.py` | 2 |
 | `test_solid_example.py` | 1 |
+| `test_solid_model_persistence.py` | 9 |
+| `test_solid_canvas.py` | 11 |
+| `test_solid_gui_routing.py` | 10 |
+| `test_solid_gui.py` | 1 desktop + 1 explicitly selected native Windows capture |
 | Existing `test_solver_node_order.py` | 4 |
+| Existing `test_graphics_canvas.py` | 8 |
+| Existing `test_frame_load_render.py` | 13 |
+| Existing `test_model_history*.py` | 61 |
 
-These 104 checks include diagnostic/provenance software checks; a passing
+These 219 focused checks (133 solid including the explicitly selected Windows
+capture, plus 86 existing shared/frame regressions) include diagnostic/provenance
+software checks; a passing
 diagnostic execution does not mean experimental prediction accuracy passed.
 The active experimental displacement study is reported separately in
 [VERIFICATION.md](VERIFICATION.md). That report records discrepancies and any
@@ -68,9 +99,19 @@ Final combined run:
 .\.venv-build\Scripts\python.exe -m unittest discover -s tests -p "test_solid_[!e]*.py" -v
 ```
 
-All 99 included checks passed in 33.835 seconds. The native example's one
-check and four protected regressions passed separately. The experimental
-reporter's software check also passed, but its engineering benchmark failed:
+The repaired desktop increment ran 132 tests in 26.925 seconds: 131 passed,
+with the optional native Windows capture skipped in this offscreen combined
+run. Its separately selected Windows run passed both desktop checks in
+35.576 seconds, and the native example's analytical check passed separately
+in 1.214 seconds. Model history (61) and frame/modal node-order (4) regressions
+passed in 4.655 and 1.314 seconds; existing graphics (8) and frame-load rendering
+(13) regressions also passed. The initial combined attempt exposed a test-only
+QCoreApplication/QApplication conflict; retaining a widget-capable QApplication
+fixed it without skipping checks. Native model/damage screenshots were captured
+with a valid Windows OpenGL context and visually inspected.
+
+The prior experimental reporter's software check passed, but its engineering
+benchmark failed; that expensive study was not rerun for desktop integration:
 199.037 kN predicted versus147.75 kN measured at0.49068 mm (+34.71%); the next
 three targets were unreached. The 144-element run took2,238.287 seconds and
 ended after21accepted/20rejected attempts, last displacement0.556231 mm.
@@ -137,10 +178,11 @@ five accepted states, 24 concrete integration points and maximum displacement
 ## Protected systems
 
 No frame, beam, cable, shell, linear-static, modal, response-spectrum, buckling,
-general nonlinear-frame, production time-history, unrelated GUI or OpenSees
-analysis source was changed. Checked protected Git diffs are empty; 49 checked
-tracked protected files retain identical Git blobs. Existing frame/modal
-node-order regressions pass. No shared analysis infrastructure was refactored.
+general nonlinear-frame, production time-history or OpenSees analysis
+formulation source was changed. Protected solver directory diffs are empty.
+Necessary shared desktop loading/saving/drawing/dispatch/result hooks are listed
+above; frame routing, rendering, node-order and model-history regressions pass.
+Unrelated GUI behavior was not refactored.
 
 ## Remaining engineering work
 

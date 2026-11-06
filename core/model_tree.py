@@ -29,6 +29,7 @@ _LABEL_OVERRIDES = {
     "nodes": "Joints",
     "elements": "Frame Elements",
     "area_elements": "Area Elements",
+    "solid_elements": "Solid Elements (Tet10)",
     "load_combos": "Load Combinations",
 }
 
@@ -122,6 +123,8 @@ class ModelTreeReader:
                 yield attr_name, _label_for(attr_name), value
             elif attr_name == "rebar_sizes" and isinstance(value, list) and value:
                                                                              
+                yield attr_name, _label_for(attr_name), {b["id"]: b for b in value if "id" in b}
+            elif attr_name in ("solid_elements", "solid_reinforcement") and isinstance(value, list) and value:
                 yield attr_name, _label_for(attr_name), {b["id"]: b for b in value if "id" in b}
 
     def details_for(self, attr_name, entity_id, obj):
@@ -254,7 +257,10 @@ class ModelTreeDock(QDockWidget):
             if self.reader is None:
                 return
             _kind, attr_name, entity_id = payload
-            obj = getattr(self.reader.model, attr_name, {}).get(entity_id)
+            contents = getattr(self.reader.model, attr_name, {})
+            if attr_name in ("solid_elements", "solid_reinforcement"):
+                contents = {entry["id"]: entry for entry in contents}
+            obj = contents.get(entity_id)
             if obj is None:
                 return
             pairs = self.reader.details_for(attr_name, entity_id, obj)

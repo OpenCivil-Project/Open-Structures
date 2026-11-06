@@ -272,7 +272,8 @@ class NonlinearSolidSolver:
         raise _IncrementFailure(f"Newton failed after {options.max_iterations} iterations; "
                                 f"residual {residual_history[-1]:.6g}")
 
-    def solve(self, load_vector=None, prescribed_displacements=None, load_factors=None):
+    def solve(self, load_vector=None, prescribed_displacements=None, load_factors=None,
+              progress_callback=None):
         """Solve a complete path from the virgin state.
 
         A constant force vector and constant prescribed values are multiplied
@@ -287,6 +288,16 @@ class NonlinearSolidSolver:
         factors = np.asarray(list(load_factors) if load_factors is not None else np.linspace(.1, 1., 10), dtype=float)
         if factors.ndim != 1 or len(factors) == 0 or not np.all(np.isfinite(factors)):
             raise ValueError("Load path must contain finite scalar factors")
+        target_index = 0
+
+        def notify(message, percent):
+            # UI notification must not change constitutive integration or the
+            # accepted equilibrium state if a receiver has already closed.
+            if progress_callback is not None:
+                try:
+                    progress_callback(str(message), int(percent))
+                except Exception:
+                    pass
         boundary_values = self._boundary_values(prescribed_displacements)
         for element in self.elements:
             element.committed_states = [None for _ in element.kinematics.weights]
@@ -321,6 +332,8 @@ class NonlinearSolidSolver:
                 outcome = self._increment(u, target, source, boundary_values)
             except _IncrementFailure as failure:
                 self.failed_attempts.append({"from": current, "target": float(target), "reason": str(failure)})
+                notify(f"Solid Newton: rejected factor {target:.6g}; {failure}",
+                       10 + int(target_index / len(factors) * 80))
                 if depth >= self.options.max_cutbacks or abs(target-current)/2 < self.options.minimum_step:
                     if self.result is not None:
                         self.result.converged = False
@@ -345,6 +358,13 @@ class NonlinearSolidSolver:
             steps.append(step)
             self.result = NonlinearSolidResult(u.copy(), reactions.copy(), records,
                                               bar_records, deepcopy(steps), True, current)
-        for target in factors:
+            notify(f"Solid Newton: accepted factor {current:.6g}; iterations {step['iterations']}; "
+                   f"residual {step['residual_norm']:.6g} N (tolerance {step['force_tolerance']:.6g} N)",
+                   10 + int(target_index / len(factors) * 80))
+        for target_index, target in enumerate(factors):
+            notify(f"Solid Newton: solving path step {target_index+1}/{len(factors)} (factor {target:.6g})",
+                   10 + int(target_index / len(factors) * 80))
             advance(float(target), 0)
+            notify(f"Solid Newton: completed path step {target_index+1}/{len(factors)}",
+                   10 + int((target_index+1) / len(factors) * 80))
         return self.result

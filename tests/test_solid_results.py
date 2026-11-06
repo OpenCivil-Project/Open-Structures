@@ -200,6 +200,20 @@ class SolidViewerSmokeTests(unittest.TestCase):
         finally:
             viewer.close()
 
+    def test_uniform_complete_damage_uses_absolute_zero_to_one_scale(self):
+        dm, result = fixture()
+        for point in result.element_results[0]["integration_points"]:
+            point["tensile_damage"] = 1.0
+        viewer = self.viewer_class(dm, result.element_results)
+        try:
+            viewer.combo.setCurrentText("tensile_damage")
+            self.assertEqual((viewer.colorbar.vmin, viewer.colorbar.vmax), (0., 1.))
+            assert_allclose(viewer.colors, np.tile([1., 0., 0., 1.], (len(viewer.colors), 1)), atol=1e-7)
+            self.assertIn("IP Min: 1.000e+00", viewer.stats_label.text())
+            self.assertIn("IP Max: 1.000e+00", viewer.stats_label.text())
+        finally:
+            viewer.close()
+
 
 if __name__ == "__main__":
     unittest.main()

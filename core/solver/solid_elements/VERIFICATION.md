@@ -167,6 +167,48 @@ effects, and cyclic concrete hysteresis require a separate calibrated and
 independently checked specimen reconstruction. The initial spectral damage
 material is insufficient to certify the full Gill cyclic response.
 
+## Native solid desktop Run path
+
+The ordinary desktop analysis worker now detects nonempty native
+`solid_elements` before frame result cleanup or frame-engine dispatch. The
+subprocess uses the same native route and publishes the existing exact
+`opencivil.solid_result` version-1 schema to the requested case's ordinary
+`*_results.json` path, with explicit `SUCCESS`/`FAILED`, native-solid engine and
+case metadata. No empty frame stiffness or counterfeit frame force payload is
+used. The process runner also propagates the solid domain and result paths.
+
+Linear Static native cases use initial-elastic 3D solids and elastic embedded
+reinforcement, with the native prescribed-deformation boundary conditions.
+Nonlinear Static cases use the configured solid constitutive laws. Unsupported
+modal/dynamic/geometric cases, frame case chaining and mixed frame/shell/cable/
+link/tendon connectivity fail explicitly. Frame-only files retain their existing
+engine and cleanup route. Native batch analysis solves supported static cases
+and reports unsupported cases without invoking the frame engines.
+
+Optional progress callbacks report the actual path target, accepted/rejected
+factor, iterations and equilibrium residual/tolerance. Notifications do not
+change the numerical equations or state acceptance. Failed native results keep
+their explicit failure status and any last accepted solid history.
+
+`tests/test_solid_gui_routing.py`: **10 tests pass in 7.766 seconds**. They run
+the real six-Tet10 RC patch through the worker, standalone subprocess and
+QProcessRunner, verifying finite displacements, max `ux=.0008 m`, nonzero
+reactions, five material-history steps, damage and embedded-steel records. They
+also check linear native behavior, batch dispatch, unsupported/mixed/invalid/
+unrestrained-zero-load failures and preservation of the frame dispatch route.
+The nonlinear 18-test and pipeline 13-test suites pass again after callback and
+dispatch integration (1.412 and 0.563 seconds). The long experimental study was
+not repeated because these changes do not modify its equations.
+
+The combined same-interpreter suite
+`python -m unittest discover -s tests -p "test_solid_[!e]*.py" -v` also completed:
+132 tests in 26.925 seconds, 131 passed and the existing opt-in native Windows
+capture test skipped. The Windows capture was separately selected and passed
+in the desktop integration run. Routing tests retain a widget-capable
+`QApplication`, so the subsequent result-viewer QWidget tests pass in the same
+process; the prior test-only QCoreApplication caused a fatal Qt exit. No route,
+viewer or mathematical test was skipped to resolve that lifecycle issue.
+
 ## Known numerical and physical limits
 
 - The displacement Tet10 formulation can volumetrically lock as Poisson's ratio
@@ -193,8 +235,8 @@ material is insufficient to certify the full Gill cyclic response.
   loading paths but cannot trace every unstable snap-back branch. Failed steps
   must report failure and preserve the last accepted history.
 - The current 144-element experimental diagnostic needs 37.30 minutes and still
-  fails after the first measured deflection. Faster integration, progress and
-  accepted-state checkpoint reporting, and a better validated path strategy
+  fails after the first measured deflection. Accepted/rejected-step progress is
+  now reported. Faster integration, accepted-state checkpoint reporting, and a better validated path strategy
   remain necessary before large concrete-solid production analyses.
 - Integration-point tensors and material histories are primary results.
   Smoothed nodal contours are visualization summaries and must not be used as

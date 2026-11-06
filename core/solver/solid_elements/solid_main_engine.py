@@ -88,7 +88,8 @@ def run_solid_analysis(mf_path, case_name="DEAD",
                        launch_viewer=False,
                        nonlinear=False, nonlinear_options=None,
                        reinforcement=None, load_factors=None,
-                       prescribed_displacements=None, result_path=None):
+                       prescribed_displacements=None, result_path=None,
+                       progress_callback=None):
     """
     Full solid FEM pipeline.
 
@@ -106,6 +107,7 @@ def run_solid_analysis(mf_path, case_name="DEAD",
         load_factors  : quasi-static path factors; default ten increments
         prescribed_displacements : global DOF -> final value or path callback
         result_path   : optional nonlinear result JSON, including point histories
+        progress_callback : optional (message, percent) accepted/rejected-step notifications
 
     Returns:
         (success, dm, stress_results, U)
@@ -157,6 +159,7 @@ def run_solid_analysis(mf_path, case_name="DEAD",
         dm.solid_result = None
     if hasattr(dm, 'solid_solver'):
         dm.solid_solver = None
+    dm.solid_error = None
     config = getattr(dm, 'raw', {}).get('solid_analysis', {})
     nonlinear = bool(nonlinear or config.get('nonlinear', False))
     if nonlinear:
@@ -185,7 +188,7 @@ def run_solid_analysis(mf_path, case_name="DEAD",
                                           options=options, reinforcement=reinforcement)
             dm.solid_solver = solver
             result = solver.solve(prescribed_displacements=prescribed_displacements,
-                                  load_factors=load_factors)
+                                  load_factors=load_factors, progress_callback=progress_callback)
             dm.solid_result = result
             if result_path is not None:
                 save_result(result_path, dm, result,
@@ -198,9 +201,11 @@ def run_solid_analysis(mf_path, case_name="DEAD",
             return True, dm, result.element_results, result.displacements
         except NonlinearConvergenceError as exc:
             dm.solid_result = exc.partial_result
+            dm.solid_error = str(exc)
             _fail(f'Nonlinear solid analysis: {exc}')
             return False, dm, [], None
         except Exception as exc:
+            dm.solid_error = str(exc)
             _fail(f'Nonlinear solid analysis: {exc}')
             return False, dm, [], None
 

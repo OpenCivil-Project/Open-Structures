@@ -1,44 +1,18 @@
 import sys
 import os
-import io
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, 
                              QPushButton, QComboBox, QLineEdit, QTextEdit, 
                              QApplication, QMessageBox, QGroupBox, QWidget, QFrame)
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QFont, QCursor
 
-current_dir = os.path.dirname(os.path.abspath(__file__))
-solid_solver_dir = os.path.abspath(os.path.join(current_dir, '..', '..', 'core', 'solver', 'solid_elements'))
-if solid_solver_dir not in sys.path:
-    sys.path.append(solid_solver_dir)
-
-from solid_main_engine import run_mesh_only, run_solid_analysis, run_submodel_analysis
-
-class StreamRedirector(io.StringIO):
-    def __init__(self, text_widget, original_stdout):
-        super().__init__()
-        self.text_widget = text_widget
-        self.original_stdout = original_stdout
-
-    def write(self, text):
-                                                     
-        self.original_stdout.write(text)
-        self.original_stdout.flush()
-
-        if text.strip():
-            from PyQt6.QtCore import QMetaObject, Q_ARG
-            QMetaObject.invokeMethod(
-                self.text_widget,
-                "append",
-                Qt.ConnectionType.QueuedConnection,
-                Q_ARG(str, text.strip()),
-            )
-
-    def flush(self):
-        self.original_stdout.flush()
+from core.solver.solid_elements.solid_main_engine import (
+    run_mesh_only, run_solid_analysis, run_submodel_analysis,
+)
 
 class SolidAnalysisWorker(QThread):
     finished = pyqtSignal(bool, object, list, object)
+    log_message = pyqtSignal(str)
 
     def __init__(self, mf_path, case_name, mesh_size, mode="full", selected_ids=None):
         super().__init__()
@@ -50,6 +24,7 @@ class SolidAnalysisWorker(QThread):
 
     def run(self):
         try:
+            self.log_message.emit(f"Starting solid {self.mode}: {self.case_name}")
             if self.mode == "mesh_only":
                 success, dm = run_mesh_only(self.mf_path, self.case_name, self.mesh_size)
                 self.finished.emit(success, dm, [], None)
@@ -60,11 +35,13 @@ class SolidAnalysisWorker(QThread):
                 self.finished.emit(success, dm, stresses, U)
             else:
                 success, dm, stresses, U = run_solid_analysis(
-                    self.mf_path, self.case_name, self.mesh_size, launch_viewer=False
+                    self.mf_path, self.case_name, self.mesh_size, launch_viewer=False,
+                    result_path=os.path.splitext(self.mf_path)[0] + f"_{self.case_name}_results.json",
+                    progress_callback=lambda message, percent: self.log_message.emit(f"[{percent:3d}%] {message}"),
                 )
                 self.finished.emit(success, dm, stresses, U)
         except Exception as e:
-            print(f"Worker Error: {e}")
+            self.log_message.emit(f"Worker Error: {e}")
             self.finished.emit(False, None, [], None)
 
 class SolidAnalysisDialog(QDialog):
@@ -94,9 +71,12 @@ class SolidAnalysisDialog(QDialog):
 
         self._build_ui()
 
-        self._original_stdout = sys.stdout
-        self._redirector = StreamRedirector(self.log_output, self._original_stdout)
-        sys.stdout = self._redirector
+        # Worker signals own the dialog log. Never install a global stdout
+        # wrapper pointing to a Qt widget that can be hidden or destroyed.
+        if getattr(main_window.model, "solid_elements", None):
+            self.txt_mesh_size.setEnabled(False)
+            self.btn_submodel.setEnabled(False)
+            self.btn_preview.setText("Preview Existing Tet10 Mesh")
 
     def _build_ui(self):
         main_layout = QVBoxLayout(self)
@@ -196,7 +176,7 @@ class SolidAnalysisDialog(QDialog):
         try:
             model = self.main_window.model
             if model is not None:
-                cases = [c['name'] for c in model.raw.get('load_cases', [])]
+                cases = list(model.load_cases)
                 if cases:
                     self.cmb_cases.addItems(cases)
                     return
@@ -219,6 +199,9 @@ class SolidAnalysisDialog(QDialog):
         self.btn_close.setEnabled(enabled)
         self.cmb_cases.setEnabled(enabled)
         self.txt_mesh_size.setEnabled(enabled)
+        if getattr(self.main_window.model, "solid_elements", None):
+            self.txt_mesh_size.setEnabled(False)
+            self.btn_submodel.setEnabled(False)
 
     def _on_preview_clicked(self):
         case, ms = self._get_params()
@@ -260,13 +243,17 @@ class SolidAnalysisDialog(QDialog):
             print("Error: No active .mf file saved. Save model first.")
             return
         if not os.path.exists(model.file_path):
-            print(f"Error: File not found at {model.file_path}")
+            self.log_output.append(f"Error: File not found at {model.file_path}")
+            return
+
+        if not self.main_window.on_save_model():
             return
 
         self.log_output.clear()
         self._set_ui_enabled(False)
 
         self.worker = SolidAnalysisWorker(model.file_path, case, ms, mode=mode, selected_ids=selected_ids)
+        self.worker.log_message.connect(self.log_output.append)
         self.worker.finished.connect(self._on_worker_finished)
         self.worker.start()
 
@@ -274,10 +261,10 @@ class SolidAnalysisDialog(QDialog):
         self._set_ui_enabled(True)
 
         if not success or not dm:
-            print("\nAnalysis failed or cancelled.")
+            self.log_output.append("Analysis failed or cancelled. See the solver terminal for details.")
             return
 
-        print("\nAnalysis complete. Preparing OpenCivil Solid Viewer...")
+        self.log_output.append(f"Completed: {len(dm.elements)} solid elements, {len(dm.nodes)} nodes.")
 
         self.hide()
 
@@ -286,8 +273,12 @@ class SolidAnalysisDialog(QDialog):
 
     def _launch_viewer(self, dm, stresses, U):
         try:
-            from solid_results_viewer import SolidResultsViewer
-            self.viewer = SolidResultsViewer(dm, stresses, U_full=U)
+            from core.solver.solid_elements.solid_results_viewer import SolidResultsViewer
+            result = getattr(dm, "solid_result", None)
+            self.viewer = SolidResultsViewer(
+                dm, stresses, U_full=U,
+                reinforcement_results=getattr(result, "reinforcement_results", None),
+            )
 
             icon_path = os.path.abspath(
                 os.path.join(os.path.dirname(__file__), '..', '..', '..', 'graphic', 'logo.png')
@@ -302,8 +293,15 @@ class SolidAnalysisDialog(QDialog):
         except Exception as e:
                                                               
             self.show()
-            print(f"Viewer Error: {e}")
+            self.log_output.append(f"Viewer Error: {e}")
 
     def closeEvent(self, event):
-        sys.stdout = self._original_stdout
+        if getattr(self, "worker", None) is not None and self.worker.isRunning():
+            event.ignore()
+            return
         event.accept()
+
+    def done(self, result):
+        if getattr(self, "worker", None) is not None and self.worker.isRunning():
+            return
+        super().done(result)

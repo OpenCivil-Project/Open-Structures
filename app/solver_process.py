@@ -46,6 +46,9 @@ class _WorkerShim:
         self.signal_finished = _Signal(on_finished)
         self.batch_failed_steps = []
         self.batch_case_failures = []
+        self.analysis_domain = "frame"
+        self.result_schema = None
+        self.result_paths = []
 
 def _lower_priority():
     """
@@ -148,6 +151,9 @@ def main(argv=None):
             "msg": result["msg"],
             "failed_steps": shim.batch_failed_steps,
             "case_failures": shim.batch_case_failures,
+            "analysis_domain": shim.analysis_domain,
+            "result_schema": shim.result_schema,
+            "result_paths": shim.result_paths,
         })
     chan.close()
     return 0

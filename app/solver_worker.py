@@ -136,6 +136,9 @@ class SolverWorker(QThread):
         self.output_path = output_path
         self.case_type = case_type
         self.case_name = case_name 
+        self.analysis_domain = "frame"
+        self.result_schema = None
+        self.result_paths = []
 
     def run(self):
         try:
@@ -145,6 +148,22 @@ class SolverWorker(QThread):
             self.batch_failed_steps = []
                                                                           
             self.batch_case_failures = []
+
+            # Native Tet10 files have their own three-translation solver and
+            # result schema. Route them before frame cleanup/assembly: a native
+            # file can legitimately have zero frame members and nonzero solid
+            # prescribed deformation, which the frame engines cannot analyze.
+            try:
+                with open(self.input_path, "r", encoding="utf-8-sig") as stream:
+                    raw_probe = json.load(stream)
+            except (OSError, ValueError):
+                # Keep existing invalid frame-input handling on its old path.
+                raw_probe = None
+            if isinstance(raw_probe, dict) and raw_probe.get("solid_elements"):
+                from core.solver.solid_elements.gui_adapter import run_native_solid_worker
+                success, message = run_native_solid_worker(self, raw_probe)
+                self.signal_finished.emit(success, message)
+                return
 
             print("Worker: Deleting old analysis files...")
             purge_old_project_files(self.input_path)

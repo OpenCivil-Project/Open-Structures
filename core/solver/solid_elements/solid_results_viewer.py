@@ -172,7 +172,7 @@ class SolidResultsViewer(QMainWindow):
 
         side_layout.addWidget(QLabel("DEFLECTION SCALE"))
         self.lbl_scale = QLabel("Scale: 0.0x")
-        self.lbl_scale.setStyleSheet("color: #eee; font-weight: bold; font-family: Consolas;")
+        self.lbl_scale.setStyleSheet("color: #333; font-weight: bold; font-family: Consolas;")
         side_layout.addWidget(self.lbl_scale)
 
         self.slider = QSlider(Qt.Orientation.Horizontal)
@@ -335,6 +335,11 @@ class SolidResultsViewer(QMainWindow):
                                  for r, w in zip(self.results, self._elem_weights)])
             integration_values = np.concatenate(self._elem_stress_arr)
             vmin, vmax = float(integration_values.min()), float(integration_values.max())
+            ip_min, ip_max = vmin, vmax
+            if component in ("tensile_damage", "compression_damage", "crack_indicator"):
+                # Damage has an absolute physical scale. A uniformly damaged
+                # patch must not look blue simply because its minimum is one.
+                vmin, vmax = 0.0, 1.0
             node_colors, _, _ = stress_to_colors(node_stress, vmin=vmin, vmax=vmax)
                                                                                  
         self._node_coords_arr = coords.astype(np.float32)
@@ -427,8 +432,10 @@ class SolidResultsViewer(QMainWindow):
             )
         else:
             self.colorbar.update_range(vmin, vmax, f"{component} ({component_unit(component)})")
+            if component not in ("tensile_damage", "compression_damage", "crack_indicator"):
+                ip_min, ip_max = vmin, vmax
             self.stats_label.setText(
-                f"IP Min: {vmin:.3e}\nIP Max: {vmax:.3e}\n\n"
+                f"IP Min: {ip_min:.3e}\nIP Max: {ip_max:.3e}\n\n"
                 f"Nodes: {n_nodes}\nElems: {len(elements)}"
             )
 
