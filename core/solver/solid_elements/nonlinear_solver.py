@@ -147,6 +147,9 @@ class NonlinearSolidSolver:
         self.dofs = np.asarray(self.dofs)
         self.rows = np.repeat(self.dofs, 30, axis=1).ravel()
         self.cols = np.tile(self.dofs, (1, 30)).ravel()
+        self._cache_assembly_pattern()
+        self._free_masks = {}
+        self._free_patterns = {}
         if reinforcement is None:
             reinforcement = getattr(dm, "reinforcement", None)
             if reinforcement is None:
@@ -167,6 +170,66 @@ class NonlinearSolidSolver:
             return csc_matrix((self.total_dofs, self.total_dofs))
         return coo_matrix((data, (rows, cols)), shape=(self.total_dofs, self.total_dofs)).tocsc()
 
+    def _cache_assembly_pattern(self):
+        """Map the fixed element COO slots to sorted unique CSC value slots."""
+        self._pattern_rows = self.rows.copy()
+        self._pattern_cols = self.cols.copy()
+        self._pattern_dofs = self.dofs.copy()
+        self._pattern_total_dofs = self.total_dofs
+        # COO -> CSC first buckets by column in input order, then sorts each
+        # column's row indices before summing duplicates. Reuse SciPy's own
+        # sorting permutation so penalty-sensitive reactions retain that exact
+        # addition order as well as the fixed sparsity pattern.
+        order = np.argsort(self.cols, kind='stable')
+        input_counts = np.bincount(self.cols, minlength=self.total_dofs)
+        skeleton = csc_matrix((order.astype(float), self.rows[order], np.r_[0, np.cumsum(input_counts)]),
+                              shape=(self.total_dofs, self.total_dofs))
+        skeleton.sort_indices()
+        self._assembly_order = skeleton.data.astype(np.intp)
+        rows = skeleton.indices
+        cols = np.repeat(np.arange(self.total_dofs), input_counts)
+        first = np.r_[True, (rows[1:] != rows[:-1]) | (cols[1:] != cols[:-1])]
+        self._assembly_slots = np.cumsum(first)-1
+        self._assembly_indices = rows[first].copy()
+        counts = np.bincount(cols[first], minlength=self.total_dofs)
+        self._assembly_indptr = np.r_[0, np.cumsum(counts)]
+
+    def _free_mask(self, boundary_values):
+        key = (self.total_dofs, tuple(sorted(boundary_values)))
+        cache = getattr(self, '_free_masks', None)
+        if cache is None:
+            self._free_masks = cache = {}
+        if key not in cache:
+            free = np.ones(self.total_dofs, dtype=bool)
+            free[list(key[1])] = False
+            free.flags.writeable = False
+            cache[key] = free
+        return cache[key]
+
+    def _free_tangent(self, stiffness, free):
+        """Gather the free CSC values using a cached sparsity/index mapping."""
+        if not isinstance(stiffness, csc_matrix):
+            return stiffness[free, :][:, free]
+        cache = getattr(self, '_free_patterns', None)
+        if cache is None:
+            self._free_patterns = cache = {}
+        key = free.tobytes()
+        pattern = cache.get(key)
+        # Sparse addition drops exact zero entries. Refresh only when that
+        # actual pattern changes, retaining the original sparse solve input.
+        if (pattern is None or
+                not np.array_equal(pattern[0], stiffness.indices) or
+                not np.array_equal(pattern[1], stiffness.indptr)):
+            slots = csc_matrix((np.arange(stiffness.nnz, dtype=np.intp),
+                                stiffness.indices, stiffness.indptr), shape=stiffness.shape)
+            selected = slots[free, :][:, free]
+            pattern = (stiffness.indices.copy(), stiffness.indptr.copy(),
+                       selected.data.copy(), selected.indices.copy(),
+                       selected.indptr.copy(), selected.shape)
+            cache[key] = pattern
+        return csc_matrix((stiffness.data[pattern[2]], pattern[3].copy(), pattern[4].copy()),
+                          shape=pattern[5])
+
     def assemble(self, displacement):
         u = np.asarray(displacement, dtype=float)
         if u.shape != (self.total_dofs,) or not np.all(np.isfinite(u)):
@@ -175,17 +238,38 @@ class NonlinearSolidSolver:
                       if type(el) in (NonlinearTet10, TotalLagrangianTet10)
                       else el.evaluate(u[dof])) for el, dof in zip(self.elements, self.dofs)]
         local_stiffness = np.stack([r.stiffness for r in responses])
-        force = np.zeros(self.total_dofs)
-        for dofs, response in zip(self.dofs, responses):
-            np.add.at(force, dofs, response.internal_force)
+        ordinary_dofs = np.array_equal(self.dofs, self._pattern_dofs)
+        if ordinary_dofs:
+            force = np.bincount(self.dofs.ravel(),
+                                weights=np.stack([r.internal_force for r in responses]).ravel(),
+                                minlength=self.total_dofs)
+        else:
+            force = np.zeros(self.total_dofs)
+            for dofs, response in zip(self.dofs, responses):
+                np.add.at(force, dofs, response.internal_force)
         bar_responses = []
         for index, bar in self.bars:
             response = bar.evaluate_trial(u[self.dofs[index]])
             local_stiffness[index] += response.stiffness
-            np.add.at(force, self.dofs[index], response.internal_force)
+            if ordinary_dofs:
+                # Constructor-validated host DOFs are distinct and nonnegative.
+                force[self.dofs[index]] += response.internal_force
+            else:
+                np.add.at(force, self.dofs[index], response.internal_force)
             bar_responses.append(response)
-        stiffness = coo_matrix((local_stiffness.ravel(), (self.rows, self.cols)),
-                               shape=(self.total_dofs, self.total_dofs)).tocsc() + self.penalty
+        if (self.total_dofs == self._pattern_total_dofs and
+                np.array_equal(self.rows, self._pattern_rows) and
+                np.array_equal(self.cols, self._pattern_cols)):
+            values = np.bincount(self._assembly_slots,
+                                 weights=local_stiffness.ravel()[self._assembly_order],
+                                 minlength=len(self._assembly_indices))
+            stiffness = csc_matrix((values, self._assembly_indices, self._assembly_indptr),
+                                   shape=(self.total_dofs, self.total_dofs)) + self.penalty
+        else:
+            # Public scripting callers can alter maps after construction.
+            # Their exceptional inputs retain the original COO/scatter checks.
+            stiffness = coo_matrix((local_stiffness.ravel(), (self.rows, self.cols)),
+                                   shape=(self.total_dofs, self.total_dofs)).tocsc() + self.penalty
         force += self.penalty @ u
         return stiffness, force, responses, bar_responses
 
@@ -242,9 +326,7 @@ class NonlinearSolidSolver:
         options = self.options
         load = self._load_vector(source, target)
         u = initial.copy()
-        fixed = np.array(sorted(boundary_values), dtype=int)
-        free = np.ones(self.total_dofs, dtype=bool)
-        free[fixed] = False
+        free = self._free_mask(boundary_values)
         for dof, value in boundary_values.items():
             prescribed = value(target) if callable(value) else target*value
             if not np.isfinite(prescribed):
@@ -252,9 +334,12 @@ class NonlinearSolidSolver:
             u[dof] = prescribed
         last_correction = 0.0
         residual_history = []
+        assembly = None
         for iteration in range(options.max_iterations+1):
             try:
-                stiffness, force, responses, bar_responses = self.assemble(u)
+                if assembly is None:
+                    assembly = self.assemble(u)
+                stiffness, force, responses, bar_responses = assembly
             except InvalidDeformationError as exc:
                 raise _IncrementFailure(str(exc)) from exc
             residual = load-force
@@ -279,7 +364,7 @@ class NonlinearSolidSolver:
             with warnings.catch_warnings():
                 warnings.simplefilter("error", MatrixRankWarning)
                 try:
-                    correction = spsolve(stiffness[free, :][:, free], residual[free])
+                    correction = spsolve(self._free_tangent(stiffness, free), residual[free])
                 except (MatrixRankWarning, RuntimeError, ValueError) as exc:
                     raise _IncrementFailure(f"Singular or invalid tangent: {exc}") from exc
             if not np.all(np.isfinite(correction)):
@@ -290,7 +375,8 @@ class NonlinearSolidSolver:
                 candidate = u.copy()
                 candidate[free] += alpha*correction
                 try:
-                    _, candidate_force, _, _ = self.assemble(candidate)
+                    candidate_assembly = self.assemble(candidate)
+                    candidate_force = candidate_assembly[1]
                 except InvalidDeformationError:
                     alpha *= 0.5
                     continue
@@ -298,6 +384,7 @@ class NonlinearSolidSolver:
                 if np.isfinite(candidate_norm) and (not options.line_search or
                         candidate_norm <= (1-1e-4*alpha)*residual_norm or candidate_norm <= force_tolerance):
                     u = candidate
+                    assembly = candidate_assembly
                     last_correction = float(np.linalg.norm(alpha*correction))
                     accepted = True
                     break
@@ -350,10 +437,9 @@ class NonlinearSolidSolver:
         # A zero residual alone cannot establish a well-posed initial model.
         # Check the constrained virgin tangent before accepting an unloaded
         # mechanism/orphan DOF as a converged analysis.
-        initial_free = np.ones(self.total_dofs, dtype=bool)
-        initial_free[list(boundary_values)] = False
+        initial_free = self._free_mask(boundary_values)
         if np.any(initial_free):
-            initial_stiffness = self.assemble(u)[0][initial_free, :][:, initial_free]
+            initial_stiffness = self._free_tangent(self.assemble(u)[0], initial_free)
             try:
                 factorization = splu(initial_stiffness)
             except (RuntimeError, ValueError) as failure:
@@ -532,13 +618,15 @@ class NonlinearSolidSolver:
     def _displacement_increment(self, initial, initial_factor, reference, baseline,
                                 control, target, boundary_values, control_tolerance):
         options=self.options; u=initial.copy(); factor=float(initial_factor)
-        free=np.ones(self.total_dofs,dtype=bool); free[list(boundary_values)]=False
+        free=self._free_mask(boundary_values)
         for dof,value in boundary_values.items(): u[dof]=value
         last_correction=0.; history=[]; control_history=[]
         control_scale=max(abs(float(target)),abs(float(control @ initial)),1e-12)
         reference_scale=max(float(np.linalg.norm(reference)),float(np.linalg.norm(baseline)),1.)
+        assembly=None
         for iteration in range(options.max_iterations+1):
-            stiffness,force,responses,bar_responses=self.assemble(u)
+            if assembly is None: assembly=self.assemble(u)
+            stiffness,force,responses,bar_responses=assembly
             load=baseline+factor*reference; residual=load-force
             residual_norm=float(np.linalg.norm(residual[free])); error=float(target-control @ u)
             force_scale=max(float(np.linalg.norm(load)),float(np.linalg.norm(force[~free])),1.)
@@ -559,14 +647,15 @@ class NonlinearSolidSolver:
                 })
             if iteration==options.max_iterations: break
             correction,delta_factor=self._control_correction(
-                stiffness[free,:][:,free],residual[free],reference[free],control[free],error)
+                self._free_tangent(stiffness,free),residual[free],reference[free],control[free],error)
             merit=np.hypot(residual_norm/reference_scale,error/control_scale)
             alpha=1.; accepted=False
             for _ in range(options.line_search_steps if options.line_search else 1):
                 candidate=u.copy(); candidate[free]+=alpha*correction
                 candidate_factor=factor+alpha*delta_factor
                 try:
-                    _,candidate_force,_,_=self.assemble(candidate)
+                    candidate_assembly=self.assemble(candidate)
+                    candidate_force=candidate_assembly[1]
                 except ValueError:
                     alpha*=.5; continue
                 candidate_load=baseline+candidate_factor*reference
@@ -576,7 +665,7 @@ class NonlinearSolidSolver:
                 if np.isfinite(candidate_merit) and (not options.line_search or
                         candidate_merit<=(1.-1e-4*alpha)*merit or
                         (candidate_norm<=force_tolerance and abs(candidate_error)<=control_tolerance)):
-                    u=candidate; factor=candidate_factor
+                    u=candidate; factor=candidate_factor; assembly=candidate_assembly
                     last_correction=float(np.linalg.norm(alpha*correction)); accepted=True; break
                 alpha*=.5
             if not accepted:
@@ -611,7 +700,7 @@ class NonlinearSolidSolver:
         boundary_values=self._boundary_values(prescribed_displacements)
         if any(callable(value) for value in boundary_values.values()):
             raise ValueError('Displacement-control support values must be constant absolute displacements')
-        free=np.ones(self.total_dofs,dtype=bool); free[list(boundary_values)]=False
+        free=self._free_mask(boundary_values)
         if np.linalg.norm(control[free])==0 or np.linalg.norm(reference[free])==0:
             raise ValueError('Displacement control requires a free control vector and reference load')
         resumed=initial_result is not None or initial_state is not None
@@ -653,7 +742,7 @@ class NonlinearSolidSolver:
                 raise ValueError('Continuation initial state is not in equilibrium with its actual external loads')
             # An unloaded zero residual cannot hide an orphan/mechanism; test
             # the bordered system, which can remain nonsingular at a limit point.
-            self._control_correction(stiffness[free,:][:,free],np.zeros(np.count_nonzero(free)),
+            self._control_correction(self._free_tangent(stiffness,free),np.zeros(np.count_nonzero(free)),
                                      reference[free],control[free],0.)
         except Exception as failure:
             for obj,(states,response) in zip(self.elements+[bar for _,bar in self.bars],original):

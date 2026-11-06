@@ -1,0 +1,174 @@
+{
+  "provenance": {
+    "original_revision": "ab4567432a7b4ebab83052c32eeba4da01768c00",
+    "source_hash_scope": "current checkout; frozen original hashes remain in original_records.json",
+    "current_revision": "69da8e217ad826418d04b39e32eb213ac16f1436",
+    "sources_sha256": {
+      "core/solver/solid_elements/materials.py": "ff1c1cff65ba8e526aba9544ad7709e8c578e6d864717df7c1df7bd76fd2dfa2",
+      "core/solver/solid_elements/nonlinear_element.py": "6fd36e75baded38f098d3d7719f2ac9e6cccc37fd495abdcb94c4ec5da72bbb2",
+      "core/solver/solid_elements/total_lagrangian.py": "a8370b3df4e038aa209e4ebf0f92266cd41984bb59bb29ec52a12de7efb6e638",
+      "core/solver/solid_elements/embedded_reinforcement.py": "ff63f6444ae2f5c27948c54873559adf669d49c981e982a0e1151ed18d35e836",
+      "core/solver/solid_elements/nonlinear_solver.py": "e6f64a044fb84b7b456842d838ee4aadae270cd396e94ab3af30c0ddcd0b511b",
+      "core/solver/solid_elements/tet10.py": "b03cf07b192f0478b1d15c1b906764e6abdd86db82bd11d249856b0eedcc5cd1"
+    },
+    "scalar_method_ast_sha256": {
+      "ConcreteDamage3D.integrate": "65cefcc72cda653abb84cb09e7611aa9a590277bbdca10dd8bc269f271d04f99",
+      "J2Steel3D.integrate": "62919cfb35fb6c7298a76ed37e045144ccaaed1156abf214e71c3152a126aace",
+      "NonlinearTet10.evaluate": "a317719a35c8895013be919d6407a1bd476e1148fa7b341b83d874c788b93e46",
+      "TotalLagrangianTet10.evaluate": "e36f6c1fd1fc8b2f2a223976c020e4421c3949f62850feabb74bb9c7a165c362",
+      "EmbeddedBarSegment.evaluate": "f4fa04a8d4050fe297ec2fc88d7a781db2b3eee6f97c759ff2f491c2c4421e34"
+    },
+    "numpy_version": "1.26.4",
+    "seed_assembly": 6871,
+    "seed_curved_single_tet": 683
+  },
+  "workload": "six-Tet10 curved damaged concrete with two embedded steel segments",
+  "timings": {
+    "small_strain_four": {
+      "elements": 6,
+      "dofs": 81,
+      "embedded_segments": 2,
+      "repeats": 7,
+      "scalar_element_ms": 2.606008888849626,
+      "trial_element_ms": 2.2457020000729244,
+      "scalar_assembly_ms": 17.19310000044061,
+      "selected_assembly_ms": 13.64330000069458,
+      "original_seconds_per_assemble": 0.01719310000044061,
+      "selected_seconds_per_assemble": 0.01364330000069458,
+      "original_assembly_ms_per_element": 2.8655166667401013,
+      "selected_assembly_ms_per_element": 2.273883333449097,
+      "assembly_speedup": 1.2601863185274316
+    },
+    "total_lagrangian_four": {
+      "elements": 6,
+      "dofs": 81,
+      "embedded_segments": 2,
+      "repeats": 7,
+      "scalar_element_ms": 3.522617142672451,
+      "trial_element_ms": 3.3981864864865594,
+      "scalar_assembly_ms": 22.15280000382336,
+      "selected_assembly_ms": 20.32869999675313,
+      "original_seconds_per_assemble": 0.02215280000382336,
+      "selected_seconds_per_assemble": 0.02032869999675313,
+      "original_assembly_ms_per_element": 3.6921333339705598,
+      "selected_assembly_ms_per_element": 3.3881166661255215,
+      "assembly_speedup": 1.0897302831642737
+    },
+    "total_lagrangian_keast14": {
+      "elements": 6,
+      "dofs": 81,
+      "embedded_segments": 2,
+      "repeats": 7,
+      "scalar_element_ms": 11.789799999678507,
+      "trial_element_ms": 10.69732222175743,
+      "scalar_assembly_ms": 74.4364999991376,
+      "selected_assembly_ms": 75.5667999983416,
+      "original_seconds_per_assemble": 0.0744364999991376,
+      "selected_seconds_per_assemble": 0.0755667999983416,
+      "original_assembly_ms_per_element": 12.4060833331896,
+      "selected_assembly_ms_per_element": 12.594466666390266,
+      "assembly_speedup": 0.9850423731158551
+    },
+    "small_strain_keast14": {
+      "elements": 6,
+      "dofs": 81,
+      "embedded_segments": 2,
+      "repeats": 7,
+      "scalar_element_ms": 8.920484615373425,
+      "trial_element_ms": 8.252873333306827,
+      "scalar_assembly_ms": 55.194400003529154,
+      "selected_assembly_ms": 47.275500000978354,
+      "original_seconds_per_assemble": 0.055194400003529154,
+      "selected_seconds_per_assemble": 0.047275500000978354,
+      "original_assembly_ms_per_element": 9.19906666725486,
+      "selected_assembly_ms_per_element": 7.879250000163059,
+      "assembly_speedup": 1.167505367524128
+    },
+    "short_displacement_control": {
+      "selected_seconds": 0.2024260999969556,
+      "scalar_assembly_seconds": 0.22900379999919096,
+      "original_seconds": 0.41938310000114143
+    }
+  },
+  "equivalence": {
+    "original_revision": "ab4567432a7b4ebab83052c32eeba4da01768c00",
+    "scalar_method_bodies_unchanged": true,
+    "cases": {
+      "straight_small_virgin": {
+        "stiffness": 0.0,
+        "internal_force": 0.0,
+        "trial_states": 0.0,
+        "bar_trial_states": 0.0
+      },
+      "straight_small_damaged": {
+        "stiffness": 0.0,
+        "internal_force": 0.0,
+        "trial_states": 0.0,
+        "bar_trial_states": 0.0
+      },
+      "straight_tl_virgin": {
+        "stiffness": 0.0,
+        "internal_force": 0.0,
+        "trial_states": 0.0,
+        "bar_trial_states": 0.0
+      },
+      "straight_tl_damaged": {
+        "stiffness": 0.0,
+        "internal_force": 0.0,
+        "trial_states": 0.0,
+        "bar_trial_states": 0.0
+      },
+      "curved_small_virgin": {
+        "stiffness": 0.0,
+        "internal_force": 0.0,
+        "trial_states": 0.0,
+        "bar_trial_states": 0.0
+      },
+      "curved_small_damaged": {
+        "stiffness": 0.0,
+        "internal_force": 0.0,
+        "trial_states": 0.0,
+        "bar_trial_states": 0.0
+      },
+      "curved_tl_virgin": {
+        "stiffness": 0.0,
+        "internal_force": 0.0,
+        "trial_states": 0.0,
+        "bar_trial_states": 0.0
+      },
+      "curved_tl_damaged": {
+        "stiffness": 0.0,
+        "internal_force": 0.0,
+        "trial_states": 0.0,
+        "bar_trial_states": 0.0
+      }
+    },
+    "maximum_relative_norm_differences": {
+      "stiffness": 0.0,
+      "internal_force": 0.0,
+      "trial_states": 0.0,
+      "bar_trial_states": 0.0
+    },
+    "short_run_final_relative_norm_differences": {
+      "displacements": 0.0,
+      "reactions": 0.0,
+      "load_factor": 0.0
+    },
+    "short_run_counts": {
+      "original_iterations": [
+        3,
+        4,
+        4
+      ],
+      "selected_iterations": [
+        3,
+        4,
+        4
+      ],
+      "original_accepted_steps": 3,
+      "selected_accepted_steps": 3,
+      "original_rejected_attempts": 0,
+      "selected_rejected_attempts": 0
+    }
+  }
+}

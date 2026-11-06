@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT/"tests"))
 from solid_performance_support import (
     assembly_case, median_seconds, record_original_fixtures, scalar_assemble,
     short_run, short_run_solver, contained_bars, source_provenance, CONCRETE,
+    FIXTURE_DIR, scalar_method_digests,
 )
 from solid_performance_real_support import (
     CONFIGURATIONS, load_real_mesh, make_real_solver, meshed_real_beam,
@@ -42,9 +43,9 @@ def original_short_run():
 
 def timing_row(solver, u, repeats=5, large=False):
     element, dofs = solver.elements[0], solver.dofs[0]
-    element_time = median_seconds(lambda: element.evaluate(u[dofs]), repeats)
+    element_time = averaged_call_seconds(lambda: element.evaluate(u[dofs]), repeats)
     trial_method = getattr(element, "evaluate_trial", element.evaluate)
-    trial_time = median_seconds(lambda: trial_method(u[dofs]), repeats)
+    trial_time = averaged_call_seconds(lambda: trial_method(u[dofs]), repeats)
     # Large assemblies have no discarded warmup: avoid doubling an expensive
     # original-code run solely for timing. Every measured call is complete.
     warmup = 0 if large else 1
@@ -58,6 +59,67 @@ def timing_row(solver, u, repeats=5, large=False):
                 original_assembly_ms_per_element=scalar_time*1000/len(solver.elements),
                 selected_assembly_ms_per_element=selected_time*1000/len(solver.elements),
                 assembly_speedup=scalar_time/selected_time)
+
+
+def averaged_call_seconds(function, repeats=5, target_seconds=.1):
+    """Each timing sample averages enough calls to span roughly0.1seconds."""
+    started=time.perf_counter(); function(); first=time.perf_counter()-started
+    calls=max(1,int(np.ceil(target_seconds/max(first,1e-6))))
+    def sample():
+        for _ in range(calls):
+            function()
+    return median_seconds(sample,repeats,warmup=0)/calls
+
+
+def numeric_values(value):
+    if isinstance(value,dict):
+        return [number for key in sorted(value) for number in numeric_values(value[key])]
+    if isinstance(value,(list,tuple)):
+        return [number for item in value for number in numeric_values(item)]
+    if isinstance(value,np.ndarray):
+        return value.astype(float).ravel().tolist()
+    if isinstance(value,(int,float,np.integer,np.floating)):
+        return [float(value)]
+    return []
+
+
+def relative_norm(actual,expected):
+    a,b=np.array(numeric_values(actual)),np.array(numeric_values(expected))
+    if a.shape!=b.shape:
+        raise ValueError("Equivalence report numerical field shapes differ")
+    difference=float(np.linalg.norm(a-b)); scale=float(np.linalg.norm(b))
+    return difference/scale if scale else (0. if difference==0. else float("inf"))
+
+
+def equivalence_report():
+    frozen=json.loads((FIXTURE_DIR/"original_records.json").read_text(encoding="utf-8"))
+    comparisons={}
+    maxima={field:0. for field in ("stiffness","internal_force","trial_states","bar_trial_states")}
+    with np.load(FIXTURE_DIR/"original_arrays.npz",allow_pickle=False) as arrays:
+        for curved in (False,True):
+            for geometric in (False,True):
+                for damaged in (False,True):
+                    name=f"{'curved' if curved else 'straight'}_{'tl' if geometric else 'small'}_{'damaged' if damaged else 'virgin'}"
+                    solver,u=assembly_case(curved,geometric,damaged)
+                    stiffness,force,responses,bars=solver.assemble(u)
+                    values=dict(stiffness=relative_norm(stiffness.toarray(),arrays[name+"_stiffness"]),
+                                internal_force=relative_norm(force,arrays[name+"_force"]),
+                                trial_states=relative_norm([r.trial_states for r in responses],frozen["assemblies"][name]["trial_states"]),
+                                bar_trial_states=relative_norm([r.trial_states for r in bars],frozen["assemblies"][name]["bar_trial_states"]))
+                    comparisons[name]=values
+                    maxima={field:max(value,values[field]) for field,value in maxima.items()}
+    solver,result=short_run(False)
+    expected=frozen["runs"]["line_search_False"]
+    final={field:relative_norm(getattr(result,field),expected[field])
+           for field in ("displacements","reactions","load_factor")}
+    counts=dict(original_iterations=[step["iterations"] for step in expected["steps"]],
+                selected_iterations=[step["iterations"] for step in result.steps],
+                original_accepted_steps=len(expected["steps"]),selected_accepted_steps=len(result.steps),
+                original_rejected_attempts=len(expected["failed_attempts"]),selected_rejected_attempts=len(solver.failed_attempts))
+    return dict(original_revision=frozen["provenance"]["original_revision"],
+                scalar_method_bodies_unchanged=scalar_method_digests()==frozen["provenance"]["scalar_method_ast_sha256"],
+                cases=comparisons,maximum_relative_norm_differences=maxima,
+                short_run_final_relative_norm_differences=final,short_run_counts=counts)
 
 
 def synthetic_mesh(target_elements):
@@ -113,6 +175,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--record-goldens", action="store_true")
     parser.add_argument("--record-real-golden", action="store_true")
+    parser.add_argument("--equivalence", action="store_true")
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--large-synthetic", action="store_true")
     parser.add_argument("--synthetic-elements", type=int, default=5000)
@@ -139,6 +202,8 @@ def main():
         "original_seconds":median_seconds(original_short_run,args.repeats),
     }
     large_workload_timings(report,args)
+    if args.equivalence:
+        report["equivalence"]=equivalence_report()
     text = json.dumps(report, indent=2)
     print(text, flush=True)
     if args.output:
