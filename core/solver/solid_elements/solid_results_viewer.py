@@ -31,6 +31,7 @@ try:
                                   component_unit, load_result)
     from .tet10 import Tet10Kinematics
     from .phase_field_visualization import corner_phase_values, phase_display_values, phase_isosurface
+    from .solid_viewer_history import unresolved_record_ids, history_displacements, native_component_records
 except ImportError:  # Standalone solid viewer process.
     from solid_color_mapper import (stress_to_colors, element_to_node_stresses,
                                     tetrahedron_surface_triangles)
@@ -38,6 +39,7 @@ except ImportError:  # Standalone solid viewer process.
                                  component_unit, load_result)
     from tet10 import Tet10Kinematics
     from phase_field_visualization import corner_phase_values, phase_display_values, phase_isosurface
+    from solid_viewer_history import unresolved_record_ids, history_displacements, native_component_records
 
 class ColorBar(QWidget):
     def __init__(self, vmin=0.0, vmax=1.0, label="Von Mises (Pa)", parent=None):
@@ -113,6 +115,14 @@ class SolidResultsViewer(QMainWindow):
         self.next_step_button = None
         self.play_button = None
         self.playback_speed_combo = None
+        self.colour_range_lock = None
+        self._component_range_cache = {}
+        self._colour_range_preferences = {}
+        self._history_component_cache = {}
+        self._surface_geometry_cache = {}
+        self._base_node_coords = None
+        self._bar_interpolation_cache = {}
+        self._bar_host_kinematics = {}
         self._playback_timer = QTimer(self)
         self._playback_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._playback_timer.timeout.connect(self._advance_playback)
@@ -156,15 +166,25 @@ class SolidResultsViewer(QMainWindow):
         for number, step in enumerate(steps or []):
             if not isinstance(step, dict) or "element_results" not in step or "displacements" not in step:
                 continue
-            records = step["element_results"]
-            if not isinstance(records, list) or len(records) != len(element_ids):
-                raise ValueError("Stored solid step does not match the displayed element mesh")
-            if [record["id"] for record in records] != element_ids:
-                raise ValueError("Stored solid step element IDs/order do not match the displayed mesh")
-            displacement = np.asarray(step["displacements"], dtype=float)
+            deferred_ids = unresolved_record_ids(step)
+            if deferred_ids is None:
+                records = step["element_results"]
+                if not isinstance(records, list) or len(records) != len(element_ids):
+                    raise ValueError("Stored solid step does not match the displayed element mesh")
+                if [record["id"] for record in records] != element_ids:
+                    raise ValueError("Stored solid step element IDs/order do not match the displayed mesh")
+                phase = None
+            else:
+                if len(deferred_ids) != len(element_ids):
+                    raise ValueError("Stored solid step does not match the displayed element mesh")
+                if deferred_ids != element_ids:
+                    raise ValueError("Stored solid step element IDs/order do not match the displayed mesh")
+                phase = {}
+            displacement = history_displacements(step)
             if displacement.shape != (self.dm.total_dofs,) or not np.all(np.isfinite(displacement)):
                 raise ValueError("Stored solid step has invalid nodal displacements")
-            phase = corner_phase_values(self.dm.elements,records)
+            if phase is None:
+                phase = corner_phase_values(self.dm.elements,records)
             if phase and ("phase_node_indices" in step or "phase_values" in step):
                 indices = np.asarray(step.get("phase_node_indices",[]),dtype=int)
                 values = np.asarray(step.get("phase_values",[]),dtype=float)
@@ -181,7 +201,7 @@ class SolidResultsViewer(QMainWindow):
 
     def _apply_step_snapshot(self, step):
         self.results = step["element_results"]
-        self.U_full = np.asarray(step["displacements"], dtype=float).copy()
+        self.U_full = history_displacements(step).copy()
         self.reinforcement_results = step.get("reinforcement_results", [])
         self._phase_values = corner_phase_values(self.dm.elements,self.results)
 
@@ -191,6 +211,8 @@ class SolidResultsViewer(QMainWindow):
             components += ["reinforcement_stress", "reinforcement_strain"]
         if self._phase_values:
             components += ["band_normal_strain"]
+        if len(self._history_steps) > 1:
+            components += ["ux", "uy", "uz", "displacement_magnitude"]
         return components
 
     @staticmethod
@@ -228,7 +250,9 @@ class SolidResultsViewer(QMainWindow):
                 if step.get(key) is not None:
                     label += f"; {name} {float(step[key]):.6g}"
             self.step_label.setText(label)
+            self.step_label.setToolTip(label)
             self.step_slider.setToolTip(label)
+            self.step_combo.setToolTip(label)
             self.previous_step_button.setEnabled(index > 0)
             self.next_step_button.setEnabled(index < len(self._history_steps)-1)
 
@@ -244,7 +268,7 @@ class SolidResultsViewer(QMainWindow):
         self._reinforcement_geometry = None
         self._node_disp_arr = None
         self._elem_stress_arr = None
-        components = self._available_components()
+        components = self._component_choices_for_step(index,selected_component)
         self.phase_controls.setVisible(bool(self._phase_values))
         previous_block = self.combo.blockSignals(True)
         try:
@@ -259,6 +283,31 @@ class SolidResultsViewer(QMainWindow):
             self._pause_playback()
         elif self._playback_timer.isActive() and not self._playback_advancing:
             self._playback_next_time = time.monotonic()+self._playback_interval_seconds()
+
+    def _component_choices_for_step(self, index, selected_component):
+        # Retain the selector across states, including a field absent from this
+        # state. Probe one element for new fields and validate only new choices
+        # against the full mesh; immutable history indices cache that discovery.
+        choices = [self.combo.itemText(i) for i in range(self.combo.count())]
+        candidates = self._history_component_cache.get(index)
+        if candidates is None:
+            candidates = []
+            for component in available_result_components(self.results[:1]):
+                if component not in choices:
+                    try:
+                        result_component_values(self.results,component)
+                    except (KeyError,ValueError,IndexError):
+                        continue
+                candidates.append(component)
+            if self.reinforcement_results:
+                candidates += ["reinforcement_stress","reinforcement_strain"]
+            if self._phase_values:
+                candidates.append("band_normal_strain")
+            self._history_component_cache[index] = tuple(candidates)
+        for component in (*candidates,selected_component):
+            if component and component not in choices:
+                choices.append(component)
+        return choices
 
     def _step_by(self, offset):
         if len(self._history_steps) > 1:
@@ -309,6 +358,83 @@ class SolidResultsViewer(QMainWindow):
             self._step_by(due)
         finally:
             self._playback_advancing = False
+
+    @staticmethod
+    def _absolute_colour_component(component):
+        return component in ("tensile_damage", "compression_damage", "crack_indicator", "phase", "degradation")
+
+    @staticmethod
+    def _displacement_component(component):
+        return component in ("ux", "uy", "uz", "displacement_magnitude")
+
+    def _component_unit(self, component):
+        return "m" if self._displacement_component(component) else component_unit(component)
+
+    def _displacement_values(self, component, displacement):
+        values = np.asarray(displacement, dtype=float)[:len(self.dm.nodes)*3].reshape(-1,3)
+        if component == "displacement_magnitude":
+            return np.linalg.norm(values,axis=1)
+        return values[:,("ux","uy","uz").index(component)]
+
+    def _sync_colour_range_lock(self, component):
+        if self.colour_range_lock is not None:
+            checked = self._colour_range_preferences.get(component,self._absolute_colour_component(component))
+            blocked = self.colour_range_lock.blockSignals(True)
+            try:
+                self.colour_range_lock.setChecked(checked)
+            finally:
+                self.colour_range_lock.blockSignals(blocked)
+
+    def _on_colour_range_lock_changed(self, checked):
+        component = self.combo.currentText()
+        self._colour_range_preferences[component] = bool(checked)
+        self._render(component)
+
+    def _phase_elements(self, records):
+        return [dict(element,strain_measure=next((point.get("strain_measure", "infinitesimal")
+                    for point in record.get("integration_points", [])),"infinitesimal"))
+                    for element,record in zip(self.dm.elements,records)]
+
+    def _global_component_range(self, component):
+        key = (component,self.phase_level.value()) if component == "band_normal_strain" else component
+        if key in self._component_range_cache:
+            return self._component_range_cache[key]
+        lower, upper = float("inf"), -float("inf")
+        for _,step in self._history_steps:
+            if self._displacement_component(component):
+                vectors = [self._displacement_values(component,history_displacements(step))]
+            elif component.startswith("reinforcement_"):
+                field = "stress" if component == "reinforcement_stress" else "strain"
+                vectors = [np.asarray([point[field] for point in bar["integration_points"]],dtype=float)
+                           for bar in step.get("reinforcement_results",[])]
+            elif component == "band_normal_strain":
+                records = step["element_results"]
+                phase = corner_phase_values(self.dm.elements,records)
+                vectors = [phase_isosurface(self._phase_elements(records),phase,
+                            history_displacements(step),self.phase_level.value())[3]] if phase else []
+            else:
+                try:
+                    records = native_component_records(step,component)
+                    vectors,_ = result_component_values(step["element_results"] if records is None else records,component)
+                except (KeyError,ValueError,IndexError):
+                    # A field absent from an earlier saved snapshot contributes
+                    # no fabricated contour values to the shared range.
+                    vectors = []
+            for values in vectors:
+                finite = np.asarray(values,dtype=float)
+                finite = finite[np.isfinite(finite)]
+                if len(finite):
+                    lower, upper = min(lower,float(finite.min())),max(upper,float(finite.max()))
+        bounds = (lower,upper) if lower != float("inf") else (0.,0.)
+        self._component_range_cache[key] = bounds
+        return bounds
+
+    def _display_colour_range(self, component, lower, upper):
+        if self._absolute_colour_component(component):
+            return 0.,1.
+        if self.colour_range_lock is not None and self.colour_range_lock.isChecked():
+            return self._global_component_range(component)
+        return lower,upper
 
     def _build_ui(self):
         central = QWidget()
@@ -391,13 +517,13 @@ class SolidResultsViewer(QMainWindow):
                 self._sync_step_controls(self._active_step_index)
                 self._step_shortcuts = []
                 self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-                for target in (self,self.gl_view,self.step_controls,self.step_combo):
+                for target in (self,self.gl_view,self.step_slider,self.step_combo,
+                               self.previous_step_button,self.next_step_button,self.play_button):
                     for key,callback in ((Qt.Key.Key_Left,lambda: self._step_by(-1)),
                                          (Qt.Key.Key_Right,lambda: self._step_by(1)),
                                          (Qt.Key.Key_Space,self._toggle_playback)):
                         shortcut = QShortcut(QKeySequence(key),target)
-                        shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut
-                                            if target is self.step_controls else Qt.ShortcutContext.WidgetShortcut)
+                        shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
                         shortcut.setAutoRepeat(False)
                         shortcut.activated.connect(callback)
                         self._step_shortcuts.append(shortcut)
@@ -408,6 +534,11 @@ class SolidResultsViewer(QMainWindow):
         self.combo.addItems(components or ["von_mises"])
         self.combo.currentTextChanged.connect(self._render)
         side_layout.addWidget(self.combo)
+        if len(self._history_steps) > 1:
+            self.colour_range_lock = QCheckBox("Lock colour range across steps")
+            self.colour_range_lock.setChecked(self._absolute_colour_component(self.combo.currentText()))
+            self.colour_range_lock.toggled.connect(self._on_colour_range_lock_changed)
+            side_layout.addWidget(self.colour_range_lock)
         self.recovery_note = QLabel(
             "Solid contours smooth weighted integration-point means. "
             "Damage and crack indicators are not explicit physical cracks.")
@@ -544,6 +675,45 @@ class SolidResultsViewer(QMainWindow):
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }
         """)
         layout.addWidget(scroll)
+        if len(self._history_steps) > 1:
+            self._fit_history_sidebar()
+
+    def _fit_history_sidebar(self):
+        # Saved-state labels can be much wider than the fixed sidebar. Keep
+        # their full text in the popup/tooltip while the controls fit its view.
+        for combo in (self.step_combo,self.combo,self.playback_speed_combo):
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(10)
+            combo.setMinimumWidth(0)
+            policy = combo.sizePolicy()
+            policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+            combo.setSizePolicy(policy)
+            combo.view().setTextElideMode(Qt.TextElideMode.ElideNone)
+            popup_width = max((combo.fontMetrics().horizontalAdvance(combo.itemText(i))
+                               for i in range(combo.count())),default=0)+40
+            combo.view().setMinimumWidth(popup_width)
+        for checkbox,caption in ((self.colour_range_lock,"Lock colour range across steps"),
+                                 (self.chk_phase_band,"Show regularized fracture band")):
+            lines, line = [], ""
+            for word in caption.split():
+                proposed = (line+" "+word).strip()
+                if line and checkbox.fontMetrics().horizontalAdvance(proposed) > 128:
+                    lines.append(line)
+                    line = word
+                else:
+                    line = proposed
+            checkbox.setText("\n".join(lines+[line]))
+            checkbox.setToolTip(caption)
+        for label in self.sidebar.findChildren(QLabel):
+            label.setWordWrap(True)
+            policy = label.sizePolicy()
+            policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+            label.setSizePolicy(policy)
+        for widget_type in (QCheckBox,QPushButton):
+            for widget in self.sidebar.findChildren(widget_type):
+                policy = widget.sizePolicy()
+                policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+                widget.setSizePolicy(policy)
 
     def _on_scale_changed(self, val):
         self.scale_factor = float(val)
@@ -565,47 +735,104 @@ class SolidResultsViewer(QMainWindow):
         values, self._elem_weights = result_component_values(self.results, component)
         return values
 
-    def _render(self, component):
-        self._current_component = component
-        for item, _, _, _ in self._reinforcement_items:
-            if item in self.gl_view.items:
-                self.gl_view.removeItem(item)
-        self._reinforcement_items = []
-        for item in list(self.gl_view.items):
-            if isinstance(item, GLMeshItem):
-                if hasattr(self, '_cut_plane_item') and item is self._cut_plane_item:
+    def _contour_node_values(self, component, elements, node_count):
+        try:
+            self._elem_stress_arr = self._get_stress_array(component)
+        except (KeyError,ValueError,IndexError):
+            if len(self._history_steps) <= 1:
+                raise
+            self._elem_stress_arr = None
+            return None,0.,0.
+        node_values = element_to_node_stresses(
+            self._elem_stress_arr,node_count,[element["node_indices"] for element in elements],
+            integration_weights=self._elem_weights,
+            element_volumes=[float(record.get("volume",weights.sum()))
+                             for record,weights in zip(self.results,self._elem_weights)])
+        integration_values = np.concatenate(self._elem_stress_arr)
+        return node_values,float(integration_values.min()),float(integration_values.max())
+
+    def _surface_geometry(self, coords, show_translucent_band):
+        key = (bool(self.cut_enabled),self.cut_axis if self.cut_enabled else None,
+               self.cut_value if self.cut_enabled else None,bool(show_translucent_band))
+        if key in self._surface_geometry_cache:
+            return self._surface_geometry_cache[key]
+        vertex_nodes, face_elements = [], []
+        for elem_idx,element in enumerate(self.dm.elements):
+            indices = element["node_indices"]
+            tet_faces = tetrahedron_surface_triangles(len(indices))
+            if self.cut_enabled and not np.any(coords[indices,self.cut_axis] <= self.cut_value+1e-9):
+                continue
+            for face_number,face in enumerate(tet_faces):
+                if show_translucent_band and not self.cut_enabled:
+                    corner_face = self._corner_faces[face_number//4 if len(indices) == 10 else face_number]
+                    if self._surface_face_counts[tuple(sorted(indices[i] for i in corner_face))] != 1:
+                        continue
+                nodes = [indices[i] for i in face]
+                if self.cut_enabled and np.all(coords[nodes,self.cut_axis] > self.cut_value+1e-9):
                     continue
-                self.gl_view.removeItem(item)
+                vertex_nodes.extend(nodes)
+                face_elements.append(elem_idx)
+        vertex_nodes = np.asarray(vertex_nodes,dtype=int)
+        base = np.asarray(coords[vertex_nodes],dtype=np.float32).reshape(-1,3)
+        faces = np.arange(len(base),dtype=np.uint32).reshape(-1,3)
+        geometry = vertex_nodes,base,faces,np.asarray(face_elements,dtype=int)
+        self._surface_geometry_cache[key] = geometry
+        if len(self._surface_geometry_cache) > 4:
+            del self._surface_geometry_cache[next(iter(self._surface_geometry_cache))]
+        return geometry
+
+    def _render(self, component):
+        self._sync_colour_range_lock(component)
+        self._current_component = component
+        reuse_geometry = len(self._history_steps) > 1
+        if not reuse_geometry or not component.startswith("reinforcement_"):
+            for item, _, _, _ in self._reinforcement_items:
+                if item in self.gl_view.items:
+                    self.gl_view.removeItem(item)
+            self._reinforcement_items = []
+        if not reuse_geometry:
+            for item in list(self.gl_view.items):
+                if isinstance(item, GLMeshItem):
+                    if hasattr(self, '_cut_plane_item') and item is self._cut_plane_item:
+                        continue
+                    self.gl_view.removeItem(item)
 
         nodes    = self.dm.nodes
         elements = self.dm.elements
         n_nodes  = len(nodes)
 
-        coords = np.zeros((n_nodes, 3))
-        for node in nodes:
-            coords[node['idx']] = node['coords']
+        if reuse_geometry and self._base_node_coords is not None:
+            coords = self._base_node_coords
+        else:
+            coords = np.zeros((n_nodes, 3))
+            for node in nodes:
+                coords[node['idx']] = node['coords']
+            if reuse_geometry:
+                self._base_node_coords = coords
 
         reinforcement_component = component.startswith("reinforcement_")
         band_component = component == "band_normal_strain"
+        displacement_component = self._displacement_component(component)
         show_translucent_band = band_component or (component == "phase" and self._phase_values
                                                      and self.chk_phase_band.isChecked())
         is_preview_only = (len(self.results) == 0 and not reinforcement_component and not band_component)
+        missing_component = False
 
-        if is_preview_only or reinforcement_component or band_component:
+        if displacement_component:
+            node_values = self._displacement_values(component,self.U_full)
+            self._elem_stress_arr = [node_values[element["node_indices"]] for element in elements]
+            self._elem_weights = [np.ones(len(values)) for values in self._elem_stress_arr]
+            ip_min,ip_max = float(node_values.min()),float(node_values.max())
+            vmin,vmax = self._display_colour_range(component,ip_min,ip_max)
+            node_colors,_,_ = stress_to_colors(node_values,vmin=vmin,vmax=vmax)
+        elif is_preview_only or reinforcement_component or band_component:
             self._elem_stress_arr = None
             node_colors = np.full((n_nodes, 4), [0.55, 0.65, 0.72, 1.0], dtype=np.float32)
             vmin, vmax  = 0.0, 0.0
         else:
-            self._elem_stress_arr = self._get_stress_array(component)
-            node_idx_list = [el['node_indices'] for el in elements]
-            node_stress = element_to_node_stresses(
-                self._elem_stress_arr, n_nodes, node_idx_list,
-                integration_weights=self._elem_weights,
-                element_volumes=[float(r.get("volume", w.sum()))
-                                 for r, w in zip(self.results, self._elem_weights)])
-            integration_values = np.concatenate(self._elem_stress_arr)
-            vmin, vmax = float(integration_values.min()), float(integration_values.max())
-            ip_min, ip_max = vmin, vmax
+            node_stress,ip_min,ip_max = self._contour_node_values(component,elements,n_nodes)
+            missing_component = node_stress is None
+            vmin,vmax = ip_min,ip_max
             if component == "phase" and self._phase_values:
                 # Phase is an actual continuous nodal unknown, unlike local IP damage.
                 node_stress = phase_display_values(elements,self._phase_values,n_nodes)
@@ -613,11 +840,16 @@ class SolidResultsViewer(QMainWindow):
                 # Damage has an absolute physical scale. A uniformly damaged
                 # patch must not look blue simply because its minimum is one.
                 vmin, vmax = 0.0, 1.0
-            node_colors, _, _ = stress_to_colors(np.where(np.isfinite(node_stress),node_stress,0.), vmin=vmin, vmax=vmax)
+            vmin,vmax = self._display_colour_range(component,vmin,vmax)
+            if node_stress is None:
+                node_colors = np.full((n_nodes,4),[.55,.65,.72,1.],dtype=np.float32)
+            else:
+                node_colors, _, _ = stress_to_colors(np.where(np.isfinite(node_stress),node_stress,0.), vmin=vmin, vmax=vmax)
             if component == "phase" and self._phase_values:
                 node_colors[~np.isfinite(node_stress)] = [0.55,0.65,0.72,1.]
                                                                                  
-        self._node_coords_arr = coords.astype(np.float32)
+        if not reuse_geometry or self._node_coords_arr is None:
+            self._node_coords_arr = coords.astype(np.float32)
         if self.U_full is not None:
             disp = np.zeros((n_nodes, 3), dtype=np.float32)
             for node in nodes:
@@ -631,72 +863,74 @@ class SolidResultsViewer(QMainWindow):
             self.cut_value = float(self._model_max[self.cut_axis])
             self._cut_default_initialized = True
 
-        all_verts, all_colors, all_deltas = [], [], []
-        face_elem_mapping = []
-
-        for elem_idx, el in enumerate(elements):
-            ni = el['node_indices']
-            tet_faces = tetrahedron_surface_triangles(len(ni))
-
-            if self.cut_enabled:
-                ax = self.cut_axis
-                keep = any(coords[ni[fi]][ax] <= self.cut_value + 1e-9
-                           for f in tet_faces for fi in f)
-                if not keep:
-                    continue
-
-            for face_number,f in enumerate(tet_faces):
-                if show_translucent_band and not self.cut_enabled:
-                    corner_face = self._corner_faces[face_number//4 if len(ni) == 10 else face_number]
-                    if self._surface_face_counts[tuple(sorted(ni[i] for i in corner_face))] != 1:
-                        continue
+        if reuse_geometry:
+            vertex_nodes,self.base_verts,self.faces,self.face_to_elem = self._surface_geometry(coords,show_translucent_band)
+            self.colors = np.asarray(node_colors[vertex_nodes],dtype=np.float32).reshape(-1,4)
+            self.delta_verts = (self._node_disp_arr[vertex_nodes].copy() if self.U_full is not None
+                                else np.zeros_like(self.base_verts))
+        else:
+            all_verts, all_colors, all_deltas = [], [], []
+            face_elem_mapping = []
+            for elem_idx, el in enumerate(elements):
+                ni = el['node_indices']
+                tet_faces = tetrahedron_surface_triangles(len(ni))
                 if self.cut_enabled:
                     ax = self.cut_axis
-                    if all(coords[ni[fi]][ax] > self.cut_value + 1e-9 for fi in f):
+                    keep = any(coords[ni[fi]][ax] <= self.cut_value + 1e-9
+                               for f in tet_faces for fi in f)
+                    if not keep:
                         continue
-                for fi in f:
-                    n_idx = ni[fi]
-                    all_verts.append(coords[n_idx])
-                    all_colors.append(node_colors[n_idx])
-                    if self.U_full is not None:
-                        dx = self.U_full[n_idx*3]
-                        dy = self.U_full[n_idx*3 + 1]
-                        dz = self.U_full[n_idx*3 + 2]
-                        all_deltas.append([dx, dy, dz])
-
-                face_elem_mapping.append(elem_idx)
-
-        self.face_to_elem = np.array(face_elem_mapping, dtype=int)
-        self.base_verts = np.asarray(all_verts, dtype=np.float32).reshape(-1, 3)
-        self.colors = np.asarray(all_colors, dtype=np.float32).reshape(-1, 4)
-
-        if self.U_full is not None:
-            self.delta_verts = np.asarray(all_deltas, dtype=np.float32).reshape(-1, 3)
-        else:
-            self.delta_verts = np.zeros_like(self.base_verts)
-
+                for face_number,f in enumerate(tet_faces):
+                    if show_translucent_band and not self.cut_enabled:
+                        corner_face = self._corner_faces[face_number//4 if len(ni) == 10 else face_number]
+                        if self._surface_face_counts[tuple(sorted(ni[i] for i in corner_face))] != 1:
+                            continue
+                    if self.cut_enabled:
+                        ax = self.cut_axis
+                        if all(coords[ni[fi]][ax] > self.cut_value + 1e-9 for fi in f):
+                            continue
+                    for fi in f:
+                        n_idx = ni[fi]
+                        all_verts.append(coords[n_idx])
+                        all_colors.append(node_colors[n_idx])
+                        if self.U_full is not None:
+                            dx = self.U_full[n_idx*3]
+                            dy = self.U_full[n_idx*3+1]
+                            dz = self.U_full[n_idx*3+2]
+                            all_deltas.append([dx,dy,dz])
+                    face_elem_mapping.append(elem_idx)
+            self.face_to_elem = np.array(face_elem_mapping, dtype=int)
+            self.base_verts = np.asarray(all_verts, dtype=np.float32).reshape(-1, 3)
+            self.colors = np.asarray(all_colors, dtype=np.float32).reshape(-1, 4)
+            self.delta_verts = (np.asarray(all_deltas,dtype=np.float32).reshape(-1,3) if self.U_full is not None
+                                else np.zeros_like(self.base_verts))
+            self.faces = np.arange(len(self.base_verts),dtype=np.uint32).reshape(-1,3)
         self.current_verts = self.base_verts + self.delta_verts * self.scale_factor
-
-        n_tris     = len(self.base_verts) // 3
-        self.faces = np.arange(n_tris * 3, dtype=np.uint32).reshape(n_tris, 3)
 
         if show_translucent_band:
             self.colors[:,3] = .18
-        self.mesh_item = GLMeshItem(
-            vertexes=self.current_verts, faces=self.faces,
-            faceColors=None, vertexColors=self.colors,
-            smooth=True, drawEdges=not show_translucent_band,
-            edgeColor=(0.15, 0.15, 0.15, 0.6),
-        )
+        if reuse_geometry and hasattr(self,"mesh_item"):
+            self.mesh_item.setMeshData(vertexes=self.current_verts,faces=self.faces,
+                                      vertexColors=self.colors,drawEdges=not show_translucent_band)
+        else:
+            self.mesh_item = GLMeshItem(
+                vertexes=self.current_verts, faces=self.faces,
+                faceColors=None, vertexColors=self.colors,
+                smooth=True, drawEdges=not show_translucent_band,
+                edgeColor=(0.15, 0.15, 0.15, 0.6),
+            )
         self.mesh_item.setGLOptions('translucent' if show_translucent_band else 'opaque')
-        self.gl_view.addItem(self.mesh_item)
+        if self.mesh_item not in self.gl_view.items:
+            self.gl_view.addItem(self.mesh_item)
 
         self._update_highlight()
         if reinforcement_component:
             vmin, vmax = self._render_reinforcement(component)
+            ip_min,ip_max = self._current_reinforcement_range
         band_values = self._render_phase_band(component)
         if band_component:
-            vmin, vmax = (float(band_values.min()),float(band_values.max())) if len(band_values) else (0.,0.)
+            ip_min,ip_max = (float(band_values.min()),float(band_values.max())) if len(band_values) else (0.,0.)
+            vmin,vmax = self._display_colour_range(component,ip_min,ip_max)
         self._update_recovery_note()
 
         if not hasattr(self, '_camera_set') and len(self.base_verts):
@@ -717,19 +951,23 @@ class SolidResultsViewer(QMainWindow):
                 f"Nodes: {n_nodes}\nElems: {len(elements)}"
             )
         else:
-            self.colorbar.update_range(vmin, vmax, f"{component} ({component_unit(component)})")
-            if component not in ("tensile_damage", "compression_damage", "crack_indicator", "phase", "degradation"):
+            self.colorbar.update_range(vmin, vmax, f"{component} ({self._component_unit(component)})")
+            if not reuse_geometry and not self._absolute_colour_component(component):
                 ip_min, ip_max = vmin, vmax
             self.stats_label.setText(
-                f"IP Min: {ip_min:.3e}\nIP Max: {ip_max:.3e}\n\n"
+                f"{'Node' if displacement_component else 'IP'} Min: {ip_min:.3e}\n"
+                f"{'Node' if displacement_component else 'IP'} Max: {ip_max:.3e}\n\n"
                 f"Nodes: {n_nodes}\nElems: {len(elements)}"
             )
+            if missing_component:
+                self.stats_label.setText(f"{component}: not stored in this saved state\n"
+                                         f"Nodes: {n_nodes}\nElems: {len(elements)}")
             if component == "phase" and self._phase_values:
                 self.stats_label.setText(f"Corner phase Min: {min(self._phase_values.values()):.3e}\n"
                     f"Corner phase Max: {max(self._phase_values.values()):.3e}\n"
                     f"Nodes: {n_nodes}\nElems: {len(elements)}")
             elif band_component:
-                self.stats_label.setText(f"Band normal strain Min: {vmin:.3e}\nMax: {vmax:.3e}")
+                self.stats_label.setText(f"Band normal strain Min: {ip_min:.3e}\nMax: {ip_max:.3e}")
         if self._phase_values:
             self.stats_label.setText(self.stats_label.text()+f"\nBand iso phase: {self.phase_level.value():.2f}; "
                 f"{len(band_values)} contour triangles")
@@ -763,12 +1001,13 @@ class SolidResultsViewer(QMainWindow):
         self.recovery_note.setText(note)
 
     def _render_phase_band(self, component):
+        previous_item = self._phase_item
         self._phase_item = None
         if not self._phase_values or (not self.chk_phase_band.isChecked() and component != "band_normal_strain"):
+            if len(self._history_steps) > 1 and previous_item in self.gl_view.items:
+                self.gl_view.removeItem(previous_item)
             return np.array([])
-        elements = [dict(element,strain_measure=next((point.get("strain_measure", "infinitesimal")
-                    for point in record.get("integration_points", [])),"infinitesimal"))
-                    for element,record in zip(self.dm.elements,self.results)]
+        elements = self._phase_elements(self.results)
         base,displacement,owners,normal_strain = phase_isosurface(
             elements,self._phase_values,self.U_full,self.phase_level.value())
         triangles = base.reshape(-1,3,3)
@@ -781,17 +1020,27 @@ class SolidResultsViewer(QMainWindow):
         self._phase_owners,self._phase_normal_strain = owners,normal_strain
         self._phase_faces = np.arange(len(base),dtype=np.uint32).reshape(-1,3)
         if not len(base):
+            if len(self._history_steps) > 1 and previous_item in self.gl_view.items:
+                self.gl_view.removeItem(previous_item)
             return normal_strain
         if component == "band_normal_strain":
-            colors,_,_ = stress_to_colors(np.repeat(normal_strain,3))
+            bounds = self._display_colour_range(component,float(normal_strain.min()),float(normal_strain.max()))
+            colors,_,_ = stress_to_colors(np.repeat(normal_strain,3),vmin=bounds[0],vmax=bounds[1])
         else:
             colors=np.tile([.55,.55,.55,1.],(len(base),1))
             colors[np.repeat(normal_strain > 0,3)] = [1.,.15,.05,1.]
             colors[np.repeat(normal_strain < 0,3)] = [.05,.25,1.,1.]
         self._phase_colors = colors
-        self._phase_item = GLMeshItem(vertexes=base+displacement*self.scale_factor,
-            faces=self._phase_faces,vertexColors=colors,smooth=False,drawEdges=False)
-        self._phase_item.setGLOptions('opaque'); self.gl_view.addItem(self._phase_item)
+        if len(self._history_steps) > 1 and previous_item is not None:
+            self._phase_item = previous_item
+            self._phase_item.setMeshData(vertexes=base+displacement*self.scale_factor,
+                                        faces=self._phase_faces,vertexColors=colors)
+        else:
+            self._phase_item = GLMeshItem(vertexes=base+displacement*self.scale_factor,
+                faces=self._phase_faces,vertexColors=colors,smooth=False,drawEdges=False)
+        self._phase_item.setGLOptions('opaque')
+        if self._phase_item not in self.gl_view.items:
+            self.gl_view.addItem(self._phase_item)
         return normal_strain
 
     def _update_phase_geometry(self):
@@ -804,32 +1053,61 @@ class SolidResultsViewer(QMainWindow):
         field = "stress" if component == "reinforcement_stress" else "strain"
         vectors = [np.asarray([p[field] for p in bar["integration_points"]], dtype=float)
                    for bar in self.reinforcement_results]
-        all_values = np.concatenate(vectors)
-        vmin, vmax = float(all_values.min()), float(all_values.max())
+        all_values = np.concatenate(vectors) if vectors else np.array([])
+        self._current_reinforcement_range = ((float(all_values.min()),float(all_values.max()))
+                                            if len(all_values) else (0.,0.))
+        vmin,vmax = self._display_colour_range(component,*self._current_reinforcement_range)
         if self._reinforcement_geometry is None:
             hosts = {el["id"]: el for el in self.dm.elements}
             self._reinforcement_geometry = []
             for bar in self.reinforcement_results:
                 host = hosts[bar["host_element_id"]]
-                kin = Tet10Kinematics(host["coords"])
+                kin = Tet10Kinematics(host["coords"]) if len(self._history_steps) <= 1 else None
                 coordinates = np.asarray([bar["start"]] + [p["coordinates"] for p in
                     bar["integration_points"]] + [bar["end"]], dtype=float)
                 displacements = np.zeros_like(coordinates)
                 if self.U_full is not None:
                     indices = np.asarray(host["node_indices"])
                     host_u = np.asarray(self.U_full)[(indices[:, None]*3+np.arange(3)).ravel()].reshape(10,3)
-                    for q, position in enumerate(coordinates):
-                        natural = kin.natural_coordinates(position)
-                        N, _, _ = kin.evaluate(natural)
-                        displacements[q] = N @ host_u
+                    if len(self._history_steps) > 1:
+                        host_key = (host["id"],np.asarray(host["coords"]).dtype.str,
+                                    np.asarray(host["coords"]).tobytes())
+                        key = host_key+(coordinates.tobytes(),)
+                        interpolation = self._bar_interpolation_cache.get(key)
+                        if interpolation is None:
+                            kin = self._bar_host_kinematics.get(host_key)
+                            if kin is None:
+                                kin = Tet10Kinematics(host["coords"])
+                                self._bar_host_kinematics[host_key] = kin
+                            interpolation = np.vstack([kin.evaluate(kin.natural_coordinates(position))[0]
+                                                       for position in coordinates])
+                            self._bar_interpolation_cache[key] = interpolation
+                            if len(self._bar_interpolation_cache) > max(4,2*len(self.reinforcement_results)):
+                                del self._bar_interpolation_cache[next(iter(self._bar_interpolation_cache))]
+                        displacements = interpolation @ host_u
+                    else:
+                        for q, position in enumerate(coordinates):
+                            natural = kin.natural_coordinates(position)
+                            N, _, _ = kin.evaluate(natural)
+                            displacements[q] = N @ host_u
                 self._reinforcement_geometry.append((coordinates, displacements))
-        for values, (base, displacement) in zip(vectors, self._reinforcement_geometry):
+        previous_items = self._reinforcement_items
+        self._reinforcement_items = []
+        for number,(values, (base, displacement)) in enumerate(zip(vectors,self._reinforcement_geometry)):
             padded = np.r_[values[0], values, values[-1]]
             colors, _, _ = stress_to_colors(padded, vmin, vmax)
-            item = gl.GLLinePlotItem(pos=base+displacement*self.scale_factor,
-                                     color=colors, width=3, antialias=True, mode="line_strip")
-            self.gl_view.addItem(item)
+            if len(self._history_steps) > 1 and number < len(previous_items):
+                item = previous_items[number][0]
+                item.setData(pos=base+displacement*self.scale_factor,color=colors)
+            else:
+                item = gl.GLLinePlotItem(pos=base+displacement*self.scale_factor,
+                                         color=colors, width=3, antialias=True, mode="line_strip")
+            if item not in self.gl_view.items:
+                self.gl_view.addItem(item)
             self._reinforcement_items.append((item, base, displacement, colors))
+        for item,_,_,_ in previous_items[len(self._reinforcement_items):]:
+            if item in self.gl_view.items:
+                self.gl_view.removeItem(item)
         return vmin, vmax
 
     def _update_reinforcement_geometry(self):
@@ -1067,15 +1345,20 @@ class SolidResultsViewer(QMainWindow):
             f"ELEMENT #{el_data.get('id', hit_elem_idx+1)}\n"
             f"Type: Tetra\n"
             f"Nodes: {node_ids}\n"
-            f"\n{comp} (IP mean):\n  "
-            f"{np.average(s_val, weights=self._elem_weights[hit_elem_idx]):.4e} {component_unit(comp)}"
+            f"\n{comp} ({'nodal mean' if self._displacement_component(comp) else 'IP mean'}):\n  "
+            f"{np.average(s_val, weights=self._elem_weights[hit_elem_idx]):.4e} {self._component_unit(comp)}"
             f"{disp_str}"
         )
 
     def _update_highlight(self):
         """Draws the selected Tet element slightly scaled out so it's always visible."""
-        if hasattr(self, '_highlight_item') and self._highlight_item in self.gl_view.items:
+        reuse_geometry = len(self._history_steps) > 1
+        previous_item = self._highlight_item
+        if (self._highlight_item in self.gl_view.items and
+                (not reuse_geometry or self._selected_elem_idx is None)):
             self.gl_view.removeItem(self._highlight_item)
+            if reuse_geometry:
+                self._highlight_item = None
             
         if not hasattr(self, '_selected_elem_idx') or self._selected_elem_idx is None:
             return
@@ -1093,12 +1376,17 @@ class SolidResultsViewer(QMainWindow):
         faces = tetrahedron_surface_triangles(len(ni))
         colors = np.array([[1.0, 0.2, 0.8, 0.6]] * len(ni), dtype=np.float32)
         
-        self._highlight_item = GLMeshItem(
-            vertexes=pts, faces=faces, vertexColors=colors,
-            drawEdges=True, edgeColor=(1.0, 1.0, 0.0, 1.0), smooth=False
-        )
+        if reuse_geometry and previous_item is not None:
+            self._highlight_item = previous_item
+            self._highlight_item.setMeshData(vertexes=pts,faces=faces,vertexColors=colors)
+        else:
+            self._highlight_item = GLMeshItem(
+                vertexes=pts, faces=faces, vertexColors=colors,
+                drawEdges=True, edgeColor=(1.0, 1.0, 0.0, 1.0), smooth=False
+            )
         self._highlight_item.setGLOptions('translucent')
-        self.gl_view.addItem(self._highlight_item)
+        if self._highlight_item not in self.gl_view.items:
+            self.gl_view.addItem(self._highlight_item)
 
     def closeEvent(self, event):
         """

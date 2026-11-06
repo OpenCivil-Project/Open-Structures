@@ -3,7 +3,10 @@
 from contextlib import ExitStack
 from copy import deepcopy
 import importlib
+import importlib.util
 import os
+from pathlib import Path
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -64,6 +67,26 @@ def history(count=4, phase=False):
             displacements=(result.displacements*fraction).tolist(),
             element_results=records, reinforcement_results=bars))
     return dm, result, steps
+
+
+def native_history(identifier=1, display_identifier=1):
+    from core.solver.solid_elements.materials import LinearElastic3D
+    from core.solver.solid_elements.nonlinear_element import NonlinearTet10
+    from core.solver.solid_elements.result_snapshots import DeferredList, SnapshotStep, element_snapshots
+    dm, _ = fixture()
+    dm.elements[0]["id"] = display_identifier
+    element = NonlinearTet10(dm.elements[0]["coords"], LinearElastic3D(30e9, .2), "four")
+    snapshots, deferred, displacement_arrays = [], [], []
+    for index in range(4):
+        displacement = (dm.elements[0]["coords"]*.0001*(index+1)).ravel()
+        element.commit(element.evaluate_trial(displacement))
+        records = element_snapshots([element], [identifier])
+        vector = DeferredList(displacement)
+        deferred.append(records)
+        displacement_arrays.append(vector)
+        snapshots.append(SnapshotStep(load_factor=(index+1)/4,
+            displacements=vector, element_results=records))
+    return dm, snapshots, deferred, displacement_arrays
 
 
 class OffscreenViewerTestCase(unittest.TestCase):
@@ -354,6 +377,361 @@ class StepControlsTests(OffscreenViewerTestCase):
         self.assertTrue(viewer._playback_timer.isActive())
         viewer.close()
         self.assertFalse(viewer._playback_timer.isActive())
+
+
+class StepRangeGeometryTests(OffscreenViewerTestCase):
+    def test_locked_ip_range_is_global_cached_and_keeps_current_step_stats(self):
+        viewer = self.viewer()
+        viewer.combo.setCurrentText("sxx")
+        self.assertFalse(viewer.colour_range_lock.isChecked())
+        self.assertEqual((viewer.colorbar.vmin, viewer.colorbar.vmax), (40., 80.))
+        with patch.object(self.module, "result_component_values", wraps=self.module.result_component_values) as extract:
+            viewer.colour_range_lock.setChecked(True)
+            self.assertEqual((viewer.colorbar.vmin, viewer.colorbar.vmax), (10., 80.))
+            calls = extract.call_count
+            self.assertEqual(viewer._global_component_range("sxx"), (10., 80.))
+            self.assertEqual(viewer._global_component_range("sxx"), (10., 80.))
+            self.assertEqual(extract.call_count, calls)
+            viewer.step_slider.setValue(0)
+            self.assertLessEqual(extract.call_count, calls+1)
+            self.assertEqual((viewer.colorbar.vmin, viewer.colorbar.vmax), (10., 80.))
+            self.assertIn("IP Min: 1.000e+01", viewer.stats_label.text())
+            self.assertIn("IP Max: 2.000e+01", viewer.stats_label.text())
+            expected, _, _ = self.module.stress_to_colors([50./3], vmin=10., vmax=80.)
+            assert_allclose(viewer.colors, np.tile(expected[0], (len(viewer.colors), 1)), atol=1e-7)
+            viewer.colour_range_lock.setChecked(False)
+            self.assertEqual((viewer.colorbar.vmin, viewer.colorbar.vmax), (10., 20.))
+            viewer.combo.setCurrentText("exx")
+            self.assertFalse(viewer.colour_range_lock.isChecked())
+            viewer.colour_range_lock.setChecked(True)
+            assert_allclose([viewer.colorbar.vmin, viewer.colorbar.vmax], [.001, .004])
+            viewer.combo.setCurrentText("sxx")
+            self.assertFalse(viewer.colour_range_lock.isChecked())
+            viewer.colour_range_lock.setChecked(True)
+            calls = extract.call_count
+            viewer._global_component_range("sxx")
+            self.assertEqual(extract.call_count, calls)
+
+    def test_absolute_fields_default_on_stress_off_and_single_state_has_no_lock(self):
+        viewer = self.viewer(phase=True)
+        self.assertFalse(viewer.colour_range_lock.isChecked())
+        for component in ("tensile_damage", "compression_damage", "crack_indicator", "phase", "degradation"):
+            with self.subTest(component=component):
+                viewer.combo.setCurrentText(component)
+                self.assertTrue(viewer.colour_range_lock.isChecked())
+                self.assertEqual((viewer.colorbar.vmin, viewer.colorbar.vmax), (0., 1.))
+        viewer.combo.setCurrentText("phase")
+        viewer.colour_range_lock.setChecked(False)
+        viewer.step_slider.setValue(0)
+        self.assertEqual((viewer.colorbar.vmin, viewer.colorbar.vmax), (0., 1.))
+        viewer.combo.setCurrentText("sxx")
+        self.assertFalse(viewer.colour_range_lock.isChecked())
+        viewer.combo.setCurrentText("phase")
+        self.assertFalse(viewer.colour_range_lock.isChecked())
+        for steps in ([], history(1)[2]):
+            single = self.viewer(steps=steps)
+            self.assertIsNone(single.colour_range_lock)
+
+    def test_displacement_components_are_multistep_only_and_use_metres_and_global_range(self):
+        viewer = self.viewer()
+        available = [viewer.combo.itemText(index) for index in range(viewer.combo.count())]
+        for component in ("ux", "uy", "uz", "displacement_magnitude"):
+            self.assertIn(component, available)
+            viewer.combo.setCurrentText(component)
+            self.assertIn("(m)", viewer.colorbar.label)
+            self.assertFalse(viewer.colour_range_lock.isChecked())
+        viewer.combo.setCurrentText("ux")
+        viewer.step_slider.setValue(0)
+        assert_allclose([viewer.colorbar.vmin, viewer.colorbar.vmax], [0., .0025])
+        viewer.colour_range_lock.setChecked(True)
+        assert_allclose([viewer.colorbar.vmin, viewer.colorbar.vmax], [0., .01])
+        viewer.slider.setValue(5)
+        viewer.step_slider.setValue(3)
+        assert_allclose([viewer.colorbar.vmin, viewer.colorbar.vmax], [0., .01])
+        assert_allclose(viewer.current_verts, viewer.base_verts+viewer.delta_verts*5)
+        for steps in ([], history(1)[2]):
+            single = self.viewer(steps=steps)
+            components = [single.combo.itemText(index) for index in range(single.combo.count())]
+            self.assertNotIn("ux", components)
+            self.assertNotIn("displacement_magnitude", components)
+
+    def test_scrubbing_reuses_surface_geometry_and_existing_mesh_item(self):
+        viewer = self.viewer()
+        viewer.combo.setCurrentText("sxx")
+        viewer.slider.setValue(3)
+        mesh, base, faces = viewer.mesh_item, viewer.base_verts, viewer.faces
+        before_positions, before_colors = viewer.current_verts.copy(), viewer.colors.copy()
+        added, removed = viewer.gl_view.added, viewer.gl_view.removed
+        instances = len(FakeMeshItem.instances)
+        with patch.object(self.module, "tetrahedron_surface_triangles", wraps=self.module.tetrahedron_surface_triangles) as triangles:
+            viewer.step_slider.setValue(0)
+            self.assertEqual(triangles.call_count, 0)
+            self.assertIs(viewer.mesh_item, mesh)
+            self.assertIs(viewer.base_verts, base)
+            self.assertIs(viewer.faces, faces)
+            self.assertEqual((viewer.gl_view.added, viewer.gl_view.removed), (added, removed))
+            self.assertEqual(len(FakeMeshItem.instances), instances)
+            self.assertFalse(np.allclose(viewer.current_verts, before_positions))
+            self.assertGreater(mesh.updates, 0)
+            viewer.combo.setCurrentText("tensile_damage")
+            self.assertIs(viewer.mesh_item, mesh)
+            self.assertIs(viewer.base_verts, base)
+            self.assertEqual(triangles.call_count, 0)
+            self.assertFalse(np.allclose(viewer.colors, before_colors))
+        viewer.cut_enabled, viewer.cut_axis, viewer.cut_value = True, 1, .25
+        viewer._render(viewer.combo.currentText())
+        cut_base, cut_faces = viewer.base_verts, viewer.faces
+        viewer.step_slider.setValue(1)
+        self.assertIs(viewer.mesh_item, mesh)
+        self.assertIs(viewer.base_verts, cut_base)
+        self.assertIs(viewer.faces, cut_faces)
+
+    def test_rebar_items_and_static_interpolation_are_reused_while_state_changes(self):
+        viewer = self.viewer()
+        viewer.slider.setValue(4)
+        with patch.object(self.module, "Tet10Kinematics", wraps=self.module.Tet10Kinematics) as kinematics:
+            viewer.combo.setCurrentText("reinforcement_stress")
+            self.assertEqual(kinematics.call_count, 1)
+            item, base, displacement, _ = viewer._reinforcement_items[0]
+            original_geometry = viewer._reinforcement_geometry
+            viewer.colour_range_lock.setChecked(True)
+            self.assertEqual((viewer.colorbar.vmin, viewer.colorbar.vmax), (100., 800.))
+            viewer.step_slider.setValue(0)
+            self.assertEqual(kinematics.call_count, 1)
+            self.assertIsNot(viewer._reinforcement_geometry, original_geometry)
+            self.assertIs(viewer._reinforcement_items[0][0], item)
+            new_item, new_base, new_displacement, colors = viewer._reinforcement_items[0]
+            assert_allclose(new_base, base)
+            assert_allclose(new_displacement, displacement/4, atol=1e-12)
+            assert_allclose(new_item.pos, new_base+new_displacement*4, atol=1e-12)
+            self.assertEqual((viewer.colorbar.vmin, viewer.colorbar.vmax), (100., 800.))
+            viewer.combo.setCurrentText("reinforcement_strain")
+            self.assertIs(viewer._reinforcement_items[0][0], item)
+            self.assertEqual(kinematics.call_count, 1)
+            assert_allclose([viewer.colorbar.vmin, viewer.colorbar.vmax], [.0005, .001])
+
+    def test_phase_band_item_is_reused_and_extension_compression_colours_are_unchanged(self):
+        _, _, snapshots = history(2, phase=True)
+        snapshots[1]["displacements"] = (-np.asarray(snapshots[0]["displacements"])).tolist()
+        viewer = self.viewer(phase=True, steps=snapshots)
+        viewer.combo.setCurrentText("phase")
+        mesh, band = viewer.mesh_item, viewer._phase_item
+        corner_phase = dict(viewer._phase_values)
+        assert_allclose(viewer._phase_normal_strain, [-.01], atol=1e-14)
+        assert_allclose(viewer._phase_colors, np.tile([.05, .25, 1., 1.], (3, 1)))
+        viewer.step_slider.setValue(0)
+        self.assertIs(viewer.mesh_item, mesh)
+        self.assertIs(viewer._phase_item, band)
+        self.assertEqual(viewer._phase_values, corner_phase)
+        assert_allclose(viewer._phase_normal_strain, [.01], atol=1e-14)
+        assert_allclose(viewer._phase_colors, np.tile([1., .15, .05, 1.], (3, 1)))
+        self.assertEqual((viewer.colorbar.vmin, viewer.colorbar.vmax), (0., 1.))
+
+    def test_band_global_range_cache_includes_iso_threshold(self):
+        from core.solver.solid_elements.phase_field_visualization import corner_phase_values, phase_isosurface
+        dm, _, snapshots = history(2, phase=True)
+        for index, step in enumerate(snapshots):
+            displacement = np.asarray(step["displacements"]).copy()
+            displacement[4*3] += .01*(index+1)
+            step["displacements"] = displacement.tolist()
+        viewer = self.viewer(phase=True, steps=snapshots)
+        viewer.combo.setCurrentText("band_normal_strain")
+        viewer.colour_range_lock.setChecked(True)
+        ranges = []
+        for level in (.25, .75):
+            viewer.phase_level.setValue(level)
+            all_values = np.concatenate([phase_isosurface(dm.elements,
+                corner_phase_values(dm.elements, step["element_results"]),
+                step["displacements"], level)[3] for step in snapshots])
+            expected = (float(all_values.min()), float(all_values.max()))
+            assert_allclose([viewer.colorbar.vmin, viewer.colorbar.vmax], expected, atol=1e-14)
+            with patch.object(self.module, "phase_isosurface", wraps=self.module.phase_isosurface) as band:
+                viewer._global_component_range("band_normal_strain")
+                viewer._global_component_range("band_normal_strain")
+                self.assertEqual(band.call_count, 0)
+            ranges.append(expected)
+        self.assertFalse(np.allclose(ranges[0], ranges[1]))
+
+    def test_native_deferred_snapshots_format_only_selected_states(self):
+        from core.solver.solid_elements import trial_response
+        dm, snapshots, deferred, displacement_arrays = native_history()
+        self.assertTrue(all(value.value is None for value in deferred))
+        with patch.object(trial_response, "_build_points", wraps=trial_response._build_points) as format_points:
+            viewer = self.module.SolidResultsViewer(dm, [], steps=snapshots)
+            self.addCleanup(viewer.close)
+            self.assertEqual(format_points.call_count, 1)
+            self.assertEqual([value.value is not None for value in deferred], [False, False, False, True])
+            viewer.step_slider.setValue(0)
+            self.assertEqual(format_points.call_count, 2)
+            viewer.step_slider.setValue(0)
+            self.assertEqual(format_points.call_count, 2)
+            viewer.combo.setCurrentText("sxx")
+            viewer.colour_range_lock.setChecked(True)
+            assert_allclose([viewer.colorbar.vmin, viewer.colorbar.vmax], [5e6, 20e6])
+            self.assertEqual(format_points.call_count, 2)
+            self.assertEqual([value.value is not None for value in deferred], [True, False, False, True])
+            viewer.combo.setCurrentText("ux")
+            viewer.colour_range_lock.setChecked(True)
+            assert_allclose([viewer.colorbar.vmin, viewer.colorbar.vmax], [0., .0004])
+            self.assertEqual(format_points.call_count, 2)
+            self.assertEqual([value.value is not None for value in deferred], [True, False, False, True])
+            self.assertIsNone(displacement_arrays[1].value)
+            self.assertIsNone(displacement_arrays[2].value)
+
+    def test_native_identifier_validation_matches_original_record_ids(self):
+        from core.solver.solid_elements.nonlinear_element import NonlinearTet10
+        for identifier, displayed in ((1, 1), ("1", 1), (1.2, 1), ("1", "1")):
+            with self.subTest(identifier=identifier, displayed=displayed):
+                dm, snapshots, deferred, _ = native_history(identifier, displayed)
+                _, view, source_id, response = deferred[0].entries[0]
+                expected_id = NonlinearTet10.result_record(view, source_id, response)["id"]
+                if expected_id == displayed:
+                    viewer = self.module.SolidResultsViewer(dm, [], steps=snapshots)
+                    self.addCleanup(viewer.close)
+                    self.assertEqual(viewer.results[0]["id"], expected_id)
+                else:
+                    with self.assertRaisesRegex(ValueError, "element IDs/order"):
+                        self.module.SolidResultsViewer(dm, [], steps=snapshots)
+
+    def test_native_global_range_respects_already_cached_point_records(self):
+        from core.solver.solid_elements.nonlinear_element import NonlinearTet10
+        dm, snapshots, deferred, _ = native_history()
+        _, view, identifier, response = deferred[1].entries[0]
+        for point in response.integration_points:
+            point["stress"][0] = 100e6
+        canonical = NonlinearTet10.result_record(view, identifier, response)
+        self.assertEqual(max(point[0] for point in canonical["stress"]), 100e6)
+        viewer = self.module.SolidResultsViewer(dm, [], steps=snapshots)
+        self.addCleanup(viewer.close)
+        viewer.combo.setCurrentText("sxx")
+        viewer.colour_range_lock.setChecked(True)
+        assert_allclose([viewer.colorbar.vmin, viewer.colorbar.vmax], [5e6, 100e6])
+        viewer.step_slider.setValue(1)
+        self.assertIn("IP Min: 1.000e+08", viewer.stats_label.text())
+        self.assertIn("IP Max: 1.000e+08", viewer.stats_label.text())
+
+    def test_selected_component_missing_in_earlier_state_is_retained_and_marked(self):
+        for component, values in (("tensile_damage", [.25, .75]), ("tensile_energy", [2., 4.])):
+            with self.subTest(component=component):
+                _, _, snapshots = history(2)
+                for point in snapshots[0]["element_results"][0]["integration_points"]:
+                    point.pop(component, None)
+                for point, value in zip(snapshots[1]["element_results"][0]["integration_points"], values):
+                    point[component] = value
+                viewer = self.viewer(steps=snapshots)
+                viewer.combo.setCurrentText(component)
+                viewer._selected_elem_idx = 0
+                viewer.colour_range_lock.setChecked(component == "tensile_energy")
+                viewer.step_slider.setValue(0)
+                self.assertEqual(viewer.combo.currentText(), component)
+                self.assertEqual(viewer._active_step_index, 0)
+                self.assertEqual(viewer._selected_elem_idx, 0)
+                assert_allclose(viewer.U_full, snapshots[0]["displacements"])
+                self.assertIn("not stored", viewer.stats_label.text())
+                self.assertNotIn("IP Min: 0.000e+00", viewer.stats_label.text())
+                self.assertIsNone(viewer._elem_stress_arr)
+                assert_allclose(viewer.colors, np.tile([.55, .65, .72, 1.], (len(viewer.colors), 1)), atol=1e-7)
+                self.assertEqual(viewer._global_component_range(component), (min(values), max(values)))
+                if component == "tensile_damage":
+                    self.assertEqual((viewer.colorbar.vmin, viewer.colorbar.vmax), (0., 1.))
+
+    def test_component_stored_only_in_earlier_state_becomes_selectable_on_visit(self):
+        _, _, snapshots = history(2)
+        for point, value in zip(snapshots[0]["element_results"][0]["integration_points"], (3., 5.)):
+            point["tensile_energy"] = value
+        for point in snapshots[1]["element_results"][0]["integration_points"]:
+            point.pop("tensile_energy", None)
+        viewer = self.viewer(steps=snapshots)
+        self.assertNotIn("tensile_energy", [viewer.combo.itemText(index) for index in range(viewer.combo.count())])
+        viewer.step_slider.setValue(0)
+        self.assertIn("tensile_energy", [viewer.combo.itemText(index) for index in range(viewer.combo.count())])
+        viewer.combo.setCurrentText("tensile_energy")
+        self.assertEqual((viewer.colorbar.vmin, viewer.colorbar.vmax), (3., 5.))
+        assert_allclose(viewer._elem_stress_arr[0], [3., 5.])
+        viewer.step_slider.setValue(1)
+        self.assertEqual(viewer.combo.currentText(), "tensile_energy")
+        self.assertIn("not stored", viewer.stats_label.text())
+        viewer.step_slider.setValue(0)
+        self.assertEqual(viewer.combo.currentText(), "tensile_energy")
+        self.assertEqual((viewer.colorbar.vmin, viewer.colorbar.vmax), (3., 5.))
+
+    def test_new_colour_and_speed_controls_keep_native_keys(self):
+        viewer = self.viewer()
+        viewer.combo.setCurrentText("sxx")
+        viewer.show()
+        viewer.activateWindow()
+        viewer.colour_range_lock.setFocus()
+        self.application.processEvents()
+        self.QTest.keyClick(viewer.colour_range_lock, self.Qt.Key.Key_Space)
+        self.assertTrue(viewer.colour_range_lock.isChecked())
+        self.assertFalse(viewer._playback_timer.isActive())
+        viewer.playback_speed_combo.setFocus()
+        self.QTest.keyClick(viewer.playback_speed_combo, self.Qt.Key.Key_Down)
+        self.assertEqual(viewer.playback_speed_combo.currentText(), "2x")
+        self.assertEqual(viewer._active_step_index, 3)
+
+    def test_standalone_import_fallback_constructs_step_controls(self):
+        original_path = list(sys.path)
+        source = Path(self.module.__file__)
+        spec = importlib.util.spec_from_file_location("_standalone_solid_playback_viewer", source)
+        module = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(module)
+            self.assertEqual(module.__package__, "")
+            dm, result, snapshots = history()
+            with patch.object(module, "GLMeshItem", FakeMeshItem):
+                viewer = module.SolidResultsViewer(dm, result.element_results,
+                    U_full=result.displacements, steps=snapshots)
+                try:
+                    self.assertEqual((viewer.step_slider.minimum(), viewer.step_slider.maximum()), (0, 3))
+                    viewer.step_slider.setValue(0)
+                    self.assertEqual(viewer.step_combo.currentIndex(), 0)
+                    viewer.combo.setCurrentText("sxx")
+                    viewer.colour_range_lock.setChecked(True)
+                    self.assertEqual((viewer.colorbar.vmin, viewer.colorbar.vmax), (10., 80.))
+                finally:
+                    viewer.close()
+        finally:
+            sys.path[:] = original_path
+
+
+class StepLayoutTests(OffscreenViewerTestCase):
+    def test_multi_step_controls_fit_the_sidebar_viewport_with_long_labels(self):
+        from PyQt6.QtCore import QPoint
+        for phase in (False, True):
+            with self.subTest(phase=phase):
+                _, _, snapshots = history(3, phase=phase)
+                for index, step in enumerate(snapshots):
+                    step.update(case_name="VERY_LONG_CHAINED_DISPLACEMENT_CONTROL_CASE_WITH_REVERSAL_"+str(index),
+                        path_factor=(index+1)/3, load_multiplier=-1.23456789*(index+1),
+                        **{"lambda": -.987654321*(index+1)}, control_displacement=-.003456789*(index+1))
+                viewer = self.viewer(phase=phase, steps=snapshots)
+                viewer.show()
+                self.application.processEvents()
+                viewport = viewer.sidebar.parentWidget()
+                self.assertLessEqual(viewer.sidebar.width(), viewport.width())
+                self.assertLessEqual(viewport.width(), 200)
+                for control in (viewer.step_slider, viewer.step_label, viewer.previous_step_button,
+                                viewer.next_step_button, viewer.play_button, viewer.playback_speed_combo,
+                                viewer.colour_range_lock, viewer.step_combo, viewer.combo):
+                    left = control.mapTo(viewport, QPoint(0, 0)).x()
+                    self.assertGreaterEqual(left, 0)
+                    self.assertLessEqual(left+control.width(), viewport.width(), type(control).__name__)
+
+    def test_single_state_combo_sizing_and_phase_text_keep_existing_defaults(self):
+        from PyQt6.QtWidgets import QComboBox
+        default_combo = QComboBox()
+        self.addCleanup(default_combo.close)
+        snapshots = history(1, phase=True)[2]
+        snapshots[0].update(case_name="A_LONG_SINGLE_STATE_CASE_NAME", path_factor=.7,
+                            **{"lambda": 1.23456789}, load_multiplier=.9)
+        viewer = self.viewer(phase=True, steps=snapshots)
+        for combo in (viewer.step_combo, viewer.combo):
+            self.assertEqual(combo.sizeAdjustPolicy(), default_combo.sizeAdjustPolicy())
+            self.assertEqual(combo.minimumContentsLength(), default_combo.minimumContentsLength())
+            self.assertEqual(combo.sizePolicy().horizontalPolicy(), default_combo.sizePolicy().horizontalPolicy())
+        self.assertEqual(viewer.chk_phase_band.text(), "Show regularized fracture band")
+        self.assertIsNone(viewer.step_controls)
 
 
 if __name__ == "__main__":
