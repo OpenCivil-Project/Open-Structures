@@ -26,12 +26,11 @@ EXAMPLE = (Path(__file__).resolve().parents[1] / "validation" /
 class NativeRcTensionExampleTests(unittest.TestCase):
     def test_native_file_runs_without_meshing_and_matches_analytical_work(self):
         # The same example must parse through the desktop's ordinary model
-        # loader as well as the solid runner. Supply its production legacy
-        # import alias only within this check; no frame analysis is run.
+        # loader as well as the solid runner, without a solver-path import
+        # alias supplied by another module or application startup.
         from core.model import StructuralModel
-        from core.solver.linear_static import element_library
         desktop_model = StructuralModel()
-        with patch.dict("sys.modules", {"element_library": element_library}):
+        with patch.dict("sys.modules", {"element_library": None}):
             with contextlib.redirect_stdout(io.StringIO()):
                 desktop_model.load_from_file(str(EXAMPLE))
         self.assertEqual(len(desktop_model.nodes), 27)

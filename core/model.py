@@ -1697,7 +1697,7 @@ class StructuralModel:
         (tendon_geometry_dialog.py's save path) so self.loads stays in sync.
         """
         from core.prestress.tendon_evaluator import TendonEvaluator
-        from element_library import get_rotation_matrix
+        from core.solver.linear_static.element_library import get_rotation_matrix
         import math
         import numpy as np
 
