@@ -13,10 +13,13 @@ import numpy as np
 
 from .materials import (ConcreteDamage3D, J2Steel3D, LinearElastic3D,
                         UniaxialElastic, UniaxialSteel, _BATCH_ORIGINAL_METHODS)
+from .viscous_concrete import (ViscoConcreteDamage3D, _VISCO_ORIGINAL_METHODS,
+                               pack_viscous_states)
 
 
 def builtin_batch_material(material):
-    methods = _BATCH_ORIGINAL_METHODS.get(type(material))
+    methods = (_VISCO_ORIGINAL_METHODS if type(material) is ViscoConcreteDamage3D
+               else _BATCH_ORIGINAL_METHODS.get(type(material)))
     return methods is not None and all(
         getattr(getattr(material, name), "__func__", None) is original
         for name, original in methods.items())
@@ -98,6 +101,10 @@ def _field(fields, key, count, default, shape=()):
 
 def pack_states(material, states, count=None):
     """Convert committed dictionaries at boundaries; do not mutate the input."""
+    if type(material) is ViscoConcreteDamage3D:
+        if count is None:
+            count = len(next(iter(states.values()))) if isinstance(states,Mapping) else len(states)
+        return pack_viscous_states(material,states,count)
     if isinstance(states, Mapping):
         if count is None:
             count = len(next(iter(states.values())))
@@ -346,6 +353,8 @@ def integrate_batch(material, strains, committed_states=None, characteristic_len
     if (not builtin_batch_material(material) or not np.all(np.isfinite(e))
             or e.size and np.max(np.abs(e)) > 1e40):
         return _scalar_batch(material,e,committed_states,characteristic_length)
+    if type(material) is ViscoConcreteDamage3D:
+        return material.integrate_batch(e,committed_states,characteristic_length)
     try:
         old = pack_states(material,committed_states,len(e))
     except (ValueError,TypeError,AttributeError,IndexError,OverflowError):

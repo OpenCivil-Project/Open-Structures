@@ -11,10 +11,11 @@ import numpy as np
 
 from .materials import (ConcreteDamage3D, J2Steel3D, LinearElastic3D,
                         UniaxialElastic, UniaxialSteel)
+from .viscous_concrete import ViscoConcreteDamage3D, VISCOUS_STATE_KEYS
 
 
 _BUILTIN_METHODS = {kind: kind.integrate for kind in (
-    LinearElastic3D, J2Steel3D, ConcreteDamage3D)}
+    LinearElastic3D, J2Steel3D, ConcreteDamage3D, ViscoConcreteDamage3D)}
 _BUILTIN_METHODS.update({kind: kind.integrate_scalar for kind in (
     UniaxialElastic, UniaxialSteel)})
 
@@ -22,7 +23,7 @@ _BUILTIN_METHODS.update({kind: kind.integrate_scalar for kind in (
 def builtin_material(material, scalar=False):
     """Allow direct read-only integration only for the unmodified built-ins."""
     accepted = (UniaxialElastic, UniaxialSteel) if scalar else (
-        LinearElastic3D, J2Steel3D, ConcreteDamage3D)
+        LinearElastic3D, J2Steel3D, ConcreteDamage3D, ViscoConcreteDamage3D)
     kind = type(material)
     method = "integrate_scalar" if scalar else "integrate"
     return (kind in accepted and getattr(getattr(material, method), "__func__", None)
@@ -36,7 +37,9 @@ def _plain_number(value):
 
 def plain_histories(material, states):
     """Custom state objects retain the scalar deepcopy/validation contract."""
-    if type(material) is ConcreteDamage3D:
+    if type(material) is ViscoConcreteDamage3D:
+        keys = VISCOUS_STATE_KEYS
+    elif type(material) is ConcreteDamage3D:
         keys = {"kappa_t", "kappa_c", "tensile_damage", "compression_damage",
                 "characteristic_length"}
     elif type(material) in (J2Steel3D, UniaxialSteel):
@@ -137,6 +140,47 @@ def _build_points(data):
     return points
 
 
+def _snapshot_states_match(states, source):
+    """Compact only unchanged array-backed states; preserve all other copies."""
+    from .material_batch import MaterialPointData
+    if (type(source) is not MaterialPointData or type(states) is not list
+            or set(vars(source)) != {'state', 'outputs', '_count'}
+            or type(source.state) is not dict or type(source._count) is not int
+            or len(states) != source._count
+            or any(type(key) is not str for key in source.state)):
+        return False
+    try:
+        for index, actual in enumerate(states):
+            expected = source.point_state(index)
+            if type(actual) is not dict or list(actual) != list(expected):
+                return False
+            for key, value in actual.items():
+                reference = expected[key]
+                if type(value) is not type(reference):
+                    return False
+                if type(value) is float:
+                    if value != value or reference != reference or value.hex() != reference.hex():
+                        return False
+                elif type(value) in (int, bool):
+                    if value != reference:
+                        return False
+                elif type(value) is np.ndarray:
+                    if (value.dtype.kind not in 'fiub' or value.dtype != reference.dtype
+                            or value.dtype.metadata is not None or reference.dtype.metadata is not None
+                            or value.shape != reference.shape or not value.flags.c_contiguous
+                            or not reference.flags.c_contiguous
+                            or value.flags.writeable != reference.flags.writeable
+                            or value.tobytes() != reference.tobytes()):
+                        return False
+                else:
+                    return False
+    except Exception:
+        # This is an optional retention optimization. Custom conversion
+        # failures must keep the original deepcopy path and its behavior.
+        return False
+    return True
+
+
 class DeferredIntegrationPoints:
     """Mixin preserving response fields while deferring record construction."""
     def __init__(self, stiffness, internal_force, trial_states, record_data):
@@ -173,8 +217,15 @@ class DeferredIntegrationPoints:
         snapshot = type(self).__new__(type(self))
         snapshot.stiffness = None
         snapshot.internal_force = None
+        trial_states = self._trial_states
+        if (type(self._record_data) is dict
+                and self._state_source is self._record_data.get('record_states')
+                and _snapshot_states_match(trial_states, self._state_source)):
+            # The existing getter recreates equal private state dictionaries.
+            # Mutated/custom states keep their independent deepcopy below.
+            trial_states = None
         (snapshot._trial_states, snapshot._state_source, snapshot._record_data,
          snapshot._integration_points) = deepcopy((
-             self._trial_states, self._state_source, self._record_data,
+             trial_states, self._state_source, self._record_data,
              self._integration_points))
         return snapshot

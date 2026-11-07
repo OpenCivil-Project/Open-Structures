@@ -1,0 +1,900 @@
+{
+  "scope": "Incremental assembly speed over existing batching, not full-run or prior batching speedup.",
+  "material_workload": "Assembly-only benchmark helper used concrete_damage ft=3MPa, fc=30MPa, Gf=100N/m, Gc=15000N/m with original geometry/E/nu/loads/rebar. Actual editable-beam acceptance uses saved fy as fc=28MPa. Source hash alone does not assert identical concrete input parameters.",
+  "python": "3.12.8 (tags/v3.12.8:2dc476b, Dec  3 2024, 19:30:04) [MSC v.1942 64 bit (AMD64)]",
+  "numpy": "1.26.4",
+  "scipy": "1.17.0",
+  "mesh": {
+    "elements": 4018,
+    "nodes": 7906,
+    "source_sha256": "f2b5c08ce0d723b2943d6a7b1115817d9c5f1860d26a58fd511aeca3f4b08c9d",
+    "mesh_size_m": 0.15
+  },
+  "paired_real_assembly": {
+    "small_four": {
+      "relative_norm_differences": {
+        "stiffness": 0.0,
+        "force": 0.0
+      },
+      "pairs": [
+        {
+          "order": [
+            "serial",
+            "jit"
+          ],
+          "samples_seconds": {
+            "serial": 5.778373000008287,
+            "jit": 3.546717700010049
+          },
+          "incremental_speedup": 1.6292170645529287
+        },
+        {
+          "order": [
+            "jit",
+            "serial"
+          ],
+          "samples_seconds": {
+            "jit": 2.5851382999971975,
+            "serial": 2.337058499993873
+          },
+          "incremental_speedup": 0.9040361593019632
+        },
+        {
+          "order": [
+            "serial",
+            "jit"
+          ],
+          "samples_seconds": {
+            "serial": 1.9924748000048567,
+            "jit": 1.2401509000046644
+          },
+          "incremental_speedup": 1.6066389985261975
+        },
+        {
+          "order": [
+            "jit",
+            "serial"
+          ],
+          "samples_seconds": {
+            "jit": 1.1797005999978865,
+            "serial": 1.2464020999905188
+          },
+          "incremental_speedup": 1.0565410410003622
+        },
+        {
+          "order": [
+            "serial",
+            "jit"
+          ],
+          "samples_seconds": {
+            "serial": 1.299592900002608,
+            "jit": 1.130540199999814
+          },
+          "incremental_speedup": 1.1495326747362207
+        }
+      ],
+      "assembly_metadata": {
+        "serial": {
+          "requested_workers": 1,
+          "effective_workers": 1,
+          "requested_numba": false,
+          "effective_numba": false,
+          "chunk_size": 256,
+          "fallback_reason": null,
+          "path": "BatchedSolidEvaluator",
+          "arithmetic": "NumPy",
+          "scalar_fallback": "complete original element/bar order on unsupported or exceptional input"
+        },
+        "jit": {
+          "requested_workers": 1,
+          "effective_workers": 1,
+          "requested_numba": true,
+          "effective_numba": true,
+          "chunk_size": 256,
+          "fallback_reason": null,
+          "path": "JITBatchedSolidEvaluator",
+          "arithmetic": "float64 without fastmath",
+          "scalar_fallback": "complete original element/bar order on unsupported or exceptional input"
+        }
+      },
+      "median_seconds": {
+        "serial": 1.9924748000048567,
+        "jit": 1.2401509000046644
+      },
+      "milliseconds_per_element": {
+        "serial": 0.4958872075671619,
+        "jit": 0.30864880537696976
+      },
+      "incremental_speedup_ratio_of_medians": 1.6066389985261975,
+      "median_paired_speedup": 1.1495326747362207,
+      "jit_improves_measured_median": true
+    },
+    "tl_keast14": {
+      "relative_norm_differences": {
+        "stiffness": 0.0,
+        "force": 0.0
+      },
+      "pairs": [
+        {
+          "order": [
+            "serial",
+            "jit"
+          ],
+          "samples_seconds": {
+            "serial": 3.315640499989968,
+            "jit": 3.151381899995613
+          },
+          "incremental_speedup": 1.052122721144836
+        },
+        {
+          "order": [
+            "jit",
+            "serial"
+          ],
+          "samples_seconds": {
+            "jit": 4.19057010000688,
+            "serial": 3.472775799993542
+          },
+          "incremental_speedup": 0.828712017008817
+        },
+        {
+          "order": [
+            "serial",
+            "jit"
+          ],
+          "samples_seconds": {
+            "serial": 4.204962999996496,
+            "jit": 4.479929599998286
+          },
+          "incremental_speedup": 0.9386225622826986
+        },
+        {
+          "order": [
+            "jit",
+            "serial"
+          ],
+          "samples_seconds": {
+            "jit": 3.9066611000016565,
+            "serial": 5.2126496999990195
+          },
+          "incremental_speedup": 1.3342978995533576
+        },
+        {
+          "order": [
+            "serial",
+            "jit"
+          ],
+          "samples_seconds": {
+            "serial": 3.3507702000060817,
+            "jit": 3.5366000999929383
+          },
+          "incremental_speedup": 0.9474552127091701
+        }
+      ],
+      "assembly_metadata": {
+        "serial": {
+          "requested_workers": 1,
+          "effective_workers": 1,
+          "requested_numba": false,
+          "effective_numba": false,
+          "chunk_size": 256,
+          "fallback_reason": null,
+          "path": "BatchedSolidEvaluator",
+          "arithmetic": "NumPy",
+          "scalar_fallback": "complete original element/bar order on unsupported or exceptional input"
+        },
+        "jit": {
+          "requested_workers": 1,
+          "effective_workers": 1,
+          "requested_numba": true,
+          "effective_numba": true,
+          "chunk_size": 256,
+          "fallback_reason": null,
+          "path": "JITBatchedSolidEvaluator",
+          "arithmetic": "float64 without fastmath",
+          "scalar_fallback": "complete original element/bar order on unsupported or exceptional input"
+        }
+      },
+      "median_seconds": {
+        "serial": 3.472775799993542,
+        "jit": 3.9066611000016565
+      },
+      "milliseconds_per_element": {
+        "serial": 0.8643045793911255,
+        "jit": 0.9722899701348074
+      },
+      "incremental_speedup_ratio_of_medians": 0.8889370516403559,
+      "median_paired_speedup": 0.9474552127091701,
+      "jit_improves_measured_median": false
+    }
+  },
+  "paired_note": "Five warmed interleaved pairs. Use median paired speedup because times drift; ratios of separate medians are also recorded.",
+  "synthetic_4998": {
+    "elements": 4998,
+    "configurations": {
+      "small_four": {
+        "timings": {
+          "workers1_numpy": {
+            "samples_seconds": [
+              1.2778446000011172,
+              2.1098524999979418,
+              2.6090901999996277
+            ],
+            "median_seconds": 2.1098524999979418,
+            "milliseconds_per_element": 0.4221393557418851,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 1.0
+          },
+          "workers2_numpy": {
+            "samples_seconds": [
+              0.8697573999961605,
+              0.8275004999886733,
+              0.8223276999924565
+            ],
+            "median_seconds": 0.8275004999886733,
+            "milliseconds_per_element": 0.165566326528346,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 2.549669154310869
+          },
+          "workers4_numpy": {
+            "samples_seconds": [
+              0.9489743000012822,
+              0.9482810999907088,
+              1.2004289000033168
+            ],
+            "median_seconds": 0.9489743000012822,
+            "milliseconds_per_element": 0.18987080832358588,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 2.2232978279760482
+          },
+          "workers1_jit": {
+            "samples_seconds": [
+              0.9640514999919105,
+              1.098148899996886,
+              0.8889976000064053
+            ],
+            "median_seconds": 0.9640514999919105,
+            "milliseconds_per_element": 0.19288745498037427,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 2.1885267540330013
+          },
+          "workers2_jit": {
+            "samples_seconds": [
+              0.8840877000038745,
+              0.8918659999908414,
+              0.8207767999992939
+            ],
+            "median_seconds": 0.8840877000038745,
+            "milliseconds_per_element": 0.17688829531890246,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 2.3864742151584006
+          },
+          "workers4_jit": {
+            "samples_seconds": [
+              1.7116878000088036,
+              1.6044502000004286,
+              1.6411616999976104
+            ],
+            "median_seconds": 1.6411616999976104,
+            "milliseconds_per_element": 0.3283636854737116,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 1.2855847781489258
+          }
+        },
+        "profile": {
+          "cache_state": "warm",
+          "cold_first_assembly_seconds": 1.751344499993138,
+          "exclusive_wall_seconds": {
+            "material_integration": 0.26925340000889264,
+            "element_bar_mechanics": 0.9565814999950817,
+            "scatter": 0.09162019999348558,
+            "factorization": 0.0,
+            "back_substitution": 0.0,
+            "line_search_overhead": 0.0,
+            "snapshots": 0.0,
+            "io": 0.0
+          },
+          "functions": {
+            "assemble": {
+              "calls": 1,
+              "own_seconds": 0.0751673,
+              "cumulative_seconds": 1.312478
+            },
+            "integrate_batch": {
+              "calls": 20,
+              "own_seconds": 0.0023168,
+              "cumulative_seconds": 0.2680133
+            },
+            "_elements": {
+              "calls": 20,
+              "own_seconds": 0.2109427,
+              "cumulative_seconds": 0.48726640000000004
+            }
+          }
+        }
+      },
+      "tl_keast14": {
+        "timings": {
+          "workers1_numpy": {
+            "samples_seconds": [
+              5.329059000010602,
+              5.932988700005808,
+              4.113122199996724
+            ],
+            "median_seconds": 5.329059000010602,
+            "milliseconds_per_element": 1.0662382953202485,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 1.0
+          },
+          "workers2_numpy": {
+            "samples_seconds": [
+              7.815679799998179,
+              4.483846300005098,
+              4.313298799999757
+            ],
+            "median_seconds": 4.483846300005098,
+            "milliseconds_per_element": 0.8971281112455178,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 1.1885017111323695
+          },
+          "workers4_numpy": {
+            "samples_seconds": [
+              2.635771000001114,
+              2.632435699997586,
+              2.5468594999983907
+            ],
+            "median_seconds": 2.632435699997586,
+            "milliseconds_per_element": 0.5266978191271681,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 2.0243833496162846
+          },
+          "workers1_jit": {
+            "samples_seconds": [
+              7.27313430000504,
+              7.177822700003162,
+              4.085953399990103
+            ],
+            "median_seconds": 7.177822700003162,
+            "milliseconds_per_element": 1.436138995598872,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 0.7424339138396737
+          },
+          "workers2_jit": {
+            "samples_seconds": [
+              2.5937819999962812,
+              2.3842909000086365,
+              2.393570100000943
+            ],
+            "median_seconds": 2.393570100000943,
+            "milliseconds_per_element": 0.47890558223308183,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 2.226406070166277
+          },
+          "workers4_jit": {
+            "samples_seconds": [
+              4.899252600007458,
+              3.285483600004227,
+              3.6009606000006897
+            ],
+            "median_seconds": 3.6009606000006897,
+            "milliseconds_per_element": 0.720480312124988,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 1.4798992802113917
+          }
+        },
+        "profile": {
+          "cache_state": "warm",
+          "cold_first_assembly_seconds": 3.3130339000053937,
+          "exclusive_wall_seconds": {
+            "material_integration": 1.8580924999841955,
+            "element_bar_mechanics": 3.4479587000096217,
+            "scatter": 0.2650747000006959,
+            "factorization": 0.0,
+            "back_substitution": 0.0,
+            "line_search_overhead": 0.0,
+            "snapshots": 0.0,
+            "io": 0.0
+          },
+          "functions": {
+            "_green_matrices": {
+              "calls": 20,
+              "own_seconds": 0.43375790000000003,
+              "cumulative_seconds": 0.43559180000000003
+            },
+            "assemble": {
+              "calls": 1,
+              "own_seconds": 0.2297442,
+              "cumulative_seconds": 5.557852100000001
+            },
+            "integrate_batch": {
+              "calls": 20,
+              "own_seconds": 0.0148544,
+              "cumulative_seconds": 1.8561312
+            },
+            "_elements": {
+              "calls": 20,
+              "own_seconds": 1.8150543000000001,
+              "cumulative_seconds": 4.1919087
+            }
+          }
+        }
+      }
+    }
+  },
+  "preliminary_real_matrix": {
+    "elements": 4018,
+    "embedded_segments": 2780,
+    "configurations": {
+      "small_four": {
+        "timings": {
+          "workers1_numpy": {
+            "samples_seconds": [
+              14.030077199990046,
+              5.77838810000685,
+              3.6228113999968627
+            ],
+            "median_seconds": 5.77838810000685,
+            "milliseconds_per_element": 1.4381254604297786,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 1.0
+          },
+          "workers2_numpy": {
+            "samples_seconds": [
+              1.7982899000053294,
+              2.149827200002619,
+              1.9323571999993874
+            ],
+            "median_seconds": 1.9323571999993874,
+            "milliseconds_per_element": 0.48092513688386945,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 2.9903312389700427
+          },
+          "workers4_numpy": {
+            "samples_seconds": [
+              0.8437673000007635,
+              1.0484509999951115,
+              4.781845300007262
+            ],
+            "median_seconds": 1.0484509999951115,
+            "milliseconds_per_element": 0.2609385266289476,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 5.511357326221057
+          },
+          "workers1_jit": {
+            "samples_seconds": [
+              0.779991199990036,
+              0.8786765999975614,
+              0.7684887999930652
+            ],
+            "median_seconds": 0.779991199990036,
+            "milliseconds_per_element": 0.1941242409133987,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 7.408273452419293
+          },
+          "workers2_jit": {
+            "samples_seconds": [
+              0.8059560999972746,
+              1.0432912999967812,
+              0.7528470999968704
+            ],
+            "median_seconds": 0.8059560999972746,
+            "milliseconds_per_element": 0.2005863862611435,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 7.1696065083773055
+          },
+          "workers4_jit": {
+            "samples_seconds": [
+              0.8021263000118779,
+              0.7312467000010656,
+              0.7907191999984207
+            ],
+            "median_seconds": 0.7907191999984207,
+            "milliseconds_per_element": 0.1967942259826831,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 7.307762477524754
+          }
+        },
+        "profile": {
+          "cache_state": "warm",
+          "cold_first_assembly_seconds": 1.9861980999994557,
+          "exclusive_wall_seconds": {
+            "material_integration": 0.28183129997341894,
+            "element_bar_mechanics": 1.594380300040939,
+            "scatter": 0.09499299999151845,
+            "factorization": 0.0,
+            "back_substitution": 0.0,
+            "line_search_overhead": 0.0,
+            "snapshots": 0.0,
+            "io": 0.0
+          },
+          "functions": {
+            "assemble": {
+              "calls": 1,
+              "own_seconds": 0.1179352,
+              "cumulative_seconds": 1.9677445000000002
+            },
+            "integrate_batch": {
+              "calls": 27,
+              "own_seconds": 0.0036089000000000004,
+              "cumulative_seconds": 0.2802717
+            },
+            "_bars": {
+              "calls": 11,
+              "own_seconds": 0.2136836,
+              "cumulative_seconds": 0.2240124
+            },
+            "_elements": {
+              "calls": 16,
+              "own_seconds": 0.1973312,
+              "cumulative_seconds": 0.47838060000000004
+            }
+          }
+        }
+      },
+      "tl_keast14": {
+        "timings": {
+          "workers1_numpy": {
+            "samples_seconds": [
+              3.1262032999948133,
+              3.603783400001703,
+              7.446813700007624
+            ],
+            "median_seconds": 3.603783400001703,
+            "milliseconds_per_element": 0.8969097560979847,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 1.0
+          },
+          "workers2_numpy": {
+            "samples_seconds": [
+              3.0626413999998476,
+              3.831462600006489,
+              5.052509699991788
+            ],
+            "median_seconds": 3.831462600006489,
+            "milliseconds_per_element": 0.9535745644615453,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 0.9405764263484131
+          },
+          "workers4_numpy": {
+            "samples_seconds": [
+              3.093158499992569,
+              3.394160499999998,
+              3.3013011000002734
+            ],
+            "median_seconds": 3.3013011000002734,
+            "milliseconds_per_element": 0.8216279492285399,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 1.0916251777220214
+          },
+          "workers1_jit": {
+            "samples_seconds": [
+              2.924520800006576,
+              2.428443900003913,
+              2.3307288000069093
+            ],
+            "median_seconds": 2.428443900003913,
+            "milliseconds_per_element": 0.6043912145355682,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 1.4839887386304853
+          },
+          "workers2_jit": {
+            "samples_seconds": [
+              5.433784099994227,
+              3.60716160001175,
+              3.1924986999947578
+            ],
+            "median_seconds": 3.60716160001175,
+            "milliseconds_per_element": 0.897750522651008,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 0.9990634741703737
+          },
+          "workers4_jit": {
+            "samples_seconds": [
+              3.1492597999895224,
+              2.6907084999984363,
+              3.150698800003738
+            ],
+            "median_seconds": 3.1492597999895224,
+            "milliseconds_per_element": 0.783787904427457,
+            "assembly_norm_gate": "<=1e-10; all native state/output arrays exactly equal before timing",
+            "note": "Precise norm values/effective fallback metadata were not printed before the auxiliary failure.",
+            "preliminary_incremental_speedup": 1.1443271209360666
+          }
+        },
+        "profile": {
+          "cache_state": "warm",
+          "cold_first_assembly_seconds": 3.3365751999954227,
+          "exclusive_wall_seconds": {
+            "material_integration": 0.7256274999672314,
+            "element_bar_mechanics": 2.1724078000406735,
+            "scatter": 0.0705479999887757,
+            "factorization": 0.0,
+            "back_substitution": 0.0,
+            "line_search_overhead": 0.0,
+            "snapshots": 0.0,
+            "io": 0.0
+          },
+          "functions": {
+            "_green_matrices": {
+              "calls": 16,
+              "own_seconds": 0.1932876,
+              "cumulative_seconds": 0.194396
+            },
+            "assemble": {
+              "calls": 1,
+              "own_seconds": 0.0906304,
+              "cumulative_seconds": 2.9660842
+            },
+            "integrate_batch": {
+              "calls": 27,
+              "own_seconds": 0.0043641,
+              "cumulative_seconds": 0.723967
+            },
+            "_bars": {
+              "calls": 11,
+              "own_seconds": 0.18508860000000002,
+              "cumulative_seconds": 0.19110310000000003
+            },
+            "_elements": {
+              "calls": 16,
+              "own_seconds": 0.8219745,
+              "cumulative_seconds": 1.7748945
+            }
+          }
+        }
+      }
+    }
+  },
+  "preliminary_note": "Several three-sample serial baselines vary strongly. These ratios are preliminary; paired validation is required for a preset recommendation.",
+  "cpu_threads": {
+    "configuration": "fresh actual 0.15m beam; small strain/four; serial current batching; virgin tangent; raw SuperLU",
+    "rhs": "actual initial displacement-control residual=0 and physical reference load; control c is not a force RHS",
+    "outer_counts": [
+      1,
+      1
+    ],
+    "runs": {
+      "1": {
+        "limits": {
+          "requested": 1,
+          "limit": 1,
+          "applied": true,
+          "controller": "native_openblas",
+          "pools": [
+            {
+              "symbols": "openblas_*64_",
+              "previous_threads": 1,
+              "num_threads": 1
+            },
+            {
+              "symbols": "scipy_openblas_*",
+              "previous_threads": 1,
+              "num_threads": 1
+            }
+          ],
+          "scope_note": "Only supported loaded OpenBLAS providers controlled; other pools unchanged."
+        },
+        "assembly_samples_seconds": [
+          1.0519806999946013,
+          0.999491599999601,
+          1.4296078000043053
+        ],
+        "factorization_samples_seconds": [
+          1.2332020000030752,
+          1.5290135999966878,
+          2.0179001999931643
+        ],
+        "combined_samples_seconds": [
+          2.2851826999976765,
+          2.528505199996289,
+          3.4475079999974696
+        ],
+        "assembly_median_seconds": 1.0519806999946013,
+        "factorization_median_seconds": 1.5290135999966878,
+        "combined_median_seconds": 2.528505199996289,
+        "relative_matrix_difference": 0.0,
+        "relative_solution_difference": 0.0,
+        "true_residual": 1.101589594770184e-08,
+        "normwise_backward_error": 2.203584965070074e-19,
+        "extra_absolute_residual_diagnostic": {
+          "threshold": 1e-09,
+          "passed": false
+        },
+        "restored_counts": [
+          1,
+          1
+        ]
+      },
+      "2": {
+        "limits": {
+          "requested": 2,
+          "limit": 2,
+          "applied": true,
+          "controller": "native_openblas",
+          "pools": [
+            {
+              "symbols": "openblas_*64_",
+              "previous_threads": 1,
+              "num_threads": 2
+            },
+            {
+              "symbols": "scipy_openblas_*",
+              "previous_threads": 1,
+              "num_threads": 2
+            }
+          ],
+          "scope_note": "Only supported loaded OpenBLAS providers controlled; other pools unchanged."
+        },
+        "assembly_samples_seconds": [
+          2.241258399997605,
+          1.6065501999983098,
+          2.6706024000013713
+        ],
+        "factorization_samples_seconds": [
+          1.4573445999994874,
+          1.5920721000002231,
+          2.777327300005709
+        ],
+        "combined_samples_seconds": [
+          3.6986029999970924,
+          3.198622299998533,
+          5.44792970000708
+        ],
+        "assembly_median_seconds": 2.241258399997605,
+        "factorization_median_seconds": 1.5920721000002231,
+        "combined_median_seconds": 3.6986029999970924,
+        "relative_matrix_difference": 0.0,
+        "relative_solution_difference": 0.0,
+        "true_residual": 1.101589594770184e-08,
+        "normwise_backward_error": 2.203584965070054e-19,
+        "extra_absolute_residual_diagnostic": {
+          "threshold": 1e-09,
+          "passed": false
+        },
+        "restored_counts": [
+          1,
+          1
+        ]
+      },
+      "4": {
+        "limits": {
+          "requested": 4,
+          "limit": 4,
+          "applied": true,
+          "controller": "native_openblas",
+          "pools": [
+            {
+              "symbols": "openblas_*64_",
+              "previous_threads": 1,
+              "num_threads": 4
+            },
+            {
+              "symbols": "scipy_openblas_*",
+              "previous_threads": 1,
+              "num_threads": 4
+            }
+          ],
+          "scope_note": "Only supported loaded OpenBLAS providers controlled; other pools unchanged."
+        },
+        "assembly_samples_seconds": [
+          1.8008796000067377,
+          2.1650206000049366,
+          2.6069969999953173
+        ],
+        "factorization_samples_seconds": [
+          2.0823481999977957,
+          3.5348552000068594,
+          2.3248499000037555
+        ],
+        "combined_samples_seconds": [
+          3.8832278000045335,
+          5.699875800011796,
+          4.931846899999073
+        ],
+        "assembly_median_seconds": 2.1650206000049366,
+        "factorization_median_seconds": 2.3248499000037555,
+        "combined_median_seconds": 4.931846899999073,
+        "relative_matrix_difference": 0.0,
+        "relative_solution_difference": 0.0,
+        "true_residual": 1.101589594770184e-08,
+        "normwise_backward_error": 2.203584965070042e-19,
+        "extra_absolute_residual_diagnostic": {
+          "threshold": 1e-09,
+          "passed": false
+        },
+        "restored_counts": [
+          1,
+          1
+        ]
+      },
+      "all": {
+        "limits": {
+          "requested": "all",
+          "limit": 4,
+          "applied": true,
+          "controller": "native_openblas",
+          "pools": [
+            {
+              "symbols": "openblas_*64_",
+              "previous_threads": 1,
+              "num_threads": 4
+            },
+            {
+              "symbols": "scipy_openblas_*",
+              "previous_threads": 1,
+              "num_threads": 4
+            }
+          ],
+          "scope_note": "Only supported loaded OpenBLAS providers controlled; other pools unchanged."
+        },
+        "assembly_samples_seconds": [
+          1.2817631999932928,
+          1.580532599997241,
+          2.248118200004683
+        ],
+        "factorization_samples_seconds": [
+          2.7642161999974633,
+          2.5284485000011045,
+          2.120070700009819
+        ],
+        "combined_samples_seconds": [
+          4.045979399990756,
+          4.108981099998346,
+          4.368188900014502
+        ],
+        "assembly_median_seconds": 1.580532599997241,
+        "factorization_median_seconds": 2.5284485000011045,
+        "combined_median_seconds": 4.108981099998346,
+        "relative_matrix_difference": 0.0,
+        "relative_solution_difference": 0.0,
+        "true_residual": 1.101589594770184e-08,
+        "normwise_backward_error": 2.203584965070042e-19,
+        "extra_absolute_residual_diagnostic": {
+          "threshold": 1e-09,
+          "passed": false
+        },
+        "restored_counts": [
+          1,
+          1
+        ]
+      }
+    },
+    "agreement_gates": {
+      "relative_matrix": 1e-10,
+      "relative_solution": 1e-09
+    },
+    "extra_residual_note": "The original benchmark incorrectly added a 1e-9 absolute direct-RHS residual gate. The unchanged raw Legacy baseline failed it with 1.10159e-8 and backward error 2.20358e-19. It remains a reported failed diagnostic; requested matrix/solution/trace gates are unchanged.",
+    "fastest_measured_count": "1"
+  },
+  "recommended_small_strain_four": {
+    "backend": "legacy",
+    "cpu_threads": 1,
+    "assembly_workers": 1,
+    "use_numba": true
+  },
+  "total_lagrangian_keast14": "Serial NumPy remains recommended; JIT measured slower.",
+  "initial_auxiliary_failure": "Unchanged direct raw-RHS residual diagnostic exceeded 1e-9 at 1.10159e-8; backward error 2.20358e-19. Requested matrix/solution/history equivalence tolerances were not changed. Corrected physical-RHS CPU gates and exact thread restoration passed."
+}

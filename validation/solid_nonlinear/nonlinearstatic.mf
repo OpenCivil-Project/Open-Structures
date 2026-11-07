@@ -1,0 +1,1709 @@
+{
+    "info": {
+        "name": "New Project",
+        "units": "kN, mm, C",
+        "active_dofs": [
+            true,
+            false,
+            true,
+            false,
+            true,
+            false
+        ],
+        "analysis_engine": "native",
+        "last_run_case": "DEAD",
+        "show_analysis_log": true
+    },
+    "graphics": {
+        "background_color": [
+            0.11764705926179886,
+            0.11764705926179886,
+            0.11764705926179886,
+            1.0
+        ],
+        "antialias": true,
+        "node_size": 6,
+        "node_color": [
+            1.0,
+            0.0,
+            0.0,
+            1.0
+        ],
+        "line_width": 2.0,
+        "extrude_opacity": 1.0,
+        "show_edges": true,
+        "edge_width": 1.5,
+        "edge_opacity": 0.0,
+        "edge_color": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+        ],
+        "slab_opacity": 0.4,
+        "area_load_display_mode": "smart",
+        "frame_load_display_mode": "smart",
+        "load_text_scale": 1.0,
+        "area_load_arrow_spacing": 90.0,
+        "ui_theme": "Dark",
+        "hinge_color": [
+            0.0,
+            0.46666666865348816,
+            0.8392156958580017,
+            1.0
+        ],
+        "hinge_shape": "Square",
+        "shell_show_edges": true,
+        "shell_edge_color": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+        ],
+        "shell_edge_width": 1.1,
+        "lighting_enabled": true,
+        "light_azimuth": 214.0,
+        "light_elevation": 70.0,
+        "light_ambient": 0.85,
+        "light_diffuse": 0.69,
+        "light_specular": 0.88,
+        "light_shininess": 100.0,
+        "light_fresnel_intensity": 1.0,
+        "light_fresnel_power": 7.0,
+        "anim_speed": 1.0,
+        "deflection_scale": 3902.3,
+        "shadow_active": true,
+        "shadow_color": [
+            0.7,
+            0.7,
+            0.7,
+            0.5
+        ],
+        "snap_joints": true,
+        "snap_midpoints": true,
+        "snap_radius": 25,
+        "view_extruded": true,
+        "show_slabs": true,
+        "show_joints": true,
+        "show_supports": true,
+        "show_loads": true,
+        "show_local_axes": false,
+        "show_constraints": true,
+        "show_releases": true,
+        "load_type_filter": "both",
+        "visible_load_patterns": [
+            "DEAD",
+            "GRAV",
+            "LAT"
+        ],
+        "show_grid": true,
+        "show_ghost_structure": true,
+        "show_hinges": true
+    },
+    "rebar_sizes": [
+        {
+            "id": "#3",
+            "area": 7.096e-05,
+            "diameter": 0.009525
+        },
+        {
+            "id": "#4",
+            "area": 0.000129,
+            "diameter": 0.0127
+        },
+        {
+            "id": "#5",
+            "area": 0.0002,
+            "diameter": 0.015875
+        },
+        {
+            "id": "#6",
+            "area": 0.0002839,
+            "diameter": 0.01905
+        },
+        {
+            "id": "#7",
+            "area": 0.0003871,
+            "diameter": 0.022225
+        },
+        {
+            "id": "#8",
+            "area": 0.0005097,
+            "diameter": 0.0254
+        },
+        {
+            "id": "#9",
+            "area": 0.0006452,
+            "diameter": 0.028575
+        },
+        {
+            "id": "#10",
+            "area": 0.0008194,
+            "diameter": 0.032258
+        },
+        {
+            "id": "#11",
+            "area": 0.001006,
+            "diameter": 0.035814
+        },
+        {
+            "id": "#14",
+            "area": 0.001452,
+            "diameter": 0.043002
+        },
+        {
+            "id": "#18",
+            "area": 0.002581,
+            "diameter": 0.057328
+        },
+        {
+            "id": "10M",
+            "area": 0.0001,
+            "diameter": 0.0113
+        },
+        {
+            "id": "15M",
+            "area": 0.0002,
+            "diameter": 0.016
+        },
+        {
+            "id": "20M",
+            "area": 0.0003,
+            "diameter": 0.0195
+        },
+        {
+            "id": "25M",
+            "area": 0.0005,
+            "diameter": 0.0252
+        },
+        {
+            "id": "30M",
+            "area": 0.0007,
+            "diameter": 0.0299
+        },
+        {
+            "id": "35M",
+            "area": 0.001,
+            "diameter": 0.0357
+        },
+        {
+            "id": "45M",
+            "area": 0.0015,
+            "diameter": 0.0437
+        },
+        {
+            "id": "55M",
+            "area": 0.0025,
+            "diameter": 0.0564
+        }
+    ],
+    "load_cases": [
+        {
+            "name": "DEAD",
+            "type": "Linear Static",
+            "loads": [
+                [
+                    "DEAD",
+                    1.0
+                ]
+            ],
+            "mass_source": "Default",
+            "geom_nonlin": "None",
+            "nl_params": {
+                "max_total_steps": 200,
+                "max_null_steps": 50,
+                "use_event_stepping": true,
+                "event_lumping_tol": 0.01,
+                "max_events_per_step": 24,
+                "use_iteration": true,
+                "max_const_stiff_iter": 10,
+                "max_nr_iter": 40,
+                "iter_conv_tol": 0.0001,
+                "use_line_search": false,
+                "tf_max_iter": 10,
+                "tf_conv_tol": 0.01,
+                "tf_accel_factor": 1.0,
+                "continue_if_no_converge": false,
+                "use_fd_tangent": false,
+                "formulation": "Corotational",
+                "corot_type": "Commercial Compatibility",
+                "results_saved": "Final State Only",
+                "min_saved_states": 1,
+                "max_saved_states": 100,
+                "save_positive_disp_only": false,
+                "continue_from_case": null,
+                "load_application": "Full Load",
+                "disp_control_node_id": null,
+                "disp_control_dof": "U1",
+                "disp_control_magnitude": 0.1,
+                "disp_control_tol": 1e-06,
+                "hinge_snap": true,
+                "hinge_snap_scope": "tension",
+                "stop_on_fiber_failure": false,
+                "residual_stiffness": 1e-08,
+                "min_step_frac": 0.0001,
+                "max_event_probes": 12,
+                "auto_cutback": true,
+                "max_step_attempts": 0
+            },
+            "opensees": {
+                "test_type": "NormDispIncr",
+                "tolerance": 1e-06,
+                "max_iter": 50,
+                "algorithm": "Newton",
+                "step_size": 0.001,
+                "path_mode": "Single Target",
+                "disp_history": [],
+                "load_steps": 10,
+                "load_path_mode": "Monotonic",
+                "load_history": [],
+                "n_int_pts": 5,
+                "fiber_size_ratio": 16,
+                "integration": "Lobatto",
+                "hinge_length": 0.0,
+                "bar_slip": false,
+                "safety_check": true,
+                "relax_on_fail": true,
+                "relax_ceiling": 1e-05,
+                "slip_R": 0.5,
+                "slip_b": 0.3,
+                "slip_sy_mult": 1.0,
+                "slip_su_mult": 35.0,
+                "slip_concrete": "stiff",
+                "shear_spring": null
+            },
+            "num_modes": 12,
+            "modal_fiber_hinges": false,
+            "rsa_loads": [],
+            "modal_comb": "SRSS",
+            "dir_comb": "SRSS",
+            "modal_damping": 0.05,
+            "ltha_damping": 0.05,
+            "ltha_loads": []
+        },
+        {
+            "name": "MODAL",
+            "type": "Modal",
+            "loads": [],
+            "mass_source": "MSSSRC1",
+            "geom_nonlin": "None",
+            "nl_params": {
+                "max_total_steps": 200,
+                "max_null_steps": 50,
+                "use_event_stepping": true,
+                "event_lumping_tol": 0.01,
+                "max_events_per_step": 24,
+                "use_iteration": true,
+                "max_const_stiff_iter": 10,
+                "max_nr_iter": 40,
+                "iter_conv_tol": 0.0001,
+                "use_line_search": false,
+                "tf_max_iter": 10,
+                "tf_conv_tol": 0.01,
+                "tf_accel_factor": 1.0,
+                "continue_if_no_converge": false,
+                "use_fd_tangent": false,
+                "formulation": "Corotational",
+                "corot_type": "Commercial Compatibility",
+                "results_saved": "Final State Only",
+                "min_saved_states": 1,
+                "max_saved_states": 100,
+                "save_positive_disp_only": false,
+                "continue_from_case": null,
+                "load_application": "Full Load",
+                "disp_control_node_id": null,
+                "disp_control_dof": "U1",
+                "disp_control_magnitude": 0.1,
+                "disp_control_tol": 1e-06,
+                "hinge_snap": true,
+                "hinge_snap_scope": "tension",
+                "stop_on_fiber_failure": false,
+                "residual_stiffness": 1e-08,
+                "min_step_frac": 0.0001,
+                "max_event_probes": 12,
+                "auto_cutback": true,
+                "max_step_attempts": 0
+            },
+            "opensees": {
+                "test_type": "NormDispIncr",
+                "tolerance": 1e-06,
+                "max_iter": 50,
+                "algorithm": "Newton",
+                "step_size": 0.001,
+                "path_mode": "Single Target",
+                "disp_history": [],
+                "load_steps": 10,
+                "load_path_mode": "Monotonic",
+                "load_history": [],
+                "n_int_pts": 5,
+                "fiber_size_ratio": 16,
+                "integration": "Lobatto",
+                "hinge_length": 0.0,
+                "bar_slip": false,
+                "safety_check": true,
+                "relax_on_fail": true,
+                "relax_ceiling": 1e-05,
+                "slip_R": 0.5,
+                "slip_b": 0.3,
+                "slip_sy_mult": 1.0,
+                "slip_su_mult": 35.0,
+                "slip_concrete": "stiff",
+                "shear_spring": null
+            },
+            "num_modes": 12,
+            "modal_fiber_hinges": true,
+            "rsa_loads": [],
+            "modal_comb": "SRSS",
+            "dir_comb": "SRSS",
+            "modal_damping": 0.05,
+            "ltha_damping": 0.05,
+            "ltha_loads": []
+        },
+        {
+            "name": "GRAV",
+            "type": "Nonlinear Static",
+            "loads": [
+                [
+                    "GRAV",
+                    1.0
+                ]
+            ],
+            "mass_source": "Default",
+            "geom_nonlin": "P-Delta",
+            "nl_params": {
+                "max_total_steps": 30,
+                "max_null_steps": 50,
+                "use_event_stepping": false,
+                "event_lumping_tol": 0.01,
+                "max_events_per_step": 24,
+                "use_iteration": true,
+                "max_const_stiff_iter": 10,
+                "max_nr_iter": 40,
+                "iter_conv_tol": 0.0001,
+                "use_line_search": false,
+                "tf_max_iter": 10,
+                "tf_conv_tol": 0.01,
+                "tf_accel_factor": 1.0,
+                "continue_if_no_converge": false,
+                "use_fd_tangent": false,
+                "formulation": "Corotational",
+                "corot_type": "Commercial Compatibility",
+                "results_saved": "Multiple States",
+                "min_saved_states": 30,
+                "max_saved_states": 30,
+                "save_positive_disp_only": false,
+                "continue_from_case": null,
+                "load_application": "Displacement Control",
+                "disp_control_node_id": 2,
+                "disp_control_dof": "U3",
+                "disp_control_magnitude": -0.03,
+                "disp_control_tol": 1e-06,
+                "hinge_snap": false,
+                "hinge_snap_scope": "tension",
+                "stop_on_fiber_failure": false,
+                "residual_stiffness": 1e-08,
+                "min_step_frac": 0.0001,
+                "max_event_probes": 12,
+                "auto_cutback": true,
+                "max_step_attempts": 0
+            },
+            "opensees": {
+                "test_type": "NormDispIncr",
+                "tolerance": 1e-06,
+                "max_iter": 50,
+                "algorithm": "Newton",
+                "step_size": 0.001,
+                "path_mode": "Single Target",
+                "disp_history": [],
+                "load_steps": 10,
+                "load_path_mode": "Monotonic",
+                "load_history": [],
+                "n_int_pts": 5,
+                "fiber_size_ratio": 16,
+                "integration": "Lobatto",
+                "hinge_length": 0.0,
+                "bar_slip": false,
+                "safety_check": true,
+                "relax_on_fail": true,
+                "relax_ceiling": 1e-05,
+                "slip_R": 0.5,
+                "slip_b": 0.3,
+                "slip_sy_mult": 1.0,
+                "slip_su_mult": 35.0,
+                "slip_concrete": "stiff",
+                "shear_spring": null
+            },
+            "num_modes": 12,
+            "modal_fiber_hinges": false,
+            "rsa_loads": [],
+            "modal_comb": "SRSS",
+            "dir_comb": "SRSS",
+            "modal_damping": 0.05,
+            "ltha_damping": 0.05,
+            "ltha_loads": []
+        },
+        {
+            "name": "GRAV-1",
+            "type": "Nonlinear Static",
+            "loads": [
+                [
+                    "GRAV",
+                    -1.0
+                ]
+            ],
+            "mass_source": "Default",
+            "geom_nonlin": "P-Delta",
+            "nl_params": {
+                "max_total_steps": 1000,
+                "max_null_steps": 50,
+                "use_event_stepping": false,
+                "event_lumping_tol": 0.01,
+                "max_events_per_step": 24,
+                "use_iteration": true,
+                "max_const_stiff_iter": 10,
+                "max_nr_iter": 40,
+                "iter_conv_tol": 0.0001,
+                "use_line_search": false,
+                "tf_max_iter": 10,
+                "tf_conv_tol": 0.01,
+                "tf_accel_factor": 1.0,
+                "continue_if_no_converge": false,
+                "use_fd_tangent": false,
+                "formulation": "Corotational",
+                "corot_type": "Commercial Compatibility",
+                "results_saved": "Multiple States",
+                "min_saved_states": 1000,
+                "max_saved_states": 1000,
+                "save_positive_disp_only": false,
+                "continue_from_case": "GRAV",
+                "load_application": "Displacement Control",
+                "disp_control_node_id": 2,
+                "disp_control_dof": "U3",
+                "disp_control_magnitude": 0.03,
+                "disp_control_tol": 1e-06,
+                "hinge_snap": false,
+                "hinge_snap_scope": "tension",
+                "stop_on_fiber_failure": false,
+                "residual_stiffness": 1e-08,
+                "min_step_frac": 0.0001,
+                "max_event_probes": 12,
+                "auto_cutback": true,
+                "max_step_attempts": 0
+            },
+            "opensees": {
+                "test_type": "NormDispIncr",
+                "tolerance": 1e-06,
+                "max_iter": 50,
+                "algorithm": "Newton",
+                "step_size": 0.001,
+                "path_mode": "Single Target",
+                "disp_history": [],
+                "load_steps": 10,
+                "load_path_mode": "Monotonic",
+                "load_history": [],
+                "n_int_pts": 5,
+                "fiber_size_ratio": 16,
+                "integration": "Lobatto",
+                "hinge_length": 0.0,
+                "bar_slip": false,
+                "safety_check": true,
+                "relax_on_fail": true,
+                "relax_ceiling": 1e-05,
+                "slip_R": 0.5,
+                "slip_b": 0.3,
+                "slip_sy_mult": 1.0,
+                "slip_su_mult": 35.0,
+                "slip_concrete": "stiff",
+                "shear_spring": null
+            },
+            "num_modes": 12,
+            "modal_fiber_hinges": false,
+            "rsa_loads": [],
+            "modal_comb": "SRSS",
+            "dir_comb": "SRSS",
+            "modal_damping": 0.05,
+            "ltha_damping": 0.05,
+            "ltha_loads": []
+        },
+        {
+            "name": "GRAV-2",
+            "type": "Nonlinear Static",
+            "loads": [
+                [
+                    "GRAV",
+                    1.0
+                ]
+            ],
+            "mass_source": "Default",
+            "geom_nonlin": "P-Delta",
+            "nl_params": {
+                "max_total_steps": 1000,
+                "max_null_steps": 50,
+                "use_event_stepping": false,
+                "event_lumping_tol": 0.01,
+                "max_events_per_step": 24,
+                "use_iteration": true,
+                "max_const_stiff_iter": 10,
+                "max_nr_iter": 40,
+                "iter_conv_tol": 0.0001,
+                "use_line_search": false,
+                "tf_max_iter": 10,
+                "tf_conv_tol": 0.01,
+                "tf_accel_factor": 1.0,
+                "continue_if_no_converge": false,
+                "use_fd_tangent": false,
+                "formulation": "Corotational",
+                "corot_type": "Commercial Compatibility",
+                "results_saved": "Multiple States",
+                "min_saved_states": 1000,
+                "max_saved_states": 1000,
+                "save_positive_disp_only": false,
+                "continue_from_case": "GRAV-1",
+                "load_application": "Displacement Control",
+                "disp_control_node_id": 2,
+                "disp_control_dof": "U3",
+                "disp_control_magnitude": -0.03,
+                "disp_control_tol": 1e-06,
+                "hinge_snap": false,
+                "hinge_snap_scope": "tension",
+                "stop_on_fiber_failure": false,
+                "residual_stiffness": 1e-08,
+                "min_step_frac": 0.0001,
+                "max_event_probes": 12,
+                "auto_cutback": true,
+                "max_step_attempts": 0
+            },
+            "opensees": {
+                "test_type": "NormDispIncr",
+                "tolerance": 1e-06,
+                "max_iter": 50,
+                "algorithm": "Newton",
+                "step_size": 0.001,
+                "path_mode": "Single Target",
+                "disp_history": [],
+                "load_steps": 10,
+                "load_path_mode": "Monotonic",
+                "load_history": [],
+                "n_int_pts": 5,
+                "fiber_size_ratio": 16,
+                "integration": "Lobatto",
+                "hinge_length": 0.0,
+                "bar_slip": false,
+                "safety_check": true,
+                "relax_on_fail": true,
+                "relax_ceiling": 1e-05,
+                "slip_R": 0.5,
+                "slip_b": 0.3,
+                "slip_sy_mult": 1.0,
+                "slip_su_mult": 35.0,
+                "slip_concrete": "stiff",
+                "shear_spring": null
+            },
+            "num_modes": 12,
+            "modal_fiber_hinges": false,
+            "rsa_loads": [],
+            "modal_comb": "SRSS",
+            "dir_comb": "SRSS",
+            "modal_damping": 0.05,
+            "ltha_damping": 0.05,
+            "ltha_loads": []
+        },
+        {
+            "name": "GRAV-3",
+            "type": "Nonlinear Static",
+            "loads": [
+                [
+                    "GRAV",
+                    -1.0
+                ]
+            ],
+            "mass_source": "Default",
+            "geom_nonlin": "P-Delta",
+            "nl_params": {
+                "max_total_steps": 1000,
+                "max_null_steps": 50,
+                "use_event_stepping": false,
+                "event_lumping_tol": 0.01,
+                "max_events_per_step": 24,
+                "use_iteration": true,
+                "max_const_stiff_iter": 10,
+                "max_nr_iter": 40,
+                "iter_conv_tol": 0.0001,
+                "use_line_search": false,
+                "tf_max_iter": 10,
+                "tf_conv_tol": 0.01,
+                "tf_accel_factor": 1.0,
+                "continue_if_no_converge": false,
+                "use_fd_tangent": false,
+                "formulation": "Corotational",
+                "corot_type": "Commercial Compatibility",
+                "results_saved": "Multiple States",
+                "min_saved_states": 1000,
+                "max_saved_states": 1000,
+                "save_positive_disp_only": false,
+                "continue_from_case": "GRAV-2",
+                "load_application": "Displacement Control",
+                "disp_control_node_id": 2,
+                "disp_control_dof": "U3",
+                "disp_control_magnitude": 0.03,
+                "disp_control_tol": 1e-06,
+                "hinge_snap": false,
+                "hinge_snap_scope": "tension",
+                "stop_on_fiber_failure": false,
+                "residual_stiffness": 1e-08,
+                "min_step_frac": 0.0001,
+                "max_event_probes": 12,
+                "auto_cutback": true,
+                "max_step_attempts": 0
+            },
+            "opensees": {
+                "test_type": "NormDispIncr",
+                "tolerance": 1e-06,
+                "max_iter": 50,
+                "algorithm": "Newton",
+                "step_size": 0.001,
+                "path_mode": "Single Target",
+                "disp_history": [],
+                "load_steps": 10,
+                "load_path_mode": "Monotonic",
+                "load_history": [],
+                "n_int_pts": 5,
+                "fiber_size_ratio": 16,
+                "integration": "Lobatto",
+                "hinge_length": 0.0,
+                "bar_slip": false,
+                "safety_check": true,
+                "relax_on_fail": true,
+                "relax_ceiling": 1e-05,
+                "slip_R": 0.5,
+                "slip_b": 0.3,
+                "slip_sy_mult": 1.0,
+                "slip_su_mult": 35.0,
+                "slip_concrete": "stiff",
+                "shear_spring": null
+            },
+            "num_modes": 12,
+            "modal_fiber_hinges": false,
+            "rsa_loads": [],
+            "modal_comb": "SRSS",
+            "dir_comb": "SRSS",
+            "modal_damping": 0.05,
+            "ltha_damping": 0.05,
+            "ltha_loads": []
+        }
+    ],
+    "grid": {
+        "x_lines": [
+            {
+                "id": "1",
+                "ord": 0.0,
+                "visible": true,
+                "bubble": "Start"
+            },
+            {
+                "id": "2",
+                "ord": 6.0,
+                "visible": true,
+                "bubble": "Start"
+            },
+            {
+                "id": "3",
+                "ord": 12.0,
+                "visible": true,
+                "bubble": "Start"
+            },
+            {
+                "id": "4",
+                "ord": 18.0,
+                "visible": true,
+                "bubble": "Start"
+            }
+        ],
+        "y_lines": [
+            {
+                "id": "1",
+                "ord": 0.0,
+                "visible": true,
+                "bubble": "Start"
+            },
+            {
+                "id": "2",
+                "ord": 6.0,
+                "visible": true,
+                "bubble": "Start"
+            },
+            {
+                "id": "3",
+                "ord": 12.0,
+                "visible": true,
+                "bubble": "Start"
+            }
+        ],
+        "z_lines": [
+            {
+                "id": "Z1",
+                "ord": 0.0,
+                "visible": true,
+                "bubble": "Start"
+            },
+            {
+                "id": "Z2",
+                "ord": 3.0,
+                "visible": true,
+                "bubble": "Start"
+            },
+            {
+                "id": "Z3",
+                "ord": 5.0,
+                "visible": true,
+                "bubble": "Start"
+            }
+        ],
+        "bubble_size": 1.25,
+        "bubble_alpha": 1.0,
+        "bubble_line_width": 1.5,
+        "bubble_ext_line_width": null,
+        "bubble_extension": 3.125,
+        "style": {
+            "preset": "Auto",
+            "custom": {},
+            "show_floor": true,
+            "floor_spacing": 0.0,
+            "floor_major_every": 5,
+            "width_lines": 1.5,
+            "width_floor": 1.0
+        }
+    },
+    "materials": [
+        {
+            "name": "C30",
+            "E": 31999999999.999996,
+            "nu": 0.2,
+            "G": 13333333333.333332,
+            "rho": 0.0,
+            "type": "concrete",
+            "fy": 28000000.0,
+            "fu": 0.0,
+            "fye": 28000000.0,
+            "fue": 0.0,
+            "grade": "",
+            "derived_from": "",
+            "nonlinear": {
+                "hysteresis_type": "Takeda",
+                "native_hysteresis_backup": null,
+                "friction_angle": 0.0,
+                "dilatational_angle": 0.0,
+                "curve_mode": "User Defined",
+                "parametric_model": "Mander (Exact)",
+                "eps_c0": 0.002,
+                "eps_cu": 0.005,
+                "rebar_parametric_model": "Park",
+                "rebar_eps_sh": 0.015,
+                "rebar_eps_su": 0.09,
+                "steel_eps_sh": 0.015,
+                "steel_eps_su": 0.11,
+                "steel_eps_rupture": 0.17,
+                "final_slope_mult": -0.1,
+                "core_eps_cu_mode": "Mander",
+                "core_eps_cu_user": -0.035,
+                "os_concrete_model": "Concrete04",
+                "cm_xcrn": 2.3,
+                "cm_rt": 1.2,
+                "cm_xcrp": 10000.0,
+                "os_steel_model": "ReinforcingSteel",
+                "os_rupture": false,
+                "os_params": {},
+                "mander": {
+                    "mander_type": "Unconfined",
+                    "source_mode": "user",
+                    "frame_section_name": "B30x50",
+                    "bar_size_mode": "size",
+                    "bar_size": "#4",
+                    "bar_area": 0.0,
+                    "num_x_legs": 4,
+                    "x_leg_spacing": 0.1873,
+                    "num_y_legs": 3,
+                    "y_leg_spacing": 0.3873,
+                    "num_long_x": 3,
+                    "num_long_y": 3,
+                    "long_bar_size_rect": "#9",
+                    "core_diameter": 0.0,
+                    "long_bar_mode": "count",
+                    "num_long_bars": 0,
+                    "long_bar_size": "30M",
+                    "total_long_area": 0.0,
+                    "confinement_fyh": 413700000.0,
+                    "tie_spacing": 0.12,
+                    "tie_bar_material": "Rebar",
+                    "confinement_fu": 620528200.0,
+                    "confinement_E": 199900000000.0,
+                    "confinement_eps_sh": 0.01,
+                    "confinement_eps_su": 0.09,
+                    "confinement_curve_model": "Park",
+                    "tie_layout": "rect",
+                    "rho_s_scale": 1.0
+                },
+                "user_points": [
+                    [
+                        -0.005,
+                        0.0,
+                        "-E"
+                    ],
+                    [
+                        -0.004,
+                        -23665999.999999996,
+                        ""
+                    ],
+                    [
+                        -0.003024,
+                        -26286000.0,
+                        ""
+                    ],
+                    [
+                        -0.002,
+                        -28000000.0,
+                        "-C"
+                    ],
+                    [
+                        -0.001568,
+                        -27355999.999999996,
+                        ""
+                    ],
+                    [
+                        -0.000976,
+                        -22980000.0,
+                        ""
+                    ],
+                    [
+                        -0.0002,
+                        -6265999.999999999,
+                        ""
+                    ],
+                    [
+                        0.0,
+                        0.0,
+                        "A"
+                    ],
+                    [
+                        0.000103,
+                        3295000.0,
+                        "B"
+                    ],
+                    [
+                        0.001133,
+                        0.0,
+                        "E"
+                    ]
+                ]
+            },
+            "damping": null
+        },
+        {
+            "name": "S275",
+            "E": 200000000000.0,
+            "nu": 0.3,
+            "G": 76923076923.07692,
+            "rho": 78500.0,
+            "type": "Steel",
+            "fy": 275000000.0,
+            "fu": 430000000.0,
+            "fye": 0.0,
+            "fue": 0.0,
+            "grade": "",
+            "derived_from": "",
+            "nonlinear": null,
+            "damping": null
+        },
+        {
+            "name": "Rebar",
+            "E": 199900000000.0,
+            "nu": 0.0,
+            "G": 99950000000.0,
+            "rho": 76972.9,
+            "type": "rebar",
+            "fy": 413685500.0,
+            "fu": 620528200.0,
+            "fye": 455054000.0,
+            "fue": 682581000.0,
+            "grade": "Gr60",
+            "derived_from": "",
+            "nonlinear": {
+                "hysteresis_type": "Takeda",
+                "native_hysteresis_backup": null,
+                "friction_angle": 0.0,
+                "dilatational_angle": 0.0,
+                "curve_mode": "User Defined",
+                "parametric_model": "Mander (Exact)",
+                "eps_c0": 0.002,
+                "eps_cu": 0.005,
+                "rebar_parametric_model": "Park",
+                "rebar_eps_sh": 0.01,
+                "rebar_eps_su": 0.09,
+                "steel_eps_sh": 0.015,
+                "steel_eps_su": 0.11,
+                "steel_eps_rupture": 0.17,
+                "final_slope_mult": -0.1,
+                "core_eps_cu_mode": "Mander",
+                "core_eps_cu_user": -0.035,
+                "os_concrete_model": "Concrete04",
+                "cm_xcrn": 2.3,
+                "cm_rt": 1.2,
+                "cm_xcrp": 10000.0,
+                "os_steel_model": "ReinforcingSteel",
+                "os_rupture": false,
+                "os_params": {},
+                "mander": {
+                    "mander_type": "Unconfined",
+                    "source_mode": "user",
+                    "frame_section_name": "",
+                    "bar_size_mode": "size",
+                    "bar_size": "15M",
+                    "bar_area": 0.0,
+                    "num_x_legs": 2,
+                    "x_leg_spacing": 0.0,
+                    "num_y_legs": 2,
+                    "y_leg_spacing": 0.0,
+                    "num_long_x": 0,
+                    "num_long_y": 0,
+                    "long_bar_size_rect": "30M",
+                    "core_diameter": 0.0,
+                    "long_bar_mode": "count",
+                    "num_long_bars": 0,
+                    "long_bar_size": "30M",
+                    "total_long_area": 0.0,
+                    "confinement_fyh": 400000000.0,
+                    "tie_spacing": 0.0,
+                    "tie_bar_material": "",
+                    "confinement_fu": 0.0,
+                    "confinement_E": 0.0,
+                    "confinement_eps_sh": 0.0,
+                    "confinement_eps_su": 0.0,
+                    "confinement_curve_model": "Park",
+                    "tie_layout": "rect",
+                    "rho_s_scale": 1.0
+                },
+                "user_points": [
+                    [
+                        -0.108,
+                        -260700000.0,
+                        ""
+                    ],
+                    [
+                        -0.09,
+                        -620500000.0,
+                        "-E"
+                    ],
+                    [
+                        -0.08385,
+                        -620100000.0,
+                        ""
+                    ],
+                    [
+                        -0.07769,
+                        -618900000.0,
+                        ""
+                    ],
+                    [
+                        -0.07154,
+                        -616700000.0,
+                        ""
+                    ],
+                    [
+                        -0.06538,
+                        -613200000.0,
+                        ""
+                    ],
+                    [
+                        -0.05923,
+                        -608200000.0,
+                        ""
+                    ],
+                    [
+                        -0.05308,
+                        -601300000.0,
+                        ""
+                    ],
+                    [
+                        -0.04692,
+                        -592100000.0,
+                        ""
+                    ],
+                    [
+                        -0.04077,
+                        -579800000.0,
+                        ""
+                    ],
+                    [
+                        -0.03462,
+                        -563500000.0,
+                        ""
+                    ],
+                    [
+                        -0.02846,
+                        -541800000.0,
+                        ""
+                    ],
+                    [
+                        -0.02231,
+                        -512400000.0,
+                        ""
+                    ],
+                    [
+                        -0.01615,
+                        -471800000.0,
+                        ""
+                    ],
+                    [
+                        -0.01,
+                        -413700000.0,
+                        "-C"
+                    ],
+                    [
+                        -0.002069,
+                        -413700000.0,
+                        "-B"
+                    ],
+                    [
+                        0.0,
+                        0.0,
+                        "A"
+                    ],
+                    [
+                        0.002069,
+                        413700000.0,
+                        "B"
+                    ],
+                    [
+                        0.01,
+                        413700000.0,
+                        "C"
+                    ],
+                    [
+                        0.01615,
+                        471800000.0,
+                        ""
+                    ],
+                    [
+                        0.02231,
+                        512400000.0,
+                        ""
+                    ],
+                    [
+                        0.02846,
+                        541800000.0,
+                        ""
+                    ],
+                    [
+                        0.03462,
+                        563500000.0,
+                        ""
+                    ],
+                    [
+                        0.04077,
+                        579800000.0,
+                        ""
+                    ],
+                    [
+                        0.04692,
+                        592100000.0,
+                        ""
+                    ],
+                    [
+                        0.05308,
+                        601300000.0,
+                        ""
+                    ],
+                    [
+                        0.05923,
+                        608200000.0,
+                        ""
+                    ],
+                    [
+                        0.06538,
+                        613200000.0,
+                        ""
+                    ],
+                    [
+                        0.07154,
+                        616700000.0,
+                        ""
+                    ],
+                    [
+                        0.07769,
+                        618900000.0,
+                        ""
+                    ],
+                    [
+                        0.08385,
+                        620100000.0,
+                        ""
+                    ],
+                    [
+                        0.09,
+                        620500000.0,
+                        "E"
+                    ],
+                    [
+                        0.108,
+                        260700000.0,
+                        ""
+                    ]
+                ]
+            },
+            "damping": null
+        }
+    ],
+    "sections": [
+        {
+            "name": "B30x50",
+            "mat_name": "C30",
+            "color": [
+                0.259,
+                0.11,
+                0.749,
+                1.0
+            ],
+            "modifiers": {
+                "A": 1.0,
+                "As2": 1.0,
+                "As3": 1.0,
+                "J": 1.0,
+                "I2": 1.0,
+                "I3": 1.0,
+                "Mass": 1.0,
+                "Weight": 1.0
+            },
+            "properties": {
+                "A": 0.18,
+                "J": 0.0037078593749999994,
+                "I33": 0.0013499999999999996,
+                "I22": 0.0053999999999999986,
+                "As2": 0.15,
+                "As3": 0.15,
+                "theta_p": 0.0
+            },
+            "type": "rectangular",
+            "b": 0.3,
+            "h": 0.6,
+            "reinforcement": {
+                "long_bar_material": "Rebar",
+                "tie_bar_material": "Rebar",
+                "design_type": "column",
+                "config": "rectangular",
+                "confinement_type": "ties",
+                "clear_cover": 0.05,
+                "num_bars_3dir": 3,
+                "num_bars_2dir": 4,
+                "num_bars_circ": 0,
+                "long_bar_size": "#9",
+                "tie_bar_size": "#4",
+                "tie_spacing": 0.12,
+                "num_ties_3dir": 4,
+                "num_ties_2dir": 3,
+                "tie_layout": "rect",
+                "rho_s_scale": 1.0,
+                "cover_top": 0.0,
+                "cover_bottom": 0.0,
+                "cover_side": 0.0,
+                "top_bar_size": "",
+                "top_bar_count": 0,
+                "bottom_bar_size": "",
+                "bottom_bar_count": 0
+            }
+        },
+        {
+            "name": "IPE300",
+            "mat_name": "S275",
+            "color": [
+                0.259,
+                0.11,
+                0.749,
+                1.0
+            ],
+            "modifiers": {
+                "A": 1.0,
+                "As2": 1.0,
+                "As3": 1.0,
+                "J": 1.0,
+                "I2": 1.0,
+                "I3": 1.0,
+                "Mass": 1.0,
+                "Weight": 1.0
+            },
+            "properties": {
+                "A": 0.0051880599999999995,
+                "J": 1.5574230153333332e-07,
+                "I33": 6.027059500383331e-06,
+                "I22": 7.998986946313332e-05,
+                "As2": 0.0032099999999999997,
+                "As3": 0.0019780600000000002,
+                "theta_p": 0.0
+            },
+            "type": "i_section",
+            "h": 0.3,
+            "w_top": 0.15,
+            "t_top": 0.0107,
+            "w_bot": 0.15,
+            "t_bot": 0.0107,
+            "t_web": 0.0071
+        }
+    ],
+    "hinge_properties": [
+        {
+            "name": "FH1",
+            "hinge_type": "Fiber P-M2-M3",
+            "behavior": "Deformation Controlled",
+            "fiber_option": "User Defined",
+            "hinge_length": 0.1,
+            "hinge_length_relative": true,
+            "fibers": [
+                {
+                    "area": 0.0109,
+                    "coord3": 0.0,
+                    "coord2": 0.2116,
+                    "material": "C30"
+                },
+                {
+                    "area": 0.0109,
+                    "coord3": 0.0,
+                    "coord2": -0.2116,
+                    "material": "C30"
+                }
+            ],
+            "preview_section": "",
+            "cover_material": ""
+        },
+        {
+            "name": "FH2",
+            "hinge_type": "Fiber P-M2-M3",
+            "behavior": "Deformation Controlled",
+            "fiber_option": "User Defined",
+            "hinge_length": 0.1,
+            "hinge_length_relative": true,
+            "fibers": [
+                {
+                    "area": 0.000645,
+                    "coord3": -0.073012,
+                    "coord2": 0.223013,
+                    "material": "Rebar"
+                },
+                {
+                    "area": 0.000645,
+                    "coord3": -0.073012,
+                    "coord2": -0.223013,
+                    "material": "Rebar"
+                },
+                {
+                    "area": 0.000645,
+                    "coord3": 0.0,
+                    "coord2": 0.223013,
+                    "material": "Rebar"
+                },
+                {
+                    "area": 0.000645,
+                    "coord3": 0.0,
+                    "coord2": -0.223013,
+                    "material": "Rebar"
+                },
+                {
+                    "area": 0.000645,
+                    "coord3": 0.073012,
+                    "coord2": 0.223013,
+                    "material": "Rebar"
+                },
+                {
+                    "area": 0.000645,
+                    "coord3": 0.073012,
+                    "coord2": -0.223013,
+                    "material": "Rebar"
+                },
+                {
+                    "area": 0.000645,
+                    "coord3": -0.073012,
+                    "coord2": -0.074338,
+                    "material": "Rebar"
+                },
+                {
+                    "area": 0.000645,
+                    "coord3": 0.073012,
+                    "coord2": -0.074338,
+                    "material": "Rebar"
+                },
+                {
+                    "area": 0.000645,
+                    "coord3": -0.073012,
+                    "coord2": 0.074338,
+                    "material": "Rebar"
+                },
+                {
+                    "area": 0.000645,
+                    "coord3": 0.073012,
+                    "coord2": 0.074338,
+                    "material": "Rebar"
+                },
+                {
+                    "area": 0.008482,
+                    "coord3": -0.068574,
+                    "coord2": -0.177274,
+                    "material": "C30"
+                },
+                {
+                    "area": 0.008482,
+                    "coord3": 0.0,
+                    "coord2": -0.177274,
+                    "material": "C30"
+                },
+                {
+                    "area": 0.008482,
+                    "coord3": 0.068574,
+                    "coord2": -0.177274,
+                    "material": "C30"
+                },
+                {
+                    "area": 0.008482,
+                    "coord3": -0.068574,
+                    "coord2": 0.0,
+                    "material": "C30"
+                },
+                {
+                    "area": 0.016964,
+                    "coord3": 0.0,
+                    "coord2": 0.0,
+                    "material": "C30"
+                },
+                {
+                    "area": 0.008482,
+                    "coord3": 0.068574,
+                    "coord2": 0.0,
+                    "material": "C30"
+                },
+                {
+                    "area": 0.008482,
+                    "coord3": -0.068574,
+                    "coord2": 0.177274,
+                    "material": "C30"
+                },
+                {
+                    "area": 0.008482,
+                    "coord3": 0.0,
+                    "coord2": 0.177274,
+                    "material": "C30"
+                },
+                {
+                    "area": 0.008482,
+                    "coord3": 0.068574,
+                    "coord2": 0.177274,
+                    "material": "C30"
+                },
+                {
+                    "area": 0.008452,
+                    "coord3": 0.0,
+                    "coord2": 0.255813,
+                    "material": "C30"
+                },
+                {
+                    "area": 0.008452,
+                    "coord3": 0.0,
+                    "coord2": -0.255813,
+                    "material": "C30"
+                },
+                {
+                    "area": 0.016905,
+                    "coord3": -0.122805,
+                    "coord2": 0.0,
+                    "material": "C30"
+                },
+                {
+                    "area": 0.016905,
+                    "coord3": 0.122805,
+                    "coord2": 0.0,
+                    "material": "C30"
+                },
+                {
+                    "area": 0.009503,
+                    "coord3": 0.122805,
+                    "coord2": 0.255813,
+                    "material": "C30"
+                },
+                {
+                    "area": 0.009503,
+                    "coord3": -0.122805,
+                    "coord2": 0.255813,
+                    "material": "C30"
+                },
+                {
+                    "area": 0.009503,
+                    "coord3": 0.122805,
+                    "coord2": -0.255813,
+                    "material": "C30"
+                },
+                {
+                    "area": 0.009503,
+                    "coord3": -0.122805,
+                    "coord2": -0.255813,
+                    "material": "C30"
+                }
+            ],
+            "preview_section": "B30x50",
+            "cover_material": "C30"
+        }
+    ],
+    "frame_hinges": [
+        {
+            "id": 8,
+            "element_id": 1,
+            "hinge_name": "FH2",
+            "rel_dist": 0.5
+        },
+        {
+            "id": 9,
+            "element_id": 2,
+            "hinge_name": "FH2",
+            "rel_dist": 0.5
+        }
+    ],
+    "tendon_sections": [],
+    "cable_sections": [],
+    "tendons": [],
+    "cables": [],
+    "nodes": [
+        {
+            "id": 1,
+            "x": 6.0,
+            "y": 0.0,
+            "z": 3.0,
+            "restraints": [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 2,
+            "x": 12.0,
+            "y": 0.0,
+            "z": 3.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 3,
+            "x": 18.0,
+            "y": 0.0,
+            "z": 3.0,
+            "restraints": [
+                true,
+                true,
+                true,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        }
+    ],
+    "elements": [
+        {
+            "id": 1,
+            "n1_id": 1,
+            "n2_id": 2,
+            "sec_name": "B30x50",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 2,
+            "n1_id": 2,
+            "n2_id": 3,
+            "sec_name": "B30x50",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        }
+    ],
+    "slabs": [],
+    "area_elements": [],
+    "area_sections": [],
+    "constraints": [],
+    "link_properties": [],
+    "links": [],
+    "load_patterns": [
+        {
+            "name": "DEAD",
+            "type": "DEAD",
+            "sw_mult": 1.0,
+            "auto_lateral": "None"
+        },
+        {
+            "name": "GRAV",
+            "type": "DEAD",
+            "sw_mult": 0.0,
+            "auto_lateral": "None"
+        }
+    ],
+    "loads": [
+        {
+            "pattern": "GRAV",
+            "type": "nodal",
+            "node_id": 2,
+            "fx": 0.0,
+            "fy": 0.0,
+            "fz": -100000.0,
+            "mx": 0.0,
+            "my": 0.0,
+            "mz": 0.0
+        },
+        {
+            "pattern": "DEAD",
+            "type": "nodal",
+            "node_id": 2,
+            "fx": 0.0,
+            "fy": 0.0,
+            "fz": -1000000.0,
+            "mx": 0.0,
+            "my": 0.0,
+            "mz": 0.0
+        }
+    ],
+    "mass_sources": [
+        {
+            "name": "MSSSRC1",
+            "include_self_mass": true,
+            "include_patterns": false,
+            "load_patterns": []
+        }
+    ],
+    "functions": [
+        {
+            "name": "FUNC1",
+            "type": "TSC-2018",
+            "Ss": 1.5,
+            "S1": 0.4,
+            "SiteClass": "ZC",
+            "R": 8.0,
+            "D": 3.0,
+            "I": 1.0,
+            "TL": 6.0
+        }
+    ],
+    "th_functions": [],
+    "plot_functions": [
+        {
+            "kind": "BaseReactionSource",
+            "checked": true,
+            "name": "Base FX",
+            "component": "FX"
+        }
+    ],
+    "virtual_measurements": {},
+    "pushover_param_sets": [
+        {
+            "name": "PO1",
+            "kind": "force_disp",
+            "plot_type": "Resultant Base Shear vs Monitored Displacement",
+            "units": "Model display units",
+            "auto_x": true,
+            "x_min": 0.0,
+            "x_max": 0.0,
+            "auto_y": true,
+            "y_min": 0.0,
+            "y_max": 0.0,
+            "label_x": "",
+            "label_y": "",
+            "notes": "",
+            "curve_color": "",
+            "curve_width": 2.2,
+            "curve_style": "-",
+            "overlay_curves": []
+        },
+        {
+            "name": "PO2",
+            "kind": "force_disp",
+            "plot_type": "Monitored Displacement vs Step Number",
+            "units": "Model display units",
+            "auto_x": true,
+            "x_min": 0.0,
+            "x_max": 0.0,
+            "auto_y": true,
+            "y_min": 0.0,
+            "y_max": 0.0,
+            "label_x": "",
+            "label_y": "",
+            "notes": "HIII",
+            "curve_color": "",
+            "curve_width": 2.2,
+            "curve_style": "-",
+            "overlay_curves": []
+        }
+    ],
+    "reference_curves": [],
+    "load_combos": []
+}

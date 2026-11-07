@@ -441,6 +441,11 @@ def material_from_dict(data):
         return J2Steel3D(E, nu, _required(config, "fy", "yield_stress"),
                          config.get("H", config.get("hardening_modulus", 0.0)))
     if model in {"concrete_damage", "concretedamage3d"}:
+        if config.get('damage_viscosity',0.) != 0:
+            from .viscous_concrete import concrete_with_viscosity
+            return concrete_with_viscosity(E,nu,_required(config,'ft'),_required(config,'fc'),
+                _required(config,'Gf','fracture_energy'),_required(config,'Gc','compression_fracture_energy'),
+                config['damage_viscosity'])
         return ConcreteDamage3D(E, nu, _required(config, "ft"),
                                 _required(config, "fc"),
                                 _required(config, "Gf", "fracture_energy"),

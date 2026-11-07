@@ -8,9 +8,12 @@ penalties may be included for compatibility with the existing solid mesher.
 """
 
 from copy import deepcopy
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 import warnings
 import operator
+import time
+import math
 
 import numpy as np
 from scipy.sparse import coo_matrix, csc_matrix, bmat, diags
@@ -22,6 +25,8 @@ from .nonlinear_element import NonlinearTet10
 from .total_lagrangian import TotalLagrangianTet10, InvalidDeformationError
 from .result_snapshots import (DeferredList, DeferredRecords, SnapshotStep,
                                element_snapshots, bar_snapshots, independent_records)
+from .solid_run_control import measure, timed, count
+from .solid_newton_globalization import requested_newton_changes
 
 
 @dataclass
@@ -36,8 +41,35 @@ class NewtonOptions:
     minimum_step: float = 1e-6
     store_history: bool = True
     line_search: bool = True
+    newton_method: str = 'full'
+    newton_refresh_interval: int = 3
+    broyden_memory: int = 5
+    line_search_scheme: str = 'legacy'
+    residual_merit: str = 'legacy'
+    convergence_criterion: str = 'legacy'
+    secant_fallback: bool = False
+    relative_energy_tolerance: float = 1e-8
+    absolute_energy_tolerance: float = 1e-12
 
     def __post_init__(self):
+        if self.line_search_scheme not in ('legacy', 'cubic'):
+            raise ValueError('Unsupported solid line-search scheme')
+        if self.residual_merit not in ('legacy', 'energy'):
+            raise ValueError('Unsupported solid residual merit')
+        if self.convergence_criterion not in ('legacy', 'force', 'displacement_increment', 'energy'):
+            raise ValueError('Unsupported solid convergence criterion')
+        if not isinstance(self.secant_fallback, bool):
+            raise ValueError('secant_fallback must be a boolean')
+        for name in ('relative_energy_tolerance', 'absolute_energy_tolerance'):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not math.isfinite(value) or value <= 0:
+                raise ValueError(f'{name} must be finite and positive')
+        if self.newton_method not in ('full', 'modified', 'broyden'):
+            raise ValueError('Unsupported solid Newton correction method')
+        for name in ('newton_refresh_interval', 'broyden_memory'):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f'{name} must be a positive integer')
         if not isinstance(self.line_search,(bool,np.bool_)):
             raise ValueError('Newton option line_search must be a boolean')
         self.line_search=bool(self.line_search)
@@ -66,6 +98,7 @@ class NonlinearSolidResult:
     path_factor: float = 0.0
     control_displacement: float = None
     state_signature: object = field(default=None, repr=False)
+    completion: str = 'complete'
 
     def __getattribute__(self, name):
         value = object.__getattribute__(self, name)
@@ -88,8 +121,13 @@ class _IncrementFailure(RuntimeError):
 
 class NonlinearSolidSolver:
     def __init__(self, dm, quadrature="four", options=None, reinforcement=None,
-                 geometric_nonlinearity=False):
+                 geometric_nonlinearity=False, run_control=None, linear_backend=None, run_settings=None):
         self.dm = dm
+        self.run_control = run_control
+        self.linear_backend = linear_backend
+        self.run_settings = run_settings
+        self.material_viscosity_overrides = []
+        viscosity_changes = {}
         if not isinstance(geometric_nonlinearity,(bool,np.bool_)):
             raise ValueError('geometric_nonlinearity must be a boolean')
         self.geometric_nonlinearity=bool(geometric_nonlinearity)
@@ -139,11 +177,31 @@ class NonlinearSolidSolver:
                 raise ValueError('Tet10 coordinates disagree with connected solid nodes')
             material_data = data["material"]
             material = material_data if hasattr(material_data, "integrate") else material_from_dict(material_data)
+            if run_settings is not None:
+                from .viscous_concrete import material_with_viscosity
+                old_kind = type(material).__name__
+                old_viscosity = float(getattr(material,'damage_viscosity',0.))
+                material = material_with_viscosity(material, run_settings.damage_viscosity)
+                effective_viscosity = float(getattr(material,'damage_viscosity',0.))
+                if old_viscosity != effective_viscosity or old_kind != type(material).__name__:
+                    key = (old_kind,old_viscosity,type(material).__name__,effective_viscosity)
+                    if key not in viscosity_changes:
+                        viscosity_changes[key] = {'saved_material':old_kind,'saved_damage_viscosity':old_viscosity,
+                            'effective_material':type(material).__name__,'effective_damage_viscosity':effective_viscosity,'elements':0}
+                    viscosity_changes[key]['elements'] += 1
             self.elements.append(element_type(data["coords"], material, quadrature))
             self.dofs.append((indices[:, None]*3+np.arange(3)).ravel())
             self.element_ids.append(data["id"])
         if len(set(self.element_ids)) != len(self.element_ids):
             raise ValueError("Solid element IDs must be unique")
+        if run_settings is not None and run_settings.damage_viscosity and not any(
+                getattr(element.material,'damage_viscosity',0.) > 0 for element in self.elements):
+            raise ValueError('Damage viscosity requires at least one concrete continuum material')
+        self.material_viscosity_overrides = list(viscosity_changes.values())
+        if run_control is not None:
+            for change in self.material_viscosity_overrides:
+                run_control.log(f"Material viscosity override: {change['saved_material']} / {change['saved_damage_viscosity']:.6g} "
+                    f"-> {change['effective_material']} / {change['effective_damage_viscosity']:.6g}; {change['elements']} elements")
         self.dofs = np.asarray(self.dofs)
         self.rows = np.repeat(self.dofs, 30, axis=1).ravel()
         self.cols = np.tile(self.dofs, (1, 30)).ravel()
@@ -251,7 +309,9 @@ class NonlinearSolidSolver:
             self._bar_scatter = cached = (hosts, layers, scatter)
         return cached[1], cached[2]
 
+    @timed('element_bar_mechanics')
     def assemble(self, displacement):
+        count('assemblies')
         u = np.asarray(displacement, dtype=float)
         if u.shape != (self.total_dofs,) or not np.all(np.isfinite(u)):
             raise ValueError("Solid displacement must be a finite global DOF vector")
@@ -300,16 +360,18 @@ class NonlinearSolidSolver:
         if (self.total_dofs == self._pattern_total_dofs and
                 np.array_equal(self.rows, self._pattern_rows) and
                 np.array_equal(self.cols, self._pattern_cols)):
-            values = np.bincount(self._assembly_slots,
-                                 weights=local_stiffness.ravel()[self._assembly_order],
-                                 minlength=len(self._assembly_indices))
-            stiffness = csc_matrix((values, self._assembly_indices, self._assembly_indptr),
-                                   shape=(self.total_dofs, self.total_dofs)) + self.penalty
+            with measure('scatter'):
+                values = np.bincount(self._assembly_slots,
+                                     weights=local_stiffness.ravel()[self._assembly_order],
+                                     minlength=len(self._assembly_indices))
+                stiffness = csc_matrix((values, self._assembly_indices, self._assembly_indptr),
+                                       shape=(self.total_dofs, self.total_dofs)) + self.penalty
         else:
             # Public scripting callers can alter maps after construction.
             # Their exceptional inputs retain the original COO/scatter checks.
-            stiffness = coo_matrix((local_stiffness.ravel(), (self.rows, self.cols)),
-                                   shape=(self.total_dofs, self.total_dofs)).tocsc() + self.penalty
+            with measure('scatter'):
+                stiffness = coo_matrix((local_stiffness.ravel(), (self.rows, self.cols)),
+                                       shape=(self.total_dofs, self.total_dofs)).tocsc() + self.penalty
         force += self.penalty @ u
         return stiffness, force, responses, bar_responses
 
@@ -362,7 +424,11 @@ class NonlinearSolidSolver:
                 vector[start:start+6] += factor*np.asarray(cut_force)
         return vector
 
+    @timed('line_search_overhead')
     def _increment(self, initial, target, source, boundary_values):
+        if requested_newton_changes(self.options):
+            from .solid_opt_in_newton import load_increment
+            return load_increment(self, initial, target, source, boundary_values)
         options = self.options
         load = self._load_vector(source, target)
         u = initial.copy()
@@ -401,10 +467,18 @@ class NonlinearSolidSolver:
                 })
             if iteration == options.max_iterations:
                 break
+            count('newton_iterations')
             with warnings.catch_warnings():
                 warnings.simplefilter("error", MatrixRankWarning)
                 try:
-                    correction = spsolve(self._free_tangent(stiffness, free), residual[free])
+                    with measure('factorization'):
+                        if getattr(self, 'linear_backend', None) is None:
+                            correction = spsolve(self._free_tangent(stiffness, free), residual[free])
+                        else:
+                            self.linear_backend.numeric_factorization(
+                                self._free_tangent(stiffness, free),
+                                self._backend_boundary_key(boundary_values, free))
+                            correction = self.linear_backend.solve(residual[free])
                 except (MatrixRankWarning, RuntimeError, ValueError) as exc:
                     raise _IncrementFailure(f"Singular or invalid tangent: {exc}") from exc
             if not np.all(np.isfinite(correction)):
@@ -450,6 +524,7 @@ class NonlinearSolidSolver:
         factors = np.asarray(list(load_factors) if load_factors is not None else np.linspace(.1, 1., 10), dtype=float)
         if factors.ndim != 1 or len(factors) == 0 or not np.all(np.isfinite(factors)):
             raise ValueError("Load path must contain finite scalar factors")
+        adaptive = self._adaptive_controller(factors)
         target_index = 0
 
         def notify(message, percent):
@@ -479,9 +554,11 @@ class NonlinearSolidSolver:
         # mechanism/orphan DOF as a converged analysis.
         initial_free = self._free_mask(boundary_values)
         if np.any(initial_free):
-            initial_stiffness = self._free_tangent(self.assemble(u)[0], initial_free)
+            with self._attempt_context(0.,0.):
+                initial_stiffness = self._free_tangent(self.assemble(u)[0], initial_free)
             try:
-                factorization = splu(initial_stiffness)
+                with measure('factorization'):
+                    factorization = splu(initial_stiffness)
             except (RuntimeError, ValueError) as failure:
                 raise NonlinearConvergenceError(f'Singular initial solid tangent: {failure}') from failure
             pivots = np.abs(factorization.U.diagonal())
@@ -490,12 +567,26 @@ class NonlinearSolidSolver:
 
         def advance(target, depth):
             nonlocal u, current
+            observer = self.run_control
+            if observer is not None:
+                observer.checkpoint()
+            attempt_start = time.perf_counter()
+            count('attempts')
             try:
-                outcome = self._increment(u, target, source, boundary_values)
+                with self._attempt_context(current,target):
+                    outcome = self._increment(u, target, source, boundary_values)
             except _IncrementFailure as failure:
                 self.failed_attempts.append({"from": current, "target": float(target), "reason": str(failure)})
+                adaptive_failure = self._reject_adaptive(adaptive,failure,'Solid load path') if adaptive is not None else None
+                if observer is not None:
+                    observer.rejected()
+                    observer.checkpoint()
                 notify(f"Solid Newton: rejected factor {target:.6g}; {failure}",
                        10 + int(target_index / len(factors) * 80))
+                if adaptive is not None:
+                    if adaptive_failure is not None:
+                        raise adaptive_failure
+                    return
                 if depth >= self.options.max_cutbacks or abs(target-current)/2 < self.options.minimum_step:
                     if self.result is not None:
                         self.result.converged = False
@@ -506,13 +597,16 @@ class NonlinearSolidSolver:
                 advance(target, depth+1)
                 return
             displacement, reactions, responses, bar_responses, step = outcome
+            if any(getattr(element.material,'damage_viscosity',0.) > 0 for element in self.elements):
+                step['pseudo_time_increment'] = abs(float(target)-current)
             for element, response in zip(self.elements, responses):
                 element.commit(response)
             for (_, bar), response in zip(self.bars, bar_responses):
                 bar.commit(response)
             u, current = displacement, float(target)
-            records = element_snapshots(self.elements, self.element_ids)
-            bar_records = bar_snapshots(self.bars, self.element_ids)
+            with measure('snapshots'):
+                records = element_snapshots(self.elements, self.element_ids)
+                bar_records = bar_snapshots(self.bars, self.element_ids)
             if self.options.store_history:
                 step.update({"displacements": DeferredList(u), "reactions": DeferredList(reactions),
                              "element_results": independent_records(records),
@@ -522,9 +616,25 @@ class NonlinearSolidSolver:
                                               bar_records, list(steps), True, current,
                                               step.array_value('external_loads'), current,
                                               state_signature=signature)
+            if adaptive is not None:
+                adaptive.accepted(current,step['iterations'],self._maximum_inviscid_damage() if adaptive.onset_limiting else 0.)
+                self._record_adaptive(adaptive,step)
+            if observer is not None:
+                with measure('snapshots'):
+                    observer.accepted(self.result, step, time.perf_counter()-attempt_start)
             notify(f"Solid Newton: accepted factor {current:.6g}; iterations {step['iterations']}; "
                    f"residual {step['residual_norm']:.6g} N (tolerance {step['force_tolerance']:.6g} N)",
                    10 + int(target_index / len(factors) * 80))
+            if observer is not None:
+                observer.checkpoint()
+        if adaptive is not None:
+            while not adaptive.complete:
+                target_index = min(len(factors)-1,int(abs(adaptive.current/adaptive.final)*len(factors)))
+                target = adaptive.propose()
+                notify(f'Solid adaptive Newton: attempting factor {target:.9g}; increment {abs(target-current):.9g}',
+                       10+int(abs(current/adaptive.final)*80))
+                advance(float(target),0)
+            return self.result
         for target_index, target in enumerate(factors):
             notify(f"Solid Newton: solving path step {target_index+1}/{len(factors)} (factor {target:.6g})",
                    10 + int(target_index / len(factors) * 80))
@@ -533,10 +643,64 @@ class NonlinearSolidSolver:
                    10 + int((target_index+1) / len(factors) * 80))
         return self.result
 
+    def _maximum_inviscid_damage(self):
+        return max((float(state.get('inviscid_tensile_damage',state.get('tensile_damage',0.)))
+                    for element in self.elements for state in element.committed_states if state is not None),default=0.)
+
+    def _adaptive_controller(self, factors, initial_result=None, initial_state=None):
+        settings = self.run_settings
+        self.adaptive_history = None
+        if settings is None or settings.stepping_method == 'legacy' or getattr(settings,'control_method','displacement') != 'displacement':
+            return None
+        increments = np.diff(np.r_[0.,factors])
+        if not (np.all(increments > 0) or np.all(increments < 0)):
+            raise ValueError('Adaptive stepping requires a strictly monotonic normalized factor path')
+        from .adaptive_path import AdaptivePathController
+        controller = AdaptivePathController(initial_fraction=settings.initial_fraction,
+            maximum_fraction=settings.maximum_fraction,minimum_fraction=self.options.minimum_step,
+            target_iterations=settings.target_iterations,growth=settings.step_growth,
+            onset_limiting=settings.onset_limiting,onset_fraction=settings.onset_fraction,
+            onset_steps=settings.onset_steps,final=float(factors[-1]))
+        history = (initial_state.get('adaptive_history') if initial_state is not None else
+                   self._result_field(initial_result,'adaptive_history'))
+        controller.seed_damage(self._maximum_inviscid_damage() if initial_result is not None or initial_state is not None else 0.,history)
+        self.adaptive_history = controller.metadata()
+        return controller
+
+    def _record_adaptive(self, controller, step=None):
+        self.adaptive_history = controller.metadata()
+        if self.result is not None:
+            self.result.adaptive_history = deepcopy(self.adaptive_history)
+        if step is not None:
+            step['accepted_increment'] = controller.accepted_increments[-1]
+            step['next_increment'] = controller.increment
+            step['damage_onset_detected'] = controller.onset_detected
+            step['onset_remaining'] = controller.onset_remaining
+
+    def _reject_adaptive(self, controller, failure, label):
+        from .adaptive_path import AdaptiveStepLimit
+        try:
+            controller.rejected()
+        except AdaptiveStepLimit as limit:
+            self._record_adaptive(controller)
+            if self.result is not None:
+                self.result.converged = False
+            error = NonlinearConvergenceError(f'{label} reached the minimum adaptive increment: {failure}',self.result)
+            error.__cause__ = limit
+            return error
+        self._record_adaptive(controller)
+        return None
+
+    def _attempt_context(self, previous, target):
+        if any(getattr(element.material, 'damage_viscosity', 0.) > 0 for element in self.elements):
+            from .viscous_concrete import attempt_path_increment
+            return attempt_path_increment(abs(float(target)-float(previous)))
+        return nullcontext()
+
     def _state_signature(self):
         """Guard continuation against a different mesh, quadrature or material."""
         def material_signature(material):
-            names=('E','nu','fy','H','ft','fc','Gf','Gc','length_scale','residual_stiffness')
+            names=('E','nu','fy','H','ft','fc','Gf','Gc','length_scale','residual_stiffness','damage_viscosity')
             return (type(material).__name__, tuple((name,float(getattr(material,name)))
                     for name in names if hasattr(material,name)))
         return {
@@ -554,11 +718,14 @@ class NonlinearSolidSolver:
         """Copy an accepted checkpoint for branching/continuation on this mesh."""
         if self.result is None:
             raise ValueError('No accepted solid state is available to capture')
-        return {'signature':self._state_signature(),
+        checkpoint = {'signature':self._state_signature(),
                 'displacements':self.result.displacements.copy(),
                 'external_loads':self.result.external_loads.copy(),
                 'element_states':[deepcopy(element.committed_states) for element in self.elements],
                 'bar_states':[deepcopy(bar.committed_states) for _,bar in self.bars]}
+        if getattr(self,'adaptive_history',None) is not None:
+            checkpoint['adaptive_history'] = deepcopy(self.adaptive_history)
+        return checkpoint
 
     @staticmethod
     def _result_field(result, name, default=None):
@@ -615,16 +782,31 @@ class NonlinearSolidSolver:
         for (_,bar),saved in zip(self.bars,bar_states):
             bar.committed_states=deepcopy(saved); bar.committed_response=None
 
-    def _control_correction(self, stiffness, residual, reference, control, control_residual):
+    @staticmethod
+    def _backend_boundary_key(boundary_values, free):
+        # Values are included, not only restrained indices: a changed boundary
+        # configuration must not retain ordering or symbolic analysis caches.
+        values = tuple((dof, ('callback', id(value)) if callable(value) else float(value))
+                       for dof, value in sorted(boundary_values.items()))
+        return free.tobytes(), values
+
+    def _control_correction(self, stiffness, residual, reference, control, control_residual,
+                            linear_backend=None, boundary_key=None):
         """Exact bordered Newton solve; K alone may be singular at a limit point."""
+        backend = linear_backend if linear_backend is not None else getattr(self, 'linear_backend', None)
         if np.linalg.norm(reference)==0 or np.linalg.norm(control)==0:
             raise _IncrementFailure('Displacement control requires a free reference load and free control DOF')
         try:
-            factorization=splu(stiffness.tocsc())
+            with measure('factorization'):
+                if backend is None:
+                    factorization=splu(stiffness.tocsc())
+                else:
+                    factorization=backend.numeric_factorization(stiffness.tocsc(), boundary_key)
         except (RuntimeError,ValueError):
             factorization=None
         if factorization is not None:
-            solutions=factorization.solve(np.column_stack((residual,reference)))
+            with measure('back_substitution'):
+                solutions=factorization.solve(np.column_stack((residual,reference)))
             a,b=solutions[:,0],solutions[:,1]
             denominator=float(control @ b)
             threshold=100*np.finfo(float).eps*np.linalg.norm(control)*np.linalg.norm(b)
@@ -633,6 +815,8 @@ class NonlinearSolidSolver:
             delta_factor=(float(control_residual)-float(control @ a))/denominator
             correction=a+b*delta_factor
         else:
+            if backend is not None:
+                backend.log('Solid bordered tangent fallback: SciPy pivot-checked augmented solve')
             # Scale both variables and the control equation to avoid comparing
             # force/length tangent pivots with dimensionless constraint pivots.
             diagonal=np.abs(stiffness.diagonal())
@@ -643,11 +827,13 @@ class NonlinearSolidSolver:
             augmented=bmat([[D @ stiffness @ D,csc_matrix((-p/pn)[:,None])],
                             [csc_matrix((c/cn)[None,:]),csc_matrix((1,1))]],format='csc')
             try:
-                lu=splu(augmented)
+                with measure('factorization'):
+                    lu=splu(augmented)
                 pivots=np.abs(lu.U.diagonal())
                 if not np.all(np.isfinite(pivots)) or pivots.min()<=100*np.finfo(float).eps*pivots.max():
                     raise ValueError('rank deficient augmented tangent')
-                solution=lu.solve(np.r_[residual*inverse,float(control_residual)/cn])
+                with measure('back_substitution'):
+                    solution=lu.solve(np.r_[residual*inverse,float(control_residual)/cn])
             except (RuntimeError,ValueError) as exc:
                 raise _IncrementFailure(f'Singular augmented displacement-control tangent: {exc}') from exc
             correction=solution[:-1]*inverse; delta_factor=float(solution[-1]/pn)
@@ -655,8 +841,13 @@ class NonlinearSolidSolver:
             raise _IncrementFailure('Nonfinite displacement-control Newton correction')
         return correction,float(delta_factor)
 
+    @timed('line_search_overhead')
     def _displacement_increment(self, initial, initial_factor, reference, baseline,
                                 control, target, boundary_values, control_tolerance):
+        if requested_newton_changes(self.options):
+            from .solid_opt_in_newton import displacement_increment
+            return displacement_increment(self, initial, initial_factor, reference, baseline,
+                control, target, boundary_values, control_tolerance)
         options=self.options; u=initial.copy(); factor=float(initial_factor)
         free=self._free_mask(boundary_values)
         for dof,value in boundary_values.items(): u[dof]=value
@@ -686,8 +877,10 @@ class NonlinearSolidSolver:
                     'external_loads':DeferredList(load),
                 })
             if iteration==options.max_iterations: break
+            count('newton_iterations')
             correction,delta_factor=self._control_correction(
-                self._free_tangent(stiffness,free),residual[free],reference[free],control[free],error)
+                self._free_tangent(stiffness,free),residual[free],reference[free],control[free],error,
+                boundary_key=self._backend_boundary_key(boundary_values, free))
             merit=np.hypot(residual_norm/reference_scale,error/control_scale)
             alpha=1.; accepted=False
             for _ in range(options.line_search_steps if options.line_search else 1):
@@ -775,7 +968,8 @@ class NonlinearSolidSolver:
             else:
                 for obj in self.elements+[bar for _,bar in self.bars]:
                     obj.committed_states=[None for _ in obj.committed_states]; obj.committed_response=None
-            stiffness,force,responses,bar_responses=self.assemble(u)
+            with self._attempt_context(0.,0.):
+                stiffness,force,responses,bar_responses=self.assemble(u)
             initial_tolerance=self.options.absolute_force_tolerance+self.options.relative_force_tolerance*max(
                 float(np.linalg.norm(baseline)),float(np.linalg.norm(force[~free])),1.)
             if np.linalg.norm((baseline-force)[free])>initial_tolerance:
@@ -783,7 +977,8 @@ class NonlinearSolidSolver:
             # An unloaded zero residual cannot hide an orphan/mechanism; test
             # the bordered system, which can remain nonsingular at a limit point.
             self._control_correction(self._free_tangent(stiffness,free),np.zeros(np.count_nonzero(free)),
-                                     reference[free],control[free],0.)
+                                     reference[free],control[free],0.,
+                                     boundary_key=self._backend_boundary_key(boundary_values, free))
         except Exception as failure:
             for obj,(states,response) in zip(self.elements+[bar for _,bar in self.bars],original):
                 obj.committed_states=states; obj.committed_response=response
@@ -797,6 +992,7 @@ class NonlinearSolidSolver:
         bar_records=bar_snapshots(self.bars,self.element_ids)
         signature=self._state_signature()
         self.result=NonlinearSolidResult(u.copy(),force-baseline,records,bar_records,[],True,0.,baseline.copy(),0.,q0,signature)
+        adaptive = self._adaptive_controller(factors,initial_result,initial_state)
         target_index=0
         def notify(message):
             if progress_callback is not None:
@@ -804,24 +1000,48 @@ class NonlinearSolidSolver:
                 except Exception: pass
         def advance(target,depth):
             nonlocal u,current,factor
+            observer = self.run_control
+            if observer is not None:
+                observer.checkpoint()
+            attempt_start = time.perf_counter()
+            count('attempts')
             qtarget=q0+float(target)*(target_displacement-q0)
+            attempt_tolerance=float(control_tolerance)
+            terminal_attempt=adaptive is not None and float(target)==adaptive.final
+            if terminal_attempt:
+                from .solid_terminal_control import terminal_control_tolerance
+                attempt_tolerance=terminal_control_tolerance(attempt_tolerance,qtarget,float(control @ u))
             try:
-                outcome=self._displacement_increment(u,factor,reference,baseline,control,qtarget,
-                                                      boundary_values,float(control_tolerance))
+                with self._attempt_context(current,target):
+                    outcome=self._displacement_increment(u,factor,reference,baseline,control,qtarget,
+                                                          boundary_values,attempt_tolerance)
+                if terminal_attempt:
+                    outcome[-1]['terminal_control_tolerance']=attempt_tolerance
             except _IncrementFailure as failure:
                 self.failed_attempts.append({'from':current,'target':float(target),
                                              'target_control_displacement':qtarget,'reason':str(failure)})
+                adaptive_failure = self._reject_adaptive(adaptive,failure,'Solid displacement path') if adaptive is not None else None
+                if observer is not None:
+                    observer.rejected()
+                    observer.checkpoint()
                 notify(f'Solid displacement control: rejected path {target:.6g}; {failure}')
+                if adaptive is not None:
+                    if adaptive_failure is not None:
+                        raise adaptive_failure
+                    return
                 if depth>=self.options.max_cutbacks or abs(target-current)/2<self.options.minimum_step:
                     self.result.converged=False
                     raise NonlinearConvergenceError(f'Solid displacement path failed at {qtarget:.6g}: {failure}',self.result) from failure
                 midpoint=(current+target)/2; advance(midpoint,depth+1); advance(target,depth+1); return
             displacement,new_factor,reactions,responses,bar_responses,step=outcome
+            if any(getattr(element.material,'damage_viscosity',0.) > 0 for element in self.elements):
+                step['pseudo_time_increment'] = abs(float(target)-current)
             for element,response in zip(self.elements,responses): element.commit(response)
             for (_,bar),response in zip(self.bars,bar_responses): bar.commit(response)
             u=displacement; current=float(target); factor=float(new_factor)
-            records=element_snapshots(self.elements,self.element_ids)
-            bar_records=bar_snapshots(self.bars,self.element_ids)
+            with measure('snapshots'):
+                records=element_snapshots(self.elements,self.element_ids)
+                bar_records=bar_snapshots(self.bars,self.element_ids)
             step['path_factor']=current
             if self.options.store_history:
                 step.update({'displacements':DeferredList(u),'reactions':DeferredList(reactions),
@@ -830,7 +1050,20 @@ class NonlinearSolidSolver:
             steps.append(step)
             self.result=NonlinearSolidResult(u.copy(),reactions.copy(),records,bar_records,list(steps),
                 True,factor,baseline+factor*reference,current,float(control @ u),signature)
+            if adaptive is not None:
+                adaptive.accepted(current,step['iterations'],self._maximum_inviscid_damage() if adaptive.onset_limiting else 0.)
+                self._record_adaptive(adaptive,step)
+            if observer is not None:
+                with measure('snapshots'):
+                    observer.accepted(self.result, step, time.perf_counter()-attempt_start)
             notify(f'Solid displacement control: accepted path {current:.6g}; lambda {factor:.6g}; '
                    f'q {self.result.control_displacement:.6g}; residual {step["residual_norm"]:.6g} N')
-        for target_index,target in enumerate(factors): advance(float(target),0)
+            if observer is not None:
+                observer.checkpoint()
+        if adaptive is not None:
+            while not adaptive.complete:
+                target_index = min(len(factors)-1,int(abs(adaptive.current/adaptive.final)*len(factors)))
+                advance(float(adaptive.propose()),0)
+        else:
+            for target_index,target in enumerate(factors): advance(float(target),0)
         return self.result

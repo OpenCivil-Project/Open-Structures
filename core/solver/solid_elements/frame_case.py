@@ -144,10 +144,14 @@ def _case_load_vector(dm,patterns):
                 raise ValueError('Solid self-weight density must be finite and nonnegative')
             if density==0: continue
             coordinates=np.asarray(element['coords'])
-            midpoints=np.array([(coordinates[a]+coordinates[b])/2 for a,b in EDGES])
-            scale=np.linalg.norm(np.ptp(coordinates,axis=0))
-            affine=np.allclose(coordinates[4:],midpoints,rtol=0,atol=scale*1e-12)
-            body=Tet10Kinematics(coordinates,quadrature='four' if affine else 'duffy4').body_force([0.,0.,-density*multiplier])
+            if element.get('element_type') == 'Hex8 B-bar':
+                from .hex8 import Hex8Kinematics
+                body=Hex8Kinematics(coordinates).body_force([0.,0.,-density*multiplier])
+            else:
+                midpoints=np.array([(coordinates[a]+coordinates[b])/2 for a,b in EDGES])
+                scale=np.linalg.norm(np.ptp(coordinates,axis=0))
+                affine=np.allclose(coordinates[4:],midpoints,rtol=0,atol=scale*1e-12)
+                body=Tet10Kinematics(coordinates,quadrature='four' if affine else 'duffy4').body_force([0.,0.,-density*multiplier])
             dofs=(np.array(element['node_indices'])[:,None]*3+np.arange(3)).ravel()
             np.add.at(vector,dofs,body)
     return vector

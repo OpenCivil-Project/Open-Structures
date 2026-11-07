@@ -15,14 +15,15 @@ import tempfile
 import numpy as np
 
 _MODEL_NAMES = {"LinearElastic3D": "elastic", "J2Steel3D": "j2_steel",
-                "ConcreteDamage3D": "concrete_damage", "UniaxialSteel": "steel",
+                "ConcreteDamage3D": "concrete_damage", "ViscoConcreteDamage3D": "concrete_damage", "UniaxialSteel": "steel",
                 "UniaxialElastic": "uniaxial_elastic", "PhaseFieldMaterial3D": "at1_phase_field"}
 
 _STRESS_COMPONENTS = ("sxx", "syy", "szz", "sxy", "syz", "sxz")
 _STRAIN_COMPONENTS = ("exx", "eyy", "ezz", "gxy", "gyz", "gxz")
 _ENERGY_COMPONENTS = ("tensile_energy", "compressive_energy", "stored_energy")
 _SCALAR_COMPONENTS = ("tensile_damage", "compression_damage", "crack_indicator",
-                      "phase", "degradation") + _ENERGY_COMPONENTS
+                      "phase", "degradation", "inviscid_tensile_damage", "inviscid_compression_damage",
+                      "regularized_tensile_damage", "regularized_compression_damage") + _ENERGY_COMPONENTS
 _PRINCIPAL_STRESS = tuple(f"principal_stress_{i}" for i in (1, 2, 3))
 _PRINCIPAL_STRAIN = tuple(f"principal_strain_{i}" for i in (1, 2, 3))
 RESULT_COMPONENTS = (("von_mises",) + _STRESS_COMPONENTS + _STRAIN_COMPONENTS
@@ -48,7 +49,7 @@ def _json_value(value):
     if model is not None:
         parameters = {k: float(getattr(value, k)) for k in
                       ("E", "nu", "fy", "H", "ft", "fc", "Gf", "Gc",
-                       "length_scale", "residual_stiffness") if hasattr(value, k)}
+                       "length_scale", "residual_stiffness", "damage_viscosity") if hasattr(value, k)}
         if hasattr(value, "integrate_scalar"):
             return {"model": model, **parameters}
         return {"solid_material": {"model": model, **parameters},
@@ -60,6 +61,74 @@ def _result_value(result, name, default=None):
     if isinstance(result, dict):
         return result.get(name, default)
     return getattr(result, name, default)
+
+
+def _uncached_export_records(records):
+    """Format one deferred collection without retaining export-only caches."""
+    if records.value is not None:
+        return records.value
+    from copy import copy
+    from .nonlinear_element import NonlinearTet10, TrialElementResponse
+    from .embedded_reinforcement import EmbeddedBarSegment, TrialBarResponse
+    if any(kind not in ('element', 'bar') or
+           type(response) is not (TrialElementResponse if kind == 'element' else TrialBarResponse)
+           for kind, view, identifier, response in records.entries):
+        return records.resolve()
+    exported = []
+    for kind, view, identifier, response in records.entries:
+        # The scratch response owns its formatting cache. The frozen numerical
+        # payload is read through the unchanged result_record implementation.
+        scratch = copy(response)
+        exported.append(NonlinearTet10.result_record(view, identifier, scratch)
+                        if kind == 'element' else
+                        EmbeddedBarSegment.result_record(view, identifier, scratch))
+    return exported
+
+
+def _step_json_value(step):
+    """Use legacy normalization while keeping native deferred caches unread."""
+    try:
+        from .result_snapshots import SnapshotStep, DeferredList, DeferredRecords
+    except ImportError:  # Standalone result I/O uses ordinary dictionaries.
+        return _json_value(step)
+    if type(step) is not SnapshotStep:
+        return _json_value(step)
+    values = {}
+    for key in step:
+        value = dict.__getitem__(step, key)
+        if type(value) is DeferredList:
+            value = value.array if value.value is None else value.value
+        elif type(value) is DeferredRecords:
+            value = _uncached_export_records(value)
+        elif isinstance(value, (DeferredList, DeferredRecords)):
+            value = step[key]  # Custom deferred types keep their public hook.
+        values[str(key)] = _json_value(value)
+    return values
+
+
+def _write_result_payload(stream, payload):
+    """Bound temporary JSON to one root field or accepted state at a time."""
+    options = dict(ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+    stream.write('{')
+    first_field = True
+    for key, value in payload.items():
+        if not first_field:
+            stream.write(',')
+        first_field = False
+        stream.write(json.dumps(str(key), **options))
+        stream.write(':')
+        if key == 'steps':
+            stream.write('[')
+            first_step = True
+            for step in value:
+                if not first_step:
+                    stream.write(',')
+                first_step = False
+                stream.write(json.dumps(_step_json_value(step), **options))
+            stream.write(']')
+        else:
+            stream.write(json.dumps(_json_value(value), **options))
+    stream.write('}')
 
 
 def save_result(path, dm, result, metadata=None):
@@ -86,11 +155,22 @@ def save_result(path, dm, result, metadata=None):
     finite_strain = "green_lagrange" in strain_measures
     phase_field = any("phase_field" in record for record in records)
     material_models = set()
+    solver = getattr(dm,'solid_solver',None)
+    solver_ids = getattr(solver,'element_ids',[])
+    solver_elements = getattr(solver,'elements',[])
+    actual_materials = ({identifier: item.material for identifier,item in zip(solver_ids,solver_elements)}
+        if len(solver_ids) == len(solver_elements) and set(solver_ids) == {item['id'] for item in dm.elements} else {})
     for element in dm.elements:
-        material = element.get("material")
+        material = actual_materials.get(element['id'],element.get("material"))
         if isinstance(material,dict):
-            definition = material.get("solid_material",material)
-            material_models.add(str(definition.get("model","elastic")))
+            # Use the same opt-in selector precedence as the constitutive
+            # factory; frame/OS type and bare model names are not selectors.
+            try:
+                from .materials import _material_config
+            except ImportError:
+                from materials import _material_config
+            _, model = _material_config(material)
+            material_models.add(model)
         else:
             material_models.add(_MODEL_NAMES.get(type(material).__name__,type(material).__name__))
     if phase_field:
@@ -122,7 +202,10 @@ def save_result(path, dm, result, metadata=None):
     payload = {
         "schema": {"name": "opencivil.solid_result", "version": 1},
         "status": "SUCCESS" if converged else "FAILED",
+        "completion": _result_value(result, "completion", "complete" if converged else "incomplete"),
         "analysis": {"kinematics": kinematics, "nonlinearity": nonlinearity,
+                     "element_type": ('Hex8 B-bar' if dm.elements and all(
+                         element.get('element_type') == 'Hex8 B-bar' for element in dm.elements) else 'Tet10'),
                      "material_models": sorted(material_models),
                      "strain_measures": strain_measures, "stress_measures": stress_measures,
                      "fracture_model": "AT1" if phase_field else None,
@@ -157,20 +240,21 @@ def save_result(path, dm, result, metadata=None):
                         "path_factor": path_factor, "control_displacement": control_displacement,
                         "external_load_norm": float(np.linalg.norm(external_loads)) if external_loads is not None else None,
                         "accepted_steps": accepted_steps, "saved_steps": len(steps),
-                        "step_diagnostics": [{k: v for k, v in step.items() if k not in
+                        "step_diagnostics": [{k: step[k] for k in step if k not in
                             ("displacements", "reactions", "external_loads", "phase_node_indices",
                              "phase_values", "element_results", "reinforcement_results")}
                             for step in steps], "metadata": metadata or {}},
     }
-    encoded = json.dumps(_json_value(payload), ensure_ascii=False, allow_nan=False,
-                         separators=(",", ":"))
+    adaptive_history = _result_value(result,'adaptive_history',None)
+    if adaptive_history is not None:
+        payload['adaptive_history'] = adaptive_history
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(prefix=destination.name + ".", suffix=".tmp",
                                          dir=str(destination.parent))
     try:
         with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
-            stream.write(encoded)
+            _write_result_payload(stream, payload)
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())

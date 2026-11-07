@@ -16,10 +16,12 @@ from .material_batch import (MaterialPointData, builtin_batch_material,
                              pack_states, state_fingerprint)
 from .materials import (ConcreteDamage3D, J2Steel3D, LinearElastic3D,
                         UniaxialElastic, UniaxialSteel)
+from .viscous_concrete import ViscoConcreteDamage3D
 from .nonlinear_element import (NonlinearTet10, TrialElementResponse,
                                 _SCALAR_EVALUATE, _SCALAR_MATERIAL_RESPONSE)
 from .total_lagrangian import TotalLagrangianTet10, _SCALAR_TOTAL_EVALUATE
 from .trial_response import plain_histories, safe_record_values
+from .solid_run_control import measure
 
 
 @dataclass
@@ -35,10 +37,11 @@ class BatchEvaluation:
 _BATCH_ELEMENT_EVALUATE = NonlinearTet10.evaluate_batch_trial
 _BATCH_BAR_EVALUATE = EmbeddedBarSegment.evaluate_batch_trial
 _BATCH_MATERIAL_METHODS = {kind: kind.integrate_batch for kind in (
-    LinearElastic3D, ConcreteDamage3D, J2Steel3D, UniaxialElastic, UniaxialSteel)}
+    LinearElastic3D, ConcreteDamage3D, ViscoConcreteDamage3D, J2Steel3D, UniaxialElastic, UniaxialSteel)}
 _MATERIAL_FIELDS = {
     LinearElastic3D: ('C',),
     ConcreteDamage3D: ('C', 'E', 'ft', 'fc', 'Gf', 'Gc', 'mu', 'lam', 'energy_scale'),
+    ViscoConcreteDamage3D: ('C', 'E', 'ft', 'fc', 'Gf', 'Gc', 'mu', 'lam', 'energy_scale', 'damage_viscosity'),
     J2Steel3D: ('C', 'G', 'fy', 'H', '_Pdev', '_Ddev', '_Dvol'),
     UniaxialElastic: ('E',),
     UniaxialSteel: ('E', 'fy', 'H'),
@@ -293,8 +296,9 @@ class BatchedSolidEvaluator:
             strains = (bs @ u[:, None, :, None])[..., 0]
         if not safe_record_values(strains):
             return None
-        response = material.integrate_batch(strains.reshape(-1, 6), old,
-            characteristic_length=np.repeat(data['characteristic_length'], q))
+        with measure('material_integration'):
+            response = material.integrate_batch(strains.reshape(-1, 6), old,
+                characteristic_length=np.repeat(data['characteristic_length'], q))
         if response._scalar_records is not None:
             return None
         stress = np.asarray(response.stress, dtype=float).reshape(count, q, 6)
@@ -337,7 +341,8 @@ class BatchedSolidEvaluator:
             strains = (bs[...,None,:] @ u[:,None,:,None])[...,0,0]
         if not safe_record_values(strains):
             return None
-        response = material.integrate_batch(strains.ravel(), old)
+        with measure('material_integration'):
+            response = material.integrate_batch(strains.ravel(), old)
         if response._scalar_records is not None:
             return None
         stress = np.asarray(response.stress, dtype=float).reshape(count, q)

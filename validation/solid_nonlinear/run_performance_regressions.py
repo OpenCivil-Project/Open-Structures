@@ -9,6 +9,7 @@ from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -58,23 +59,61 @@ def select_frame_case_fixture():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pattern", default="test_solid_*.py")
+    parser.add_argument("--test-name", action="append",
+                        help="Run an exact unittest name; repeat to reuse completed suite verification and rerun only affected checks.")
     parser.add_argument("--real-oracle", action="store_true",
                         help="Enable the existing explicit TWO-step real-beam oracle.")
     parser.add_argument("--fixture-case-plan", action="store_true",
                         help="Use the checked-in model for frame-case planning assertions only.")
     parser.add_argument("--log", type=Path, help="Write a UTF-8 log inside this Python process.")
+    parser.add_argument("--isolated-home", action="store_true",
+                        help="Keep application preferences/recent-project writes in a temporary home for this test process and its children.")
+    parser.add_argument("--blas-threads", type=int, choices=(1, 2, 4),
+                        help="Testing-only BLAS/OpenMP process configuration, applied before numeric imports; does not change solver settings.")
     args = parser.parse_args()
     if args.real_oracle:
         os.environ["OPENCIVIL_SOLID_REAL_PERFORMANCE_ORACLE"] = "1"
 
     with ExitStack() as stack:
+        if args.blas_threads is not None:
+            thread_variables = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")
+            previous_threads = {name: os.environ.get(name) for name in thread_variables}
+            def restore_threads():
+                for name, value in previous_threads.items():
+                    if value is None:
+                        os.environ.pop(name, None)
+                    else:
+                        os.environ[name] = value
+            stack.callback(restore_threads)
+            for name in thread_variables:
+                os.environ[name] = str(args.blas_threads)
+        if args.isolated_home:
+            home_directory = stack.enter_context(tempfile.TemporaryDirectory(
+                prefix="solid-test-home-", dir=ROOT))
+            # Windows expanduser consults USERPROFILE. Child tests copy this
+            # environment; restore the original value when the runner exits.
+            previous_profile = os.environ.get("USERPROFILE")
+            def restore_profile():
+                if previous_profile is None:
+                    os.environ.pop("USERPROFILE", None)
+                else:
+                    os.environ["USERPROFILE"] = previous_profile
+            stack.callback(restore_profile)
+            os.environ["USERPROFILE"] = home_directory
         stream = sys.stdout
         if args.log:
             log = stack.enter_context(args.log.open("w", encoding="utf-8"))
             stream = LoggedStream(stream, log)
         stack.enter_context(redirect_stdout(stream))
         stack.enter_context(redirect_stderr(stream))
-        suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"), pattern=args.pattern)
+        if args.blas_threads is not None:
+            print(f"Test-process BLAS/OpenMP thread request: {args.blas_threads}; solver Legacy Auto keeps these process limits unchanged.")
+        if args.isolated_home:
+            print(f"Test-process home: {home_directory}; child tests inherit USERPROFILE.")
+        suite = (unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromName(name)
+                                   for name in args.test_name)
+                 if args.test_name else
+                 unittest.defaultTestLoader.discover(str(ROOT / "tests"), pattern=args.pattern))
         if args.fixture_case_plan:
             fixture_patch = select_frame_case_fixture()
             if fixture_patch is not None:

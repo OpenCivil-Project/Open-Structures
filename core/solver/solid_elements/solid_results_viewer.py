@@ -41,6 +41,24 @@ except ImportError:  # Standalone solid viewer process.
     from phase_field_visualization import corner_phase_values, phase_display_values, phase_isosurface
     from solid_viewer_history import unresolved_record_ids, history_displacements, native_component_records
 
+
+try:
+    from .hex8_kinematics import FACES as HEX_FACES, Hex8Kinematics
+    from .hex8_visualization import split_quad, _hex_indices
+    from .hex8_color_mapper import hex8_element_to_node_stresses
+except ImportError:
+    from hex8_kinematics import FACES as HEX_FACES, Hex8Kinematics
+    from hex8_visualization import split_quad, _hex_indices
+    from hex8_color_mapper import hex8_element_to_node_stresses
+
+def _solid_host_kinematics(host):
+    return Hex8Kinematics(host['coords']) if host.get('element_type') == 'Hex8 B-bar' else Tet10Kinematics(host['coords'])
+
+def _local_hex_triangles(indices):
+    inverse = {node:local for local,node in enumerate(indices)}
+    return np.asarray([[inverse[node] for node in triangle] for face in HEX_FACES
+                       for triangle in split_quad([indices[index] for index in face])],dtype=np.uint32)
+
 class ColorBar(QWidget):
     def __init__(self, vmin=0.0, vmax=1.0, label="Von Mises (Pa)", parent=None):
         super().__init__(parent)
@@ -90,11 +108,25 @@ class ColorBar(QWidget):
         painter.drawText(-60, 0, self.label)
         painter.restore()
 
-class SolidResultsViewer(QMainWindow):
+try:
+    from .solid_viewer_extras import SolidViewerExtras, CaseBoundarySlider
+    from .solid_damage_visualization import WIDTH_COMPONENT, equivalent_crack_width, native_equivalent_crack_width, DerivedGeometryCache
+except ImportError:
+    from solid_viewer_extras import SolidViewerExtras, CaseBoundarySlider
+    from solid_damage_visualization import WIDTH_COMPONENT, equivalent_crack_width, native_equivalent_crack_width, DerivedGeometryCache
+
+
+class SolidResultsViewer(SolidViewerExtras, QMainWindow):
     def __init__(self, solid_dm, stress_results, U_full=None, parent=None,
-                 reinforcement_results=None, steps=None, converged=None):
+                 reinforcement_results=None, steps=None, converged=None, accepted_diagnostics=None):
         super().__init__(parent)
         self.dm      = solid_dm
+        self._hex_mesh = any(element.get('element_type') == 'Hex8 B-bar' for element in self.dm.elements)
+        if self._hex_mesh:
+            for element in self.dm.elements:
+                _hex_indices(element,len(self.dm.nodes))
+            if any('phase_field' in record for record in stress_results):
+                raise ValueError('Hex8 B-bar does not support AT1 result histories')
         result = getattr(solid_dm,"solid_result",None)
         default_converged = result.get("converged",True) if isinstance(result,dict) else getattr(result,"converged",True)
         self._converged = bool(default_converged if converged is None else converged)
@@ -102,11 +134,12 @@ class SolidResultsViewer(QMainWindow):
         self.U_full  = U_full
         self.reinforcement_results = reinforcement_results or []
         self._phase_values = corner_phase_values(self.dm.elements,self.results)
-        self._corner_faces = ((0,1,2),(0,1,3),(0,2,3),(1,2,3))
+        self._corner_faces = HEX_FACES if self._hex_mesh else ((0,1,2),(0,1,3),(0,2,3),(1,2,3))
         self._surface_face_counts = Counter(tuple(sorted(element["node_indices"][i] for i in face))
             for element in self.dm.elements for face in self._corner_faces)
         self._history_steps = self._usable_history_steps(steps)
         self._active_step_index = len(self._history_steps)-1 if self._history_steps else None
+        self._init_extras(steps, accepted_diagnostics)
         self.step_combo = None
         self.step_controls = None
         self.step_slider = None
@@ -213,6 +246,13 @@ class SolidResultsViewer(QMainWindow):
             components += ["band_normal_strain"]
         if len(self._history_steps) > 1:
             components += ["ux", "uy", "uz", "displacement_magnitude"]
+        if not self._phase_values:
+            try:
+                equivalent_crack_width(self.results)
+                if self.results:
+                    components.append(WIDTH_COMPONENT)
+            except (KeyError, ValueError):
+                pass
         return components
 
     @staticmethod
@@ -255,6 +295,7 @@ class SolidResultsViewer(QMainWindow):
             self.step_combo.setToolTip(label)
             self.previous_step_button.setEnabled(index > 0)
             self.next_step_button.setEnabled(index < len(self._history_steps)-1)
+        self._sync_step_extras(index)
 
     def _on_step_changed(self, index):
         if not 0 <= index < len(self._history_steps):
@@ -279,7 +320,7 @@ class SolidResultsViewer(QMainWindow):
         finally:
             self.combo.blockSignals(previous_block)
         self._render(self.combo.currentText())
-        if index == len(self._history_steps)-1:
+        if index == len(self._history_steps)-1 and not (self.loop_checkbox and self.loop_checkbox.isChecked()):
             self._pause_playback()
         elif self._playback_timer.isActive() and not self._playback_advancing:
             self._playback_next_time = time.monotonic()+self._playback_interval_seconds()
@@ -303,6 +344,12 @@ class SolidResultsViewer(QMainWindow):
                 candidates += ["reinforcement_stress","reinforcement_strain"]
             if self._phase_values:
                 candidates.append("band_normal_strain")
+            if not self._phase_values:
+                try:
+                    equivalent_crack_width(self.results)
+                    candidates.append(WIDTH_COMPONENT)
+                except (KeyError, ValueError):
+                    pass
             self._history_component_cache[index] = tuple(candidates)
         for component in (*candidates,selected_component):
             if component and component not in choices:
@@ -355,7 +402,10 @@ class SolidResultsViewer(QMainWindow):
         self._playback_next_time += due*interval
         self._playback_advancing = True
         try:
-            self._step_by(due)
+            if self.loop_checkbox and self.loop_checkbox.isChecked():
+                self._on_step_changed((self._active_step_index+due) % len(self._history_steps))
+            else:
+                self._step_by(due)
         finally:
             self._playback_advancing = False
 
@@ -368,7 +418,7 @@ class SolidResultsViewer(QMainWindow):
         return component in ("ux", "uy", "uz", "displacement_magnitude")
 
     def _component_unit(self, component):
-        return "m" if self._displacement_component(component) else component_unit(component)
+        return "m" if self._displacement_component(component) or component == WIDTH_COMPONENT else component_unit(component)
 
     def _displacement_values(self, component, displacement):
         values = np.asarray(displacement, dtype=float)[:len(self.dm.nodes)*3].reshape(-1,3)
@@ -399,6 +449,17 @@ class SolidResultsViewer(QMainWindow):
         key = (component,self.phase_level.value()) if component == "band_normal_strain" else component
         if key in self._component_range_cache:
             return self._component_range_cache[key]
+        if component == WIDTH_COMPONENT:
+            arrays = []
+            for _, step in self._history_steps:
+                try:
+                    values = native_equivalent_crack_width(step)
+                    arrays.extend(values if values is not None else equivalent_crack_width(step['element_results']))
+                except (KeyError, ValueError):
+                    continue
+            bounds = (min(float(value.min()) for value in arrays), max(float(value.max()) for value in arrays)) if arrays else (0., 0.)
+            self._component_range_cache[key] = bounds
+            return bounds
         lower, upper = float("inf"), -float("inf")
         for _,step in self._history_steps:
             if self._displacement_component(component):
@@ -489,7 +550,7 @@ class SolidResultsViewer(QMainWindow):
                 step_layout = QVBoxLayout(self.step_controls)
                 step_layout.setContentsMargins(0,0,0,0)
                 step_layout.setSpacing(6)
-                self.step_slider = QSlider(Qt.Orientation.Horizontal)
+                self.step_slider = CaseBoundarySlider(Qt.Orientation.Horizontal)
                 self.step_slider.setRange(0,len(self._history_steps)-1)
                 self.step_slider.setValue(self._active_step_index)
                 self.step_slider.valueChanged.connect(self._on_step_changed)
@@ -513,6 +574,7 @@ class SolidResultsViewer(QMainWindow):
                 self.playback_speed_combo.setToolTip("Playback speed: 1x shows two saved states per second.")
                 self.playback_speed_combo.currentIndexChanged.connect(self._on_playback_speed_changed)
                 step_layout.addWidget(self.playback_speed_combo)
+                self._build_step_extras(step_layout)
                 side_layout.addWidget(self.step_controls)
                 self._sync_step_controls(self._active_step_index)
                 self._step_shortcuts = []
@@ -562,6 +624,7 @@ class SolidResultsViewer(QMainWindow):
         self.fracture_note.setWordWrap(True); phase_layout.addWidget(self.fracture_note)
         self.phase_controls.setVisible(bool(self._phase_values))
         side_layout.addWidget(self.phase_controls)
+        self._build_damage_controls(side_layout)
 
         side_layout.addSpacing(10)
         line = QFrame(); line.setFrameShape(QFrame.Shape.HLine); line.setStyleSheet("color: #DDDDDD"); side_layout.addWidget(line)
@@ -677,6 +740,7 @@ class SolidResultsViewer(QMainWindow):
         layout.addWidget(scroll)
         if len(self._history_steps) > 1:
             self._fit_history_sidebar()
+        self._build_history_plot()
 
     def _fit_history_sidebar(self):
         # Saved-state labels can be much wider than the fixed sidebar. Keep
@@ -730,8 +794,13 @@ class SolidResultsViewer(QMainWindow):
             self._update_highlight()
             self._update_reinforcement_geometry()
             self._update_phase_geometry()
+            self._update_damage_geometry()
 
     def _get_stress_array(self, component):
+        if component == WIDTH_COMPONENT:
+            values = equivalent_crack_width(self.results)
+            self._elem_weights = [np.asarray(record.get('integration_weights', [point.get('weight', 1.) for point in record['integration_points']])) for record in self.results]
+            return values
         values, self._elem_weights = result_component_values(self.results, component)
         return values
 
@@ -743,7 +812,8 @@ class SolidResultsViewer(QMainWindow):
                 raise
             self._elem_stress_arr = None
             return None,0.,0.
-        node_values = element_to_node_stresses(
+        recovery = hex8_element_to_node_stresses if self._hex_mesh else element_to_node_stresses
+        node_values = recovery(
             self._elem_stress_arr,node_count,[element["node_indices"] for element in elements],
             integration_weights=self._elem_weights,
             element_volumes=[float(record.get("volume",weights.sum()))
@@ -752,6 +822,10 @@ class SolidResultsViewer(QMainWindow):
         return node_values,float(integration_values.min()),float(integration_values.max())
 
     def _surface_geometry(self, coords, show_translucent_band):
+        if self._filter_active():
+            return self._filtered_surface_geometry(coords)
+        if self._hex_mesh:
+            return self._hex_surface_geometry(coords,show_translucent_band)
         key = (bool(self.cut_enabled),self.cut_axis if self.cut_enabled else None,
                self.cut_value if self.cut_enabled else None,bool(show_translucent_band))
         if key in self._surface_geometry_cache:
@@ -777,14 +851,46 @@ class SolidResultsViewer(QMainWindow):
         faces = np.arange(len(base),dtype=np.uint32).reshape(-1,3)
         geometry = vertex_nodes,base,faces,np.asarray(face_elements,dtype=int)
         self._surface_geometry_cache[key] = geometry
-        if len(self._surface_geometry_cache) > 4:
+        while self._surface_geometry_cache and (len(self._surface_geometry_cache) > 4 or
+                sum(DerivedGeometryCache._bytes(value) for value in self._surface_geometry_cache.values()) > 32*1024*1024):
+            del self._surface_geometry_cache[next(iter(self._surface_geometry_cache))]
+        return geometry
+
+
+    def _hex_surface_geometry(self,coords,show_translucent_band):
+        key = ('Hex8',bool(self.cut_enabled),self.cut_axis if self.cut_enabled else None,
+               self.cut_value if self.cut_enabled else None,bool(show_translucent_band))
+        if key in self._surface_geometry_cache:
+            return self._surface_geometry_cache[key]
+        vertex_nodes, face_elements = [], []
+        for owner,element in enumerate(self.dm.elements):
+            indices = element['node_indices']
+            if self.cut_enabled and not np.any(coords[indices,self.cut_axis] <= self.cut_value+1e-9):
+                continue
+            for face in HEX_FACES:
+                nodes = [indices[index] for index in face]
+                if show_translucent_band and not self.cut_enabled and self._surface_face_counts[tuple(sorted(nodes))] != 1:
+                    continue
+                for triangle in split_quad(nodes):
+                    if self.cut_enabled and np.all(coords[list(triangle),self.cut_axis] > self.cut_value+1e-9):
+                        continue
+                    vertex_nodes.extend(triangle)
+                    face_elements.append(owner)
+        vertex_nodes = np.asarray(vertex_nodes,dtype=int)
+        base = np.asarray(coords[vertex_nodes],dtype=np.float32).reshape(-1,3)
+        faces = np.arange(len(base),dtype=np.uint32).reshape(-1,3)
+        geometry = vertex_nodes,base,faces,np.asarray(face_elements,dtype=int)
+        self._surface_geometry_cache[key] = geometry
+        while self._surface_geometry_cache and (len(self._surface_geometry_cache) > 4 or
+                sum(DerivedGeometryCache._bytes(value) for value in self._surface_geometry_cache.values()) > 32*1024*1024):
             del self._surface_geometry_cache[next(iter(self._surface_geometry_cache))]
         return geometry
 
     def _render(self, component):
         self._sync_colour_range_lock(component)
         self._current_component = component
-        reuse_geometry = len(self._history_steps) > 1
+        self._sync_damage_control_availability()
+        reuse_geometry = self._hex_mesh or len(self._history_steps) > 1 or self._filter_active()
         if not reuse_geometry or not component.startswith("reinforcement_"):
             for item, _, _, _ in self._reinforcement_items:
                 if item in self.gl_view.items:
@@ -815,6 +921,9 @@ class SolidResultsViewer(QMainWindow):
         displacement_component = self._displacement_component(component)
         show_translucent_band = band_component or (component == "phase" and self._phase_values
                                                      and self.chk_phase_band.isChecked())
+        show_translucent_band = bool(show_translucent_band or
+            (self.chk_damage_surface.isEnabled() and self.chk_damage_surface.isChecked()) or
+            (self.chk_strain_glyphs.isEnabled() and self.chk_strain_glyphs.isChecked()))
         is_preview_only = (len(self.results) == 0 and not reinforcement_component and not band_component)
         missing_component = False
 
@@ -932,6 +1041,7 @@ class SolidResultsViewer(QMainWindow):
             ip_min,ip_max = (float(band_values.min()),float(band_values.max())) if len(band_values) else (0.,0.)
             vmin,vmax = self._display_colour_range(component,ip_min,ip_max)
         self._update_recovery_note()
+        self._render_damage_extras()
 
         if not hasattr(self, '_camera_set') and len(self.base_verts):
             centre = self.base_verts.mean(axis=0)
@@ -998,6 +1108,8 @@ class SolidResultsViewer(QMainWindow):
             note += "Tensile damage here denotes stiffness degradation, not a separate damage law."
         else:
             note += "Damage and crack indicators are not explicit physical cracks."
+        if self._current_component == WIDTH_COMPONENT:
+            note += ' Equivalent crack width is an estimate: tensile damage × kappa_t × characteristic length, not a measured opening.'
         self.recovery_note.setText(note)
 
     def _render_phase_band(self, component):
@@ -1062,13 +1174,13 @@ class SolidResultsViewer(QMainWindow):
             self._reinforcement_geometry = []
             for bar in self.reinforcement_results:
                 host = hosts[bar["host_element_id"]]
-                kin = Tet10Kinematics(host["coords"]) if len(self._history_steps) <= 1 else None
+                kin = _solid_host_kinematics(host) if len(self._history_steps) <= 1 else None
                 coordinates = np.asarray([bar["start"]] + [p["coordinates"] for p in
                     bar["integration_points"]] + [bar["end"]], dtype=float)
                 displacements = np.zeros_like(coordinates)
                 if self.U_full is not None:
                     indices = np.asarray(host["node_indices"])
-                    host_u = np.asarray(self.U_full)[(indices[:, None]*3+np.arange(3)).ravel()].reshape(10,3)
+                    host_u = np.asarray(self.U_full)[(indices[:, None]*3+np.arange(3)).ravel()].reshape(len(indices),3)
                     if len(self._history_steps) > 1:
                         host_key = (host["id"],np.asarray(host["coords"]).dtype.str,
                                     np.asarray(host["coords"]).tobytes())
@@ -1077,12 +1189,13 @@ class SolidResultsViewer(QMainWindow):
                         if interpolation is None:
                             kin = self._bar_host_kinematics.get(host_key)
                             if kin is None:
-                                kin = Tet10Kinematics(host["coords"])
+                                kin = _solid_host_kinematics(host)
                                 self._bar_host_kinematics[host_key] = kin
                             interpolation = np.vstack([kin.evaluate(kin.natural_coordinates(position))[0]
                                                        for position in coordinates])
                             self._bar_interpolation_cache[key] = interpolation
-                            if len(self._bar_interpolation_cache) > max(4,2*len(self.reinforcement_results)):
+                            while self._bar_interpolation_cache and (len(self._bar_interpolation_cache) > max(4,2*len(self.reinforcement_results)) or
+                                    sum(DerivedGeometryCache._bytes(value) for value in self._bar_interpolation_cache.values()) > 32*1024*1024):
                                 del self._bar_interpolation_cache[next(iter(self._bar_interpolation_cache))]
                         displacements = interpolation @ host_u
                     else:
@@ -1352,6 +1465,8 @@ class SolidResultsViewer(QMainWindow):
 
     def _update_highlight(self):
         """Draws the selected Tet element slightly scaled out so it's always visible."""
+        if self._selected_elem_idx is not None and self._filter_active() and not self._retained_elements()[self._selected_elem_idx]:
+            self._selected_elem_idx = None
         reuse_geometry = len(self._history_steps) > 1
         previous_item = self._highlight_item
         if (self._highlight_item in self.gl_view.items and
@@ -1373,7 +1488,7 @@ class SolidResultsViewer(QMainWindow):
         centroid = np.mean(pts, axis=0)
         pts = centroid + (pts - centroid) * 1.02
         
-        faces = tetrahedron_surface_triangles(len(ni))
+        faces = _local_hex_triangles(ni) if self._hex_mesh else tetrahedron_surface_triangles(len(ni))
         colors = np.array([[1.0, 0.2, 0.8, 0.6]] * len(ni), dtype=np.float32)
         
         if reuse_geometry and previous_item is not None:
@@ -1446,7 +1561,7 @@ if __name__ == "__main__":
         app = QApplication(sys.argv)
         viewer = SolidResultsViewer(dm_proxy, stress_results, U_full=U_full,
                                     reinforcement_results=data.get("reinforcement_results", []),
-                                    steps=data.get("steps"),converged=data.get("convergence",{}).get("converged",
+                                    steps=data.get("steps"), accepted_diagnostics=[{**step, "case_name": case["name"]} for case in data.get("convergence", {}).get("metadata", {}).get("case_diagnostics", []) for step in case.get("steps", [])] or None, converged=data.get("convergence",{}).get("converged",
                                         data.get("analysis",{}).get("converged",data.get("status") != "FAILED")))
         
         icon_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', 'graphic', 'logo.png'))
