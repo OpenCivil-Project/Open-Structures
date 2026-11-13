@@ -24,8 +24,21 @@ def is_opensees_result(results, model=None):
         return False
     return getattr(model, "analysis_engine", "native") == "opensees"
 
+def is_opensees_buckling_result(results, model=None):
+    """Identify a buckling result independently of the selected shape amplitude."""
+    info = (results or {}).get("info", {})
+    return (is_opensees_result(results, model)
+            and info.get("type") in ("Buckling", "Buckling Analysis"))
+
+def opensees_force_state_label(results):
+    """Name the physical force state represented by top-level beam responses."""
+    if is_opensees_buckling_result(results):
+        return (results.get("info", {}).get("force_state_label")
+                or "Buckling reference loads (factor 1.0)")
+    return "Final state"
+
 def select_opensees_force_state(results, step_number=None):
-    """Select final forces, or a one-based saved-state ordinal as in the UI."""
+    """Select final/reference forces, or a one-based nonlinear saved state."""
     state = results
     if step_number is not None:
         states = results.get("saved_states") or []
@@ -35,6 +48,12 @@ def select_opensees_force_state(results, step_number=None):
         state = states[index]
     if not isinstance(state, dict) or not isinstance(state.get("opensees_forces"), dict):
         raise ValueError("OpenSees member forces are missing from this result. Rerun the analysis to recover forces.")
+    if step_number is None and is_opensees_buckling_result(state):
+        # Shape selection replaces top-level displacements in the main viewer.
+        # Force consumers must continue to see the physical first-order preload.
+        reference = state.get("buckling_reference_displacements")
+        if isinstance(reference, dict):
+            state = dict(state, displacements=reference)
     return state
 
 def capture_member_forces(converter, ops):

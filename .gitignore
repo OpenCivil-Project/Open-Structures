@@ -88,3 +88,5 @@ build/
 dist/
 *.npz
 *.sqlite3
+validation/peer
+meeting_peer_2026-11-11

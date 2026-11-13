@@ -8,7 +8,9 @@ from PyQt6.QtGui import QFont
 from app.ui.theme import apply_dialog_style
 from app.result_file_loader import ResultFileLoader
 from core.result_file_cache import get_cached_json
-from core.opensees_port.os_force_recovery import is_opensees_result
+from core.opensees_port.os_force_recovery import (
+    is_opensees_result, is_opensees_buckling_result, opensees_force_state_label,
+)
 
 STEP_SLIDER_MAX_STEPS = 50000
 
@@ -88,7 +90,7 @@ class DisplayForcesDialog(QDialog):
                 c_type = 'Linear Static'
                 if hasattr(self.model, 'load_cases') and base_case in self.model.load_cases:
                     c_type = getattr(self.model.load_cases[base_case], 'case_type', 'Linear Static')
-                    if c_type not in ["Modal", "Buckling"]:
+                    if self._case_supports_forces(case_name, c_type):
                         is_valid = True
                 elif hasattr(self.model, 'load_combos') and base_case in self.model.load_combos:
                     c_type = 'Load Combination'
@@ -106,7 +108,7 @@ class DisplayForcesDialog(QDialog):
                 c_type = 'Linear Static'
                 if hasattr(self.model, 'load_cases') and c_name in self.model.load_cases:
                     c_type = getattr(self.model.load_cases[c_name], 'case_type', 'Linear Static')
-                    if c_type not in ["Modal", "Buckling"]:
+                    if self._case_supports_forces(c_name, c_type):
                         is_valid = True
                 elif hasattr(self.model, 'load_combos') and c_name in self.model.load_combos:
                     c_type = 'Load Combination'
@@ -300,6 +302,16 @@ class DisplayForcesDialog(QDialog):
         self.btn_apply.clicked.connect(self.apply_settings)
         self.btn_ok.clicked.connect(self.on_ok)
 
+    def _case_supports_forces(self, case_name, case_type):
+        if case_type == 'Modal':
+            return False
+        if case_type != 'Buckling':
+            return True
+        active = getattr(self.model, 'results', {}) or {}
+        if active.get('info', {}).get('case_name') != case_name:
+            active = {}
+        return is_opensees_result(active, self.model)
+
     def _update_force_source_label(self, case_name):
         """Identify the selected saved result without changing analysis settings."""
         self._result_request_token += 1
@@ -345,7 +357,13 @@ class DisplayForcesDialog(QDialog):
         if self.is_opensees:
             self._opensees_saved_states = data.get('saved_states') or []
         engine = 'OpenSees' if self.is_opensees else 'Native'
-        self.force_source_label.setText(f'Force recovery: {engine}')
+        state = (f' | {opensees_force_state_label(data)}'
+                 if is_opensees_buckling_result(data) else '')
+        self.force_source_label.setText(f'Force recovery: {engine}{state}')
+        self.force_source_label.setWordWrap(True)
+        self.force_source_label.setToolTip(
+            data.get('info', {}).get('force_semantics', '')
+            if is_opensees_buckling_result(data) else '')
         self.setWindowTitle(f'Display Frame Forces/Stresses [{engine}]')
 
     def _start_pending_result_load(self):

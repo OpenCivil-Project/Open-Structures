@@ -114,6 +114,13 @@ def solve(case_name):
         else:
             print("\u274C MODAL FAILED. Check the output logs.")
             
+    elif case.case_type == "Buckling" and getattr(model, "analysis_engine", "native") == "opensees":
+        from core.opensees_port.os_buckling import run_opensees_buckling
+        with open(model.active_model_path, "r", encoding="utf-8") as source:
+            data = json.load(source)
+        run_opensees_buckling(data, out_path, case_name)
+        print(f"OpenSees buckling results saved to:\n   {out_path}")
+
     elif case.case_type == "Response Spectrum":
                                                         
         modal_path = getattr(model, 'active_modal_results_path', None)

@@ -49,14 +49,44 @@ class PackagingSafetyTests(unittest.TestCase):
         self.assertTrue(any(path.name == "logo.ico" for path in paths))
         self.assertTrue(any(path.name == "font_atlas.json" for path in paths))
         self.assertTrue(any(path.name.endswith(".xlsx") for path in paths))
-        self.assertFalse(any(path.suffix in {".py", ".bin", ".env", ".pem", ".key"}
+        self.assertFalse(any(path.suffix in {".bin", ".env", ".pem", ".key"}
                              for path in paths))
+        for source, destination in self.recorded["datas"]:
+            if Path(source).suffix == ".py":
+                self.assertTrue(Path(source).is_relative_to(ROOT / "core"))
+                self.assertEqual(
+                    Path(destination),
+                    Path("opensees_export_sources") / Path(source).relative_to(ROOT).parent,
+                )
         self.assertFalse(any("auth" in path.parts or "auth_web" in path.parts
                              or "tools" in path.parts for path in paths))
         self.assertIn("firebase_admin", self.recorded["excludes"])
         self.assertIn("pymongo", self.recorded["excludes"])
         self.assertNotIn("app.auth.encrypt_secrets", self.recorded["hiddenimports"])
         self.assertNotIn("app.auth.db", self.recorded["hiddenimports"])
+
+    def test_recipe_carries_standalone_opensees_solver_sources(self):
+        self.evaluate_recipe()
+        source_paths = {
+            Path(source).relative_to(ROOT).as_posix()
+            for source, destination in self.recorded["datas"]
+            if Path(destination).parts
+            and Path(destination).parts[0] == "opensees_export_sources"
+        }
+        self.assertTrue({
+            "core/opensees_port/OS_OP.py",
+            "core/opensees_port/os_nonlinear.py",
+            "core/opensees_port/os_materials.py",
+            "core/opensees_port/python_export_runner.py",
+            "core/solver/linear_static/result_writer.py",
+            "core/solver/linear_static/error_definitions.py",
+            "core/solver/modal/modal_engine.py",
+            "core/solver/modal/mass_assembler.py",
+            "core/properties.py",
+            "core/mander_model.py",
+            "core/compact_json.py",
+            "core/units.py",
+        }.issubset(source_paths))
 
     def test_windows_recipe_loads_and_collects_the_native_solver(self):
         import_module = self.evaluate_recipe(platform="win32")

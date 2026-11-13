@@ -643,6 +643,9 @@ class StructuralModel:
                 },
                 "opensees": get_opensees_block(lc),
                 "num_modes": getattr(lc, 'num_modes', 12),
+                **({"eigen_tol": getattr(lc, 'eigen_tol', 1e-9),
+                    "buckling_segments": getattr(lc, 'buckling_segments', 8)}
+                   if lc.case_type == "Buckling" else {}),
                 "modal_fiber_hinges": getattr(lc, 'modal_fiber_hinges', False),
                 "rsa_loads": getattr(lc, 'rsa_loads', []),
                 "modal_comb": getattr(lc, 'modal_comb', 'SRSS'),
@@ -1496,6 +1499,9 @@ class StructuralModel:
                 new_lc.dir_comb = lc_data.get("dir_comb", "SRSS")
                 new_lc.p_delta = lc_data.get("p_delta", False)
                 new_lc.num_modes = lc_data.get("num_modes", 12)
+                if c_type == "Buckling":
+                    new_lc.eigen_tol = lc_data.get("eigen_tol", 1e-9)
+                    new_lc.buckling_segments = lc_data.get("buckling_segments", 8)
                 new_lc.modal_fiber_hinges = lc_data.get("modal_fiber_hinges", False)
                 new_lc.modal_damping = lc_data.get("modal_damping", 0.05)
                 new_lc.damping = lc_data.get("ltha_damping", 0.05)

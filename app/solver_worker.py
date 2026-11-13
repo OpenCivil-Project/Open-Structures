@@ -269,6 +269,11 @@ class SolverWorker(QThread):
                         with open(self.input_path, 'r') as f:
                             raw_data = json.load(f)
 
+                        if raw_data.get("info", {}).get("analysis_engine", "native") == "opensees":
+                            from core.opensees_port.os_buckling import run_opensees_buckling
+                            run_opensees_buckling(raw_data, case_output_path, base_case_name, cb)
+                            continue
+
                         cases = raw_data.get("load_cases", {})
                         buckling_loads = [("DEAD", 1.0)]
                         
@@ -939,50 +944,55 @@ class SolverWorker(QThread):
                 with open(self.input_path, 'r') as f:
                     raw_data = json.load(f)
 
-                cases = raw_data.get("load_cases", {})
-                buckling_loads = [("DEAD", 1.0)] 
+                if raw_data.get("info", {}).get("analysis_engine", "native") == "opensees":
+                    from core.opensees_port.os_buckling import run_opensees_buckling
+                    success = run_opensees_buckling(raw_data, self.output_path, self.case_name, cb)
+                else:
+
+                    cases = raw_data.get("load_cases", {})
+                    buckling_loads = [("DEAD", 1.0)]
                 
-                if isinstance(cases, dict):
-                    buckling_loads = cases.get(self.case_name, {}).get("loads", buckling_loads)
-                    orig_buckling = cases.get(self.case_name)
+                    if isinstance(cases, dict):
+                        buckling_loads = cases.get(self.case_name, {}).get("loads", buckling_loads)
+                        orig_buckling = cases.get(self.case_name)
                                            
-                    raw_data["load_cases"] = {
-                        temp_static_name: {"name": temp_static_name, "type": "Linear Static", "loads": buckling_loads, "p_delta": False}
-                    }
-                    if orig_buckling: 
-                        raw_data["load_cases"][self.case_name] = orig_buckling
+                        raw_data["load_cases"] = {
+                            temp_static_name: {"name": temp_static_name, "type": "Linear Static", "loads": buckling_loads, "p_delta": False}
+                        }
+                        if orig_buckling:
+                            raw_data["load_cases"][self.case_name] = orig_buckling
                         
-                elif isinstance(cases, list):
-                    orig_buckling = None
-                    for c in cases:
-                        if c.get("name") == self.case_name:
-                            buckling_loads = c.get("loads", buckling_loads)
-                            orig_buckling = c
-                            break
+                    elif isinstance(cases, list):
+                        orig_buckling = None
+                        for c in cases:
+                            if c.get("name") == self.case_name:
+                                buckling_loads = c.get("loads", buckling_loads)
+                                orig_buckling = c
+                                break
                                            
-                    raw_data["load_cases"] = [
-                        {"name": temp_static_name, "type": "Linear Static", "loads": buckling_loads, "p_delta": False}
-                    ]
-                    if orig_buckling: 
-                        raw_data["load_cases"].append(orig_buckling)
+                        raw_data["load_cases"] = [
+                            {"name": temp_static_name, "type": "Linear Static", "loads": buckling_loads, "p_delta": False}
+                        ]
+                        if orig_buckling:
+                            raw_data["load_cases"].append(orig_buckling)
 
-                temp_model_path = self.input_path.replace(".mf", f"_{self.case_name}_TEMP.mf")
-                with open(temp_model_path, 'w') as f:
-                    json.dump(raw_data, f, indent=4)
+                    temp_model_path = self.input_path.replace(".mf", f"_{self.case_name}_TEMP.mf")
+                    with open(temp_model_path, 'w') as f:
+                        json.dump(raw_data, f, indent=4)
 
-                temp_res = f"{base_path}_{temp_static_name}_results.json"
-                temp_mat = f"{base_path}_{temp_static_name}_matrices.json"
+                    temp_res = f"{base_path}_{temp_static_name}_results.json"
+                    temp_mat = f"{base_path}_{temp_static_name}_matrices.json"
 
-                cb("Worker: Generating pure baseline forces...", 20)
-                run_linear_static_analysis(temp_model_path, temp_res, temp_static_name, progress_callback=cb)
+                    cb("Worker: Generating pure baseline forces...", 20)
+                    run_linear_static_analysis(temp_model_path, temp_res, temp_static_name, progress_callback=cb)
                 
-                cb("Worker: Solving Eigenvalues...", 60)
-                success = run_buckling_analysis(temp_model_path, self.output_path, temp_res, temp_mat, case_name=self.case_name, progress_callback=cb)
+                    cb("Worker: Solving Eigenvalues...", 60)
+                    success = run_buckling_analysis(temp_model_path, self.output_path, temp_res, temp_mat, case_name=self.case_name, progress_callback=cb)
 
-                for tmp in [temp_model_path, temp_res, temp_mat]:
-                    if os.path.exists(tmp):
-                        try: os.remove(tmp)
-                        except: pass
+                    for tmp in [temp_model_path, temp_res, temp_mat]:
+                        if os.path.exists(tmp):
+                            try: os.remove(tmp)
+                            except: pass
 
             else:
                 from progress import make_callback

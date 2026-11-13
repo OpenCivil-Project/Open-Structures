@@ -27,7 +27,8 @@ from app.ui.theme import (
     COLORS as THEME,
 )
 from core.opensees_port.os_force_recovery import (
-    is_opensees_result, recover_member_forces, select_opensees_force_state,
+    is_opensees_result, is_opensees_buckling_result, opensees_force_state_label,
+    recover_member_forces, select_opensees_force_state,
 )
 from PyQt6.QtCore import Qt, pyqtSignal
 
@@ -45,7 +46,7 @@ def _load_combination_name(results, model):
 def _force_state_label(results, step_number):
     """Describe the saved-state ordinal separately from the solver step."""
     if step_number is None:
-        return 'Final state'
+        return opensees_force_state_label(results)
     label = f'Saved state {step_number}'
     states = results.get('saved_states') or []
     index = int(step_number) - 1
@@ -60,7 +61,7 @@ def _populate_force_state_combo(combo, results, step_number=None):
     was_blocked = combo.blockSignals(True)
     try:
         combo.clear()
-        combo.addItem('Final state', None)
+        combo.addItem(_force_state_label(results, None), None)
         for ordinal, state in enumerate(results.get('saved_states') or [], start=1):
             label = _force_state_label(results, ordinal)
             if not isinstance(state, dict) or not isinstance(state.get('opensees_forces'), dict):
@@ -981,6 +982,8 @@ class MatrixSpyDialog(QDialog):
         if self.is_combination:
             self.step_number = None
         self.is_opensees = is_opensees_result(self.results or active_results, model)
+        if is_opensees_buckling_result(self.results):
+            self.step_number = None
         if self.is_combination:
             self._combination_analyzer = MemberAnalyzer(
                 model.elements[int(self.element_id)], model,
@@ -1005,6 +1008,7 @@ class MatrixSpyDialog(QDialog):
             self.force_state_combo = self.state_selector.combo
             forces_layout.addWidget(self.state_selector)
             self.force_source_label = QLabel()
+            self.force_source_label.setWordWrap(True)
             forces_layout.addWidget(self.force_source_label)
             self.force_data_widget = QWidget()
             self.force_data_layout = QVBoxLayout(self.force_data_widget)
@@ -1071,6 +1075,8 @@ class MatrixSpyDialog(QDialog):
         note = QLabel(
             "Combined member end forces in OpenCivil local axes, evaluated from constituent results."
             if self.is_combination else
+            "First-order resisting forces under the buckling reference loads (factor 1.0), at the first and last beam faces in OpenCivil member local axes. Normalized buckling mode shapes have arbitrary amplitude and do not change these forces."
+            if is_opensees_buckling_result(self.results) else
             "OpenSees resisting forces at the first and last beam faces, expressed in OpenCivil member local axes. Stiffness, transformation and fixed-end force matrices are not exported by this solver.")
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -1184,6 +1190,8 @@ class FBDViewerDialog(QDialog):
         
         self.results = self._load_json(results_path)
         self.is_opensees = is_opensees_result(self.results, model)
+        if is_opensees_buckling_result(self.results):
+            self.step_number = None
         self.matrices = {} if self.is_opensees else self._load_json(matrices_path)
         
         self.beam_length = self.element.length()                               
@@ -1214,6 +1222,7 @@ class FBDViewerDialog(QDialog):
         layout.addWidget(unit_label)
 
         self.force_source_label = QLabel()
+        self.force_source_label.setWordWrap(True)
         layout.addWidget(self.force_source_label)
         self._update_force_source_label()
 
@@ -1289,8 +1298,12 @@ class FBDViewerDialog(QDialog):
             elif hasattr(self.model, 'load_combos') and case_name in self.model.load_combos:
                 c_type = 'Load Combination'
                 
-            if c_type in ["Modal", "Buckling", "LTHA"]:
+            if c_type in ["Modal", "LTHA"]:
                 continue
+            if c_type == "Buckling":
+                active = self.results if case_name == active_case else {}
+                if not is_opensees_result(active, self.model):
+                    continue
 
             valid_cases.append(case_name)
         current_idx = -1
@@ -1312,6 +1325,9 @@ class FBDViewerDialog(QDialog):
         state_label = (' | Load combination' if is_combo else
                        f' | {_force_state_label(self.results, self.step_number)}' if self.is_opensees else '')
         self.force_source_label.setText(f"Force recovery: {engine}{state_label}")
+        self.force_source_label.setToolTip(
+            self.results.get('info', {}).get('force_semantics', '')
+            if is_opensees_buckling_result(self.results) else '')
 
     def _populate_force_state_switcher(self):
         is_combo = _load_combination_name(self.results, self.model) is not None

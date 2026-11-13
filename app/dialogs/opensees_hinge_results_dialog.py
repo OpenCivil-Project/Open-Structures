@@ -12,6 +12,7 @@ outline and rebar layout underneath, and _build_geometry checks that the recorde
 fibers really sit on that layout, so a wrong y/z convention in the recorder shows up.
 """
 
+import copy
 import csv
 import json
 import math
@@ -26,15 +27,18 @@ from PyQt6.QtWidgets import (
     QTabWidget, QVBoxLayout, QWidget,
 )
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
+from matplotlib.collections import PolyCollection
+from matplotlib.colors import to_rgba
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
-from matplotlib.patches import Circle, Polygon
+from matplotlib.patches import Circle, Patch, Polygon
 from matplotlib.path import Path
 from matplotlib.ticker import MaxNLocator
 
 from app.ui.theme import (apply_dialog_style, style_plot_axes, style_legend, PlotNavigator, COLORS,
                           plot_color, on_theme_changed, off_theme_changed, section_map_palette)
 from core.units import make_unit_converter, UNIT_SYSTEMS
+from app.dialogs.opensees_fiber_mesh import build_fiber_cells
 
 TAG_COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#9467bd", "#17becf",
               "#8c564b", "#e377c2", "#bcbd22", "#7f7f7f", "#d62728"]
@@ -153,18 +157,29 @@ def _build_geometry(model, section):
     sec = _model_section(model, section)
     if sec is not None:
         try:
-            outline = [(float(p[0]), float(p[1])) for p in (sec.get_shape_coords() or [])]
+            outline = [(float(p[1]), float(p[0])) for p in (sec.get_shape_coords() or [])]
         except Exception:
             outline = []
         try:
             from core.properties import compute_rebar_positions
-            rebars = [(float(r[0]), float(r[1]), float(r[2]))
-                      for r in compute_rebar_positions(sec, getattr(model, "rebar_sizes", []))]
+            reference_sec = sec
+            reinforcement = getattr(sec, "reinforcement", None)
+            if (reinforcement is not None
+                    and getattr(reinforcement, "config", None) == "rectangular"
+                    and getattr(reinforcement, "design_type", None) == "column"):
+                # The OpenSees column layout uses these counts on the opposite faces
+                # from the shared preview helper. Adapt only a copied reference.
+                reference_sec = copy.copy(sec)
+                reference_sec.reinforcement = copy.copy(reinforcement)
+                reference_sec.reinforcement.num_bars_2dir = reinforcement.num_bars_3dir
+                reference_sec.reinforcement.num_bars_3dir = reinforcement.num_bars_2dir
+            rebars = [(float(r[1]), float(r[0]), float(r[2]))
+                      for r in compute_rebar_positions(reference_sec, getattr(model, "rebar_sizes", []))]
         except Exception:
             rebars = []
     tie = None
     reinf = getattr(sec, "reinforcement", None) if sec is not None else None
-    if reinf is not None and getattr(sec, "b", None) is not None:
+    if reinf is not None and getattr(reinf, "design_type", "column") == "column":
         try:
             tie_dia = 0.01
             for r in getattr(model, "rebar_sizes", []) or []:
@@ -172,9 +187,15 @@ def _build_geometry(model, section):
                     tie_dia = r.get("diameter", 0.01)
                     break
             off = reinf.clear_cover + tie_dia / 2.0
-            cb, ch = sec.b - 2 * off, sec.h - 2 * off
-            if cb > 0 and ch > 0:
-                tie = [(cb / 2, ch / 2), (-cb / 2, ch / 2), (-cb / 2, -ch / 2), (cb / 2, -ch / 2)]
+            if getattr(sec, "b", None) is not None:
+                cb, ch = sec.b - 2 * off, sec.h - 2 * off
+                if cb > 0 and ch > 0:
+                    tie = [(ch / 2, cb / 2), (ch / 2, -cb / 2), (-ch / 2, -cb / 2), (-ch / 2, cb / 2)]
+            elif getattr(sec, "d", None) is not None:
+                radius = sec.d / 2 - off
+                if radius > 0:
+                    angles = np.linspace(0, 2 * math.pi, 128, endpoint=False)
+                    tie = [(radius * math.cos(angle), radius * math.sin(angle)) for angle in angles]
         except Exception:
             tie = None
     path = Path(np.array(outline, float)) if len(outline) >= 3 else None
@@ -215,7 +236,9 @@ def _build_geometry(model, section):
     matched_bars = sum(h is not None for h in use_hits)
     know_concrete = bool(rebars) and matched_bars >= 0.5 * len(rebars)
     kinds = [k or ("Concrete" if know_concrete else "Fiber") for k in kinds]
+    cells = build_fiber_cells(fibers, kinds)
     return {"xy": pts, "area": area, "kind": kinds, "tags": [_tag_text(f) for f in fibers],
+            "cells": cells, "cell_paths": [Path(cell) if cell is not None else None for cell in cells],
             "outline": outline, "rebars": rebars, "tie": tie,
             "name": str(getattr(sec, "name", "") or section.get("section_name") or ""),
             "warning": warning}
@@ -537,12 +560,18 @@ class OpenSeesHingeResultsDialog(QDialog):
         self.s_canvas.setMinimumHeight(220)
         self.s_canvas.mpl_connect("button_press_event", self._map_clicked)
         self.s_nav = PlotNavigator(self.s_canvas, self.s_ax, pan_buttons=(2, 3))
-        self.s_canvas.setToolTip("Left-click: pick a fiber (rebar first; click it again for the concrete under it)   |   "
+        self.s_canvas.setToolTip("Left-click: pick a fiber cell (rebar first; click it again for the concrete under it)   |   "
                                  "Mouse wheel: zoom   |   Right/middle-drag: pan   |   Double-click: reset view")
         left.addWidget(self.s_canvas, 3)
-        self.chk_hide_reinf = QCheckBox("Hide reinforcement / confinement (fibers only)")
-        self.chk_hide_reinf.toggled.connect(self._outline_toggled)
-        left.addWidget(self.chk_hide_reinf)
+        map_controls = QHBoxLayout()
+        self.btn_centroids = QPushButton("Show centroids")
+        self.btn_centroids.setCheckable(True)
+        self.btn_centroids.setFixedHeight(28)
+        self.btn_centroids.setToolTip("Show the recorded centroid of each fiber.")
+        self.btn_centroids.toggled.connect(self._centroids_toggled)
+        map_controls.addWidget(self.btn_centroids)
+        map_controls.addStretch()
+        left.addLayout(map_controls)
         layout.addLayout(left, 4)
         right = QVBoxLayout()
         self.f_fig, self.f_canvas, self.f_ax = self._plot()
@@ -629,9 +658,11 @@ class OpenSeesHingeResultsDialog(QDialog):
         self._populate_fibers()
         self._refresh()
 
-    def _outline_toggled(self, *_):
-        self._map_key = None
-        self._refresh()
+    def _centroids_toggled(self, checked):
+        markers = getattr(self, "_centroid_markers", None)
+        if markers is not None:
+            markers.set_visible(checked)
+            self.s_canvas.draw_idle()
 
     def _geometry(self):
         """Cached map geometry (positions, kinds, model outline/rebar) of the selected section."""
@@ -691,10 +722,7 @@ class OpenSeesHingeResultsDialog(QDialog):
             self._render()
 
     def _map_clicked(self, event):
-        """Pick a fiber. Rebar and concrete fibers sit almost on top of each other, so plain
-        nearest-point picking flipped between them with every pixel of mouse jitter. Now: a click
-        inside a marker picks that marker (rebar before concrete); a click on the selected rebar
-        again reaches the concrete under it; clicks far from every fiber change nothing."""
+        """Pick anywhere inside a cell, with rebar priority and repeat-click access to concrete."""
         geo = self._geometry()
         if event.inaxes is not self.s_ax or event.button != 1 or geo is None:
             return
@@ -703,7 +731,12 @@ class OpenSeesHingeResultsDialog(QDialog):
         distance = np.hypot(display[:, 0] - event.x, display[:, 1] - event.y)
         is_rebar = np.array([kind == "Rebar" for kind in geo["kind"]])
         radius = np.where(is_rebar, REBAR_PICK_PX, FIBER_PICK_PX)
-        inside = np.flatnonzero(distance <= radius)
+        position = self.s_ax.transData.inverted().transform((event.x, event.y)) / self._units()["L"]
+        in_cell = np.array([path is not None and path.contains_point(position)
+                            for path in geo["cell_paths"]])
+        # Small bars remain easy to click; only unreconstructed concrete uses marker picking.
+        marker_pick = (is_rebar | np.array([cell is None for cell in geo["cells"]])) & (distance <= radius)
+        inside = np.flatnonzero(in_cell | marker_pick)
         if inside.size == 0:
             nearest = int(np.argmin(distance))
             if distance[nearest] > PICK_FALLBACK_PX:
@@ -873,20 +906,15 @@ class OpenSeesHingeResultsDialog(QDialog):
         self._rebuild_map(case, section, units, fiber_index)
 
     def _rebuild_map(self, case, section, units, fiber_index):
-        """Section map in the native hinge dialog's style: outline, tie box, model rebars,
-        fibers sized by area and coloured by material tag, selected fiber ringed."""
+        """Recorded fiber cell edges, reference reinforcement and the selected cell outline."""
         geo = self._geometry()
         fibers = section.get("fibers", [])
-        has_reference = bool(geo["outline"] or geo["rebars"] or geo["tie"])
-        self.chk_hide_reinf.setEnabled(has_reference)
-        hide = has_reference and self.chk_hide_reinf.isChecked()
         scale = units["L"]
         points = geo["xy"] * scale
         sizes = 10 + 70 * (geo["area"] / max(float(geo["area"].max()), 1e-30))
-        key = (case["case_name"], self.combo_section.currentData(), self.combo_units.currentText(), hide)
+        key = (case["case_name"], self.combo_section.currentData(), self.combo_units.currentText())
         if key == self._map_key and self._ring is not None:
-            self._ring.set_offsets(points[[fiber_index]])
-            self._ring.set_sizes([sizes[fiber_index] * 3 + 60])
+            self._highlight_fiber(geo, scale, points, sizes, fiber_index)
             self.s_canvas.draw_idle()
             return
         self._map_key = key
@@ -905,39 +933,75 @@ class OpenSeesHingeResultsDialog(QDialog):
                                  edgecolor=pal["outline"], lw=2, zorder=1))
             xs += list(outline[:, 0])
             ys += list(outline[:, 1])
-        if not hide:
-            if geo["tie"]:
-                ax.add_patch(Polygon(np.asarray(geo["tie"], float) * scale, closed=True, fill=False,
-                                     edgecolor="#00c853", lw=1.6, ls="--", zorder=2))
-            for rx, ry, dia in geo["rebars"]:
+        if geo["tie"]:
+            ax.add_patch(Polygon(np.asarray(geo["tie"], float) * scale, closed=True, fill=False,
+                                 edgecolor="#00c853", lw=1.6, ls="--", zorder=3))
+        for rx, ry, dia in geo["rebars"]:
+            # The recorded bar cell already draws this bar; avoid a second, red symbol.
+            if not any(kind == "Rebar" and cell is not None
+                       and np.linalg.norm(point - (rx, ry)) <= max(dia * 0.1, 1e-8)
+                       for kind, cell, point in zip(geo["kind"], geo["cells"], geo["xy"])):
                 ax.add_patch(Circle((rx * scale, ry * scale), max(dia / 2.0, 1e-4) * scale,
                                     facecolor="#d81f1f", edgecolor="#000000", lw=0.8, zorder=3))
-                xs.append(rx * scale)
-                ys.append(ry * scale)
+            xs.append(rx * scale)
+            ys.append(ry * scale)
         ax.axhline(0, color=pal["axis"], alpha=0.14, lw=1, zorder=0)
         ax.axvline(0, color=pal["axis"], alpha=0.14, lw=1, zorder=0)
         tags = geo["tags"]
         order = {tag: n for n, tag in enumerate(dict.fromkeys(tags))}
-        colors = [TAG_COLORS[order[tag] % len(TAG_COLORS)] for tag in tags]
-        ax.scatter(points[:, 0], points[:, 1], s=sizes, c=colors, edgecolors="none", zorder=4)
+        base = np.asarray(to_rgba(pal["bg"])[:3])
+        if geo["outline"]:
+            fill = to_rgba(pal["fill"])
+            base = fill[3] * np.asarray(fill[:3]) + (1 - fill[3]) * base
+        colors = []
+        for i, tag in enumerate(tags):
+            color = to_rgba(TAG_COLORS[order[tag] % len(TAG_COLORS)])
+            # Bake the soft concrete tint into an opaque color so the legend matches it.
+            colors.append(tuple(0.20 * np.asarray(color[:3]) + 0.80 * base)
+                          if geo["kind"][i] != "Rebar" and geo["cells"][i] is not None else color)
+        for rebar in (False, True):
+            members = [i for i, cell in enumerate(geo["cells"])
+                       if cell is not None and (geo["kind"][i] == "Rebar") == rebar]
+            if members:
+                polygons = [geo["cells"][i] * scale for i in members]
+                ax.add_collection(PolyCollection(
+                    polygons, facecolors=[colors[i] for i in members],
+                    edgecolors=to_rgba(pal["text"], 0.8 if rebar else 0.6),
+                    linewidths=0.8 if rebar else 0.6, zorder=4 if rebar else 2))
+                for polygon in polygons:
+                    xs.extend(polygon[:, 0])
+                    ys.extend(polygon[:, 1])
+        fallback = [i for i, cell in enumerate(geo["cells"]) if cell is None]
+        if fallback:
+            ax.scatter(points[fallback, 0], points[fallback, 1], s=sizes[fallback],
+                       c=[colors[i] for i in fallback], edgecolors="none", zorder=4)
         handles = []
         for tag, n in order.items():
             members = [i for i, t in enumerate(tags) if t == tag]
             name = str(fibers[members[0]].get("material_name") or f"Tag {tag}")
             if all(geo["kind"][i] == "Rebar" for i in members):
                 name += " (rebar)"
-            handles.append(Line2D([], [], marker="o", ls="", color=TAG_COLORS[n % len(TAG_COLORS)], label=name))
+            meshed = [i for i in members if geo["cells"][i] is not None and geo["kind"][i] != "Rebar"]
+            if meshed:
+                handles.append(Patch(facecolor=colors[meshed[0]], edgecolor=to_rgba(pal["text"], 0.6), label=name))
+            else:
+                handles.append(Line2D([], [], marker="o", ls="", color=colors[members[0]], label=name))
         style_legend(ax.legend(handles=handles, loc="upper right", fontsize=7))
         self._ring = ax.scatter([points[fiber_index, 0]], [points[fiber_index, 1]],
                                 s=sizes[fiber_index] * 3 + 60, facecolors="none",
                                 edgecolors=pal["ring"], linewidths=1.6, zorder=5)
+        self._cell_outline, = ax.plot([], [], color=pal["ring"], linewidth=2, zorder=5)
+        self._centroid_markers = ax.scatter(points[:, 0], points[:, 1], s=7,
+                                            color=pal["ring"], edgecolors="none", zorder=6,
+                                            visible=self.btn_centroids.isChecked())
+        self._highlight_fiber(geo, scale, points, sizes, fiber_index)
         x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
         pad = 0.12 * max(x1 - x0, y1 - y0, 1e-6)
         ax.set_xlim(x0 - pad, x1 + pad)
         ax.set_ylim(y0 - pad, y1 + pad)
         ax.set_aspect("equal", adjustable="datalim")
         parts = [geo["name"]]
-        if geo["rebars"] and not hide:
+        if geo["rebars"]:
             parts.append(f"{len(geo['rebars'])} bar(s)")
         parts.append(f"{len(fibers)} fiber(s)")
         ax.text(0.02, 0.02, "  --  ".join(p for p in parts if p), transform=ax.transAxes,
@@ -956,6 +1020,17 @@ class OpenSeesHingeResultsDialog(QDialog):
         self.s_nav.mark_home()
         self.s_nav.user_zoomed = False
         self.s_canvas.draw_idle()
+
+    def _highlight_fiber(self, geo, scale, points, sizes, fiber_index):
+        cell = geo["cells"][fiber_index]
+        self._ring.set_visible(cell is None)
+        if cell is None:
+            self._ring.set_offsets(points[[fiber_index]])
+            self._ring.set_sizes([sizes[fiber_index] * 3 + 60])
+            self._cell_outline.set_data([], [])
+        else:
+            closed = np.vstack((cell, cell[0])) * scale
+            self._cell_outline.set_data(closed[:, 0], closed[:, 1])
 
     def _step_fiber(self, section, history, units, index):
         fibers = section.get("fibers", [])

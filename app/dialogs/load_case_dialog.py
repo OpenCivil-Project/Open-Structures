@@ -1187,7 +1187,7 @@ class LoadCaseDetailDialog(QDialog):
         h_buck_modes = QHBoxLayout()
         h_buck_modes.addWidget(QLabel("Number of Buckling Modes:"))
         self.spin_buck_modes = QSpinBox()
-        self.spin_buck_modes.setRange(1, 999)
+        self.spin_buck_modes.setRange(1, 2_147_483_647 if self.opensees else 999)
         self.spin_buck_modes.setValue(getattr(self.case, 'num_modes', 6))
         h_buck_modes.addWidget(self.spin_buck_modes)
         h_buck_modes.addStretch()
@@ -1202,6 +1202,26 @@ class LoadCaseDetailDialog(QDialog):
         h_buck_tol.addStretch()
         v_buck.addLayout(h_buck_tol)
 
+        if self.opensees:
+            h_buck_segments = QHBoxLayout()
+            h_buck_segments.addWidget(QLabel("Segments per Frame Member:"))
+            self.spin_buck_segments = QSpinBox()
+            self.spin_buck_segments.setRange(1, 2_147_483_647)
+            self.spin_buck_segments.setValue(getattr(self.case, 'buckling_segments', 8))
+            self.spin_buck_segments.setToolTip(
+                "Subdivides members in the analysis copy to resolve buckling modes. "
+                "Increase this value to check convergence; the editable model is preserved."
+            )
+            h_buck_segments.addWidget(self.spin_buck_segments)
+            h_buck_segments.addStretch()
+            v_buck.addLayout(h_buck_segments)
+            self.lbl_buckling_scope = QLabel(
+                "OpenSees elastic frame buckling uses the selected loads as a proportional "
+                "reference load. It returns critical load factors and mode shapes."
+            )
+            self.lbl_buckling_scope.setWordWrap(True)
+            v_buck.addWidget(self.lbl_buckling_scope)
+
         h_buck_mass = QHBoxLayout()
         h_buck_mass.addWidget(QLabel("Mass Source:"))
         self.combo_buck_mass = QComboBox()
@@ -1213,6 +1233,12 @@ class LoadCaseDetailDialog(QDialog):
         h_buck_mass.addWidget(self.combo_buck_mass)
         h_buck_mass.addStretch()
         v_buck.addLayout(h_buck_mass)
+        if self.opensees:
+            for index in range(h_buck_mass.count()):
+                widget = h_buck_mass.itemAt(index).widget()
+                if widget is not None:
+                    widget.hide()
+            self.combo_buck_mass.setEnabled(False)
 
         layout.addWidget(self.group_buckling)
 
@@ -1415,6 +1441,8 @@ class LoadCaseDetailDialog(QDialog):
         self.group_ltha.setVisible(is_ltha)
         self.group_buckling.setVisible(is_buckling)
         self.grp_stiffness.setVisible(True)
+        if self.opensees and is_buckling:
+            self.grp_stiffness.setVisible(False)
         
         self.group_nonlinear.setVisible(is_nonlinear)
         self.group_other_params.setVisible(is_nonlinear)
@@ -1608,7 +1636,13 @@ class LoadCaseDetailDialog(QDialog):
             c.num_modes = self.spin_buck_modes.value()
             try: c.eigen_tol = float(self.input_buck_tol.text())
             except ValueError: c.eigen_tol = 1e-9
-            c.mass_source = self.combo_buck_mass.currentText()
+            if self.opensees:
+                c.buckling_segments = self.spin_buck_segments.value()
+                c.mass_source = self.case.mass_source
+                c.continue_from_case = None
+            else:
+                c.mass_source = self.combo_buck_mass.currentText()
+                c.buckling_segments = getattr(self.case, 'buckling_segments', 8)
             c.loads = []
             for r in range(self.table.rowCount()):
                 cmb = self.table.cellWidget(r, 0)

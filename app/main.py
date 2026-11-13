@@ -431,6 +431,11 @@ class MainWindow(QMainWindow):
         self.action_save_as.triggered.connect(self.on_save_as_model)
         file_menu.addAction(self.action_save_as)
 
+        self.action_export_opensees = QAction(qta.icon('fa5s.file-export', color='#6c757d'), "Export OpenSees Python...", self)
+        self.action_export_opensees.setToolTip("Export the current model and selected cases to a portable OpenSees Python folder")
+        self.action_export_opensees.triggered.connect(self.on_export_opensees_python)
+        file_menu.addAction(self.action_export_opensees)
+
         self.action_model_history = QAction(qta.icon('fa5s.code-branch', color='#6c757d'), "Model History...", self)
         self.action_model_history.setShortcut("Ctrl+Alt+H")
         self.action_model_history.triggered.connect(self._history_controller.show_dialog)
@@ -2440,6 +2445,33 @@ class MainWindow(QMainWindow):
             dlg.finish(success=False)
             QMessageBox.critical(self, "Save Error", str(e))
             return False
+
+    def on_export_opensees_python(self):
+        if not self.model:
+            return False
+        from app.dialogs.opensees_export_dialog import OpenSeesExportDialog
+        try:
+            dialog = OpenSeesExportDialog(self.model, parent=self)
+            if dialog.exec() != dialog.DialogCode.Accepted:
+                return False
+        except Exception as exc:
+            QMessageBox.critical(self, "OpenSees Export Error", str(exc))
+            return False
+        destination = dialog.export_destination
+        self.status.showMessage(f"Exported OpenSees Python: {destination}")
+        message = QMessageBox(self)
+        message.setWindowTitle("OpenSees Export Complete")
+        message.setIcon(QMessageBox.Icon.Information)
+        message.setTextFormat(Qt.TextFormat.PlainText)
+        message.setText(
+            f"Exported to:\n{destination}\n\nFrom that folder, run:\npython run_opensees.py"
+        )
+        notes = dialog.export_manifest.get("warnings", [])
+        if notes:
+            message.setInformativeText("The converter reported export notes. Review Details for compatibility information.")
+            message.setDetailedText("\n".join(str(note) for note in notes))
+        message.exec()
+        return True
 
     def on_export_sap2000(self):
         from app.dialogs.model_io_dialog import ModelIODialog
@@ -5631,10 +5663,10 @@ class MainWindow(QMainWindow):
         base_path = settings.get('base_path', '')
         mat_path = f"{base_path}_{load_case}_matrices.json"
 
-        self.model.results = dict(case_data)
+        self._set_force_view_results(case_data)
         self.model.has_results = True
 
-        displacements = case_data.get("displacements", {})
+        displacements = case_data.get("buckling_reference_displacements", case_data.get("displacements", {}))
         matrices_path = mat_path if os.path.exists(mat_path) else None
 
         diagram_model = self.model
@@ -5670,6 +5702,9 @@ class MainWindow(QMainWindow):
             if not hasattr(self, '_last_force_diagram_settings'):
                 self._last_force_diagram_settings = {}
             self._last_force_diagram_settings[self.active_canvas] = settings
+            force_label = (case_data.get("info") or {}).get("force_state_label")
+            if force_label:
+                self.statusBar().showMessage(f"[{load_case}] {settings['component']} — {force_label}")
             
             if not syncing and not getattr(self, '_is_syncing_forces', False):
                 if not settings.get('is_envelope', True) and settings.get('step_number') is not None:
@@ -5681,6 +5716,30 @@ class MainWindow(QMainWindow):
                                           
         else:
             self.statusBar().showMessage("No diagram generated. Check that analysis results exist.")
+
+    def _set_force_view_results(self, case_data):
+        """Retain the selected buckling shape while displaying its reference forces."""
+        from core.opensees_port.os_force_recovery import is_opensees_buckling_result
+        previous = self.model.results or {}
+        loaded = dict(case_data)
+        self.model.results = loaded
+        if is_opensees_buckling_result(loaded):
+            reference = loaded.get("buckling_reference_displacements", loaded.get("displacements", {}))
+            loaded["_base_displacements"] = dict(reference)
+            selected = None
+            if (is_opensees_buckling_result(previous)
+                    and previous.get("info", {}).get("case_name") == loaded.get("info", {}).get("case_name")):
+                active = previous.get("displacements")
+                selected = next((key for key, vectors in (previous.get("mode_shapes") or {}).items()
+                                 if vectors is active), None)
+            shapes = loaded.get("mode_shapes") or {}
+            loaded["displacements"] = shapes.get(selected, shapes.get("Mode 1", reference))
+            for canvas in (self.canvas, getattr(self, 'canvas2', None)):
+                if canvas is not None:
+                    canvas.invalidate_deflection_cache()
+                    manager = getattr(canvas, 'animation_manager', None)
+                    if manager is not None:
+                        manager.invalidate_prerender()
 
     def unlock_model(self):
                                                        
@@ -6658,8 +6717,12 @@ class MainWindow(QMainWindow):
                 cvs.set_selection_ltha_live(mode_key == "LTHA_LIVE")
 
         history = self.canvas.ltha_history if mode_key == "LTHA_LIVE" else None
+        scale_data = target_data
+        if info_type == "Buckling Analysis":
+            from app.buckling_mesh_display import selected_buckling_mode
+            scale_data = selected_buckling_mode(self.model.results) or target_data
         auto_scale = self._compute_auto_scale(
-            target_data, saved_states=self.model.results.get("saved_states"), history=history,
+            scale_data, saved_states=self.model.results.get("saved_states"), history=history,
         )
         self.canvas.auto_deflection_scale = auto_scale
         self.canvas.deflection_scale = auto_scale

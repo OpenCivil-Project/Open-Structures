@@ -574,7 +574,11 @@ class AnalysisResultsDialog(QDialog):
             lam_map = {f["mode"]: f.get("lambda", 0.0) for f in factors}
 
             shape_summary_data = []
-            for mode_key, node_data in self.results["mode_shapes"].items():
+            shape_source = self.results["mode_shapes"]
+            info = self.results.get("info", {})
+            if info.get("engine") == "opensees" and info.get("type") == "Buckling Analysis":
+                shape_source = (self.results.get("buckling_mesh") or {}).get("mode_shapes") or shape_source
+            for mode_key, node_data in shape_source.items():
                 try:
                     mode_num = int(mode_key.replace("Mode ", "").strip())
                 except ValueError:

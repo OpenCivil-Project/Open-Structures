@@ -1,12 +1,14 @@
 """Build from the repository root: python -m PyInstaller --clean OpenStructures.spec.
 
-Only public desktop assets are data. Python is analysed as code, never copied as
-an auth directory. Firebase Admin and migration utilities are release-excluded.
+Data includes public desktop assets and the dependency-checked OpenSees source
+snapshot used by standalone exports. Auth directories, Firebase Admin and
+migration utilities remain release-excluded.
 """
 
 from pathlib import Path
 import importlib
 import os
+import runpy
 import sys
 
 # DLL discovery must not capture another application's libraries from PATH.
@@ -107,6 +109,20 @@ if public_config.exists():
         raise ValueError("auth_config.json must contain only public Firebase client fields")
     datas.append((str(public_config), "app/resources"))
 datas.append((str(ROOT / "LICENSE"), "."))
+
+# A frozen application's Python modules are compiled into PYZ, so their original
+# source cannot be recovered reliably at export time. Carry only the existing
+# solver dependency closure, with repository-relative paths, for the portable
+# OpenSees folder exporter. The helper is pure stdlib and does not load Qt or run
+# an analysis; new dependencies are discovered from the actual engine sources.
+export_build_support = runpy.run_path(
+    str(ROOT / "core" / "opensees_port" / "python_export.py"),
+    run_name="opensees_export_build_support",
+)
+opensees_export_sources = export_build_support["collect_runtime_source_files"](ROOT)
+for source in opensees_export_sources:
+    relative = source.relative_to(ROOT)
+    datas.append((str(source), str(Path("opensees_export_sources") / relative.parent)))
 
 hiddenimports = []
 for package in ("app", "core", "opencivil"):

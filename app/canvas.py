@@ -1907,6 +1907,9 @@ void main() {
         _p("Initializing OpenGL render context...")
         model = self._resolve_draw_model(model)
         self.current_model = model
+        buckling_cache = getattr(self, '_buckling_display_cache', None)
+        if buckling_cache is not None and buckling_cache.results is not getattr(model, 'results', None):
+            buckling_cache.clear()
         if not getattr(self, '_deform_toggle', False):
                                                                            
             self._zoom_coord_cache = None
@@ -2322,7 +2325,7 @@ void main() {
 
                     if is_ltha:
                                                                            
-                        curve_data_full = get_deflected_shape(
+                        curve_data_full = self._get_frame_deflected_shape(el,
                             [n1.x, n1.y, n1.z], [n2.x, n2.y, n2.z],
                             res_i, res_j, v1_orig, v2_orig, v3_orig,
                             scale=self.deflection_scale, num_points=11
@@ -2330,7 +2333,7 @@ void main() {
                         curve_pts = np.array([cd[0] for cd in curve_data_full], dtype=np.float64)
                     else:
                         if eid not in self.deflection_cache:
-                            curve_data = get_deflected_shape(
+                            curve_data = self._get_frame_deflected_shape(el,
                                 [n1.x, n1.y, n1.z], [n2.x, n2.y, n2.z],
                                 res_i, res_j, v1_orig, v2_orig, v3_orig,
                                 scale=self.deflection_scale, num_points=11
@@ -2352,6 +2355,7 @@ void main() {
                         pos_full_arr = np.array([cd[0] for cd in curve_data_full], dtype=np.float64)
                         s_arr = (np.arange(K) / (K - 1))[:, None] if K > 1 else np.zeros((K, 1))
                         pos_orig_arr = p1_flex + s_arr * (p2_flex - p1_flex)
+                        pos_orig_arr = getattr(curve_data_full, 'rest_positions', pos_orig_arr)
                         curve_pts = pos_orig_arr + (pos_full_arr - pos_orig_arr) * self.anim_factor
 
                     dash_acc.append(self._polyline_segments(curve_pts))
@@ -2448,7 +2452,7 @@ void main() {
 
                     if is_ltha:
                                                                     
-                        curve_data_full = get_deflected_shape(
+                        curve_data_full = self._get_frame_deflected_shape(el,
                             [n1.x, n1.y, n1.z], [n2.x, n2.y, n2.z],
                             res_i, res_j, v1_orig, v2_orig, v3_orig,
                             scale=self.deflection_scale, num_points=11
@@ -2459,7 +2463,7 @@ void main() {
                             off_i = getattr(el, 'end_offset_i', 0.0)
                             off_j = getattr(el, 'end_offset_j', 0.0)
 
-                            curve_data = get_deflected_shape(
+                            curve_data = self._get_frame_deflected_shape(el,
                                 [n1.x, n1.y, n1.z], [n2.x, n2.y, n2.z],
                                 res_i, res_j, v1_orig, v2_orig, v3_orig,
                                 scale=self.deflection_scale, num_points=11
@@ -2481,6 +2485,7 @@ void main() {
                         pos_full_arr = np.array([cd[0] for cd in curve_data_full], dtype=np.float64)
                         s_arr = (np.arange(K) / (K - 1))[:, None] if K > 1 else np.zeros((K, 1))
                         pos_orig_arr = p1_flex + s_arr * (p2_flex - p1_flex)
+                        pos_orig_arr = getattr(curve_data_full, 'rest_positions', pos_orig_arr)
                         curve_pts = pos_orig_arr + (pos_full_arr - pos_orig_arr) * self.anim_factor
 
                     dash_acc.append(self._polyline_segments(curve_pts))
@@ -2858,6 +2863,23 @@ void main() {
             c_max = c_min + 1e-12
         return c_min, c_max
 
+    def _get_frame_deflected_shape(self, element, p1, p2, disp_i, disp_j, v1, v2, v3,
+                                  scale=1.0, num_points=11):
+        results = getattr(getattr(self, 'current_model', None), 'results', None)
+        if results and results.get('buckling_mesh'):
+            from app.buckling_mesh_display import BucklingDisplayCache, buckling_member_curve
+            cache = getattr(self, '_buckling_display_cache', None)
+            if cache is None:
+                cache = self._buckling_display_cache = BucklingDisplayCache()
+            curve = buckling_member_curve(results, element, v1, v2, v3,
+                                           scale=scale, num_points=num_points, cache=cache)
+            if curve is not None:
+                return curve
+        elif getattr(self, '_buckling_display_cache', None) is not None:
+            self._buckling_display_cache.clear()
+        return get_deflected_shape(p1, p2, disp_i, disp_j, v1, v2, v3,
+                                   scale=scale, num_points=num_points)
+
     def _draw_elements_wireframe(self, model):
         if not model.elements:
             self.makeCurrent()
@@ -2923,7 +2945,7 @@ void main() {
 
                     if cache_key not in self.deflection_cache:
                         v1_ax, v2_ax, v3_ax = self._get_consistent_axes(el)
-                        curve_data = get_deflected_shape(
+                        curve_data = self._get_frame_deflected_shape(el,
                             [n1.x, n1.y, n1.z],
                             [n2.x, n2.y, n2.z],
                             res_i, res_j,
@@ -2946,6 +2968,7 @@ void main() {
                     pos_full_arr = np.array([cd[0] for cd in curve_data_full], dtype=np.float64)
                     s_arr        = (np.arange(K) / (K - 1))[:, None]
                     pos_orig_arr = p1_flex + s_arr * (p2_flex - p1_flex)
+                    pos_orig_arr = getattr(curve_data_full, 'rest_positions', pos_orig_arr)
                     pts          = pos_orig_arr + (pos_full_arr - pos_orig_arr) * self.anim_factor
                     pairs        = np.empty((2 * (K - 1), 3), dtype=np.float64)
                     pairs[0::2]  = pts[:-1]
@@ -3118,7 +3141,7 @@ void main() {
                     if res_i and res_j:
                         v1_ax, v2_ax, v3_ax = self._get_consistent_axes(el)
                         eff_scale = self.deflection_scale * self.anim_factor
-                        curve_data = get_deflected_shape(
+                        curve_data = self._get_frame_deflected_shape(el,
                             [n1.x, n1.y, n1.z], [n2.x, n2.y, n2.z],
                             res_i, res_j, v1_ax, v2_ax, v3_ax,
                             scale=eff_scale,
@@ -3149,6 +3172,7 @@ void main() {
 
             path_points = []
             path_colors = []
+            physical_mesh_curve = False
             
             p1 = np.array([n1.x, n1.y, n1.z])
             p2 = np.array([n2.x, n2.y, n2.z])
@@ -3162,13 +3186,14 @@ void main() {
                     v1_orig, v2_orig, v3_orig = self._get_consistent_axes(el)
                     eff_scale = self.deflection_scale * self.anim_factor
 
-                    curve_data = get_deflected_shape(
+                    curve_data = self._get_frame_deflected_shape(el,
                         [n1.x, n1.y, n1.z], [n2.x, n2.y, n2.z],
                         res_i, res_j,
                         v1_orig, v2_orig, v3_orig,
                         scale=eff_scale,
                         num_points=11
                     )   
+                    physical_mesh_curve = hasattr(curve_data, 'rest_positions')
 
                     K = len(curve_data)
                     if contour_on:
@@ -3226,6 +3251,8 @@ void main() {
             y_shift, z_shift = el.get_cardinal_offsets()
             off_vec_i = getattr(el, 'joint_offset_i', np.array([0,0,0]))
             off_vec_j = getattr(el, 'joint_offset_j', np.array([0,0,0]))
+            if physical_mesh_curve:
+                off_vec_i = off_vec_j = np.zeros(3)
             
             num_pts = len(path_points)
             has_contour_colors = contour_on and len(path_colors) == num_pts
@@ -5297,7 +5324,7 @@ void main() {
             if eid not in self.deflection_cache:
                 v1_ax, v2_ax, v3_ax = self._get_consistent_axes(el)
 
-                curve_data = get_deflected_shape(
+                curve_data = self._get_frame_deflected_shape(el,
                     [n1.x, n1.y, n1.z], [n2.x, n2.y, n2.z],
                     res_i, res_j, v1_ax, v2_ax, v3_ax,
                     scale=self.deflection_scale, num_points=11
@@ -5322,6 +5349,8 @@ void main() {
 
                 pos_orig_a = p1_flex + s_a * (p2_flex - p1_flex)             
                 pos_orig_b = p1_flex + s_b * (p2_flex - p1_flex)             
+                if hasattr(curve_data_full, 'rest_positions'):
+                    pos_orig_a, pos_orig_b = curve_data_full.rest_positions[k:k+2]
 
                 rest_verts.extend([pos_orig_a, pos_orig_b])
                 displacements.extend([pos_full_a - pos_orig_a,
@@ -5463,7 +5492,7 @@ void main() {
             if cache_key not in self.deflection_cache:
                 v1_ax, v2_ax, v3_ax = self._get_consistent_axes(el)
                 
-                curve_data = get_deflected_shape(
+                curve_data = self._get_frame_deflected_shape(el,
                     [n1.x, n1.y, n1.z], 
                     [n2.x, n2.y, n2.z], 
                     res_i, res_j, 
@@ -5493,6 +5522,8 @@ void main() {
                 
                 s_next = (k + 1) / (len(curve_data_full) - 1)
                 pos_orig_next = p1_flex + s_next * (p2_flex - p1_flex)             
+                if hasattr(curve_data_full, 'rest_positions'):
+                    pos_orig, pos_orig_next = curve_data_full.rest_positions[k:k+2]
                 
                 displacement = pos_full - pos_orig
                 p_start = pos_orig + displacement * anim_factor
@@ -5529,15 +5560,24 @@ void main() {
             
             path_points = []
             v1_orig, v2_orig, v3_orig = self._get_consistent_axes(el)
+            mesh_animation_curve = None
+            if hasattr(curve_data_full, 'rest_positions') and anim_factor != 1.0:
+                mesh_animation_curve = self._get_frame_deflected_shape(
+                    el, p1, p2, res_i, res_j, v1_orig, v2_orig, v3_orig,
+                    scale=self.deflection_scale * anim_factor, num_points=11)
             
             for k in range(len(curve_data_full)):
                 pos_full, tan_vec, twist = curve_data_full[k]
                 
                 s = k / (len(curve_data_full) - 1) if len(curve_data_full) > 1 else 0.0
                 pos_orig = p1 + s * (p2 - p1)
+                if hasattr(curve_data_full, 'rest_positions'):
+                    pos_orig = curve_data_full.rest_positions[k]
                 
                 displacement = pos_full - pos_orig
                 pos_anim = pos_orig + displacement * anim_factor
+                if mesh_animation_curve is not None:
+                    pos_anim, tan_vec, twist = mesh_animation_curve[k]
                 
                 v1_curr = tan_vec
                 c_t = np.cos(twist)
@@ -5563,6 +5603,8 @@ void main() {
             y_shift, z_shift = el.get_cardinal_offsets()
             off_vec_i = getattr(el, 'joint_offset_i', np.array([0, 0, 0]))
             off_vec_j = getattr(el, 'joint_offset_j', np.array([0, 0, 0]))
+            if hasattr(curve_data_full, 'rest_positions'):
+                off_vec_i = off_vec_j = np.zeros(3)
             
             num_pts = len(path_points)
             
@@ -6127,6 +6169,8 @@ void main() {
                         pos_full, _, _ = curve_data_full[k]
                         s = k / (len(curve_data_full) - 1) if len(curve_data_full) > 1 else 0.0
                         pos_orig = p1_orig + s * (p2_orig - p1_orig)
+                        if hasattr(curve_data_full, 'rest_positions'):
+                            pos_orig = curve_data_full.rest_positions[k]
                         displacement = pos_full - pos_orig
                         pos_anim = pos_orig + displacement * self.anim_factor
                         s_pos = self._project_to_screen(pos_anim[0], pos_anim[1], pos_anim[2], mvp, w, h)
@@ -8099,6 +8143,16 @@ void main() {
         """
         self.deflection_cache.clear()
         self.cache_scale_used = None
+        self._anim_vbo_built = False
+        manager = getattr(self, 'animation_manager', None)
+        if manager is not None and manager.is_running and not getattr(self, 'ltha_mode', False):
+            self._needs_anim_vbo_build = True
+        buckling_cache = getattr(self, '_buckling_display_cache', None)
+        if buckling_cache is not None:
+            if buckling_cache.results is getattr(getattr(self, 'current_model', None), 'results', None):
+                buckling_cache.invalidate_mode()
+            else:
+                buckling_cache.clear()
         
     def _smart_redraw(self):
         """
@@ -8643,6 +8697,8 @@ void main() {
                         pos_full, _, _ = curve_data_full[k]
                         s = k / (len(curve_data_full) - 1) if len(curve_data_full) > 1 else 0.0
                         pos_orig = p1_orig + s * (p2_orig - p1_orig)
+                        if hasattr(curve_data_full, 'rest_positions'):
+                            pos_orig = curve_data_full.rest_positions[k]
                         displacement = pos_full - pos_orig
                         pos_anim = pos_orig + displacement * self.anim_factor
                         s_pos = self._project_to_screen(pos_anim[0], pos_anim[1], pos_anim[2], mvp, w, h)
@@ -9047,8 +9103,9 @@ void main() {
             self._undef_frames = None
 
     def _static_gpu_show(self, model, disp):
-        sig = self._frames_sig(model) + (id(model.results), len(disp))
-        if getattr(self, '_sgpu_key', None) != sig or getattr(self, '_sgpu_mode', None) is None:
+        sig = self._frames_sig(model) + (id(model.results), id(disp), len(disp))
+        if (getattr(self, '_sgpu_key', None) != sig or getattr(self, '_sgpu_mode', None) is None
+                or not hasattr(self, 'ltha_engine') or not hasattr(self, 'ltha_tensor')):
             if not self._static_gpu_build(model, disp, sig):
                 return False
         self.makeCurrent()
@@ -9070,6 +9127,19 @@ void main() {
     def _static_gpu_build(self, model, disp, sig):
         self._sgpu_mode = None
         elements = list(model.elements.values())
+        mesh_axes = None
+        if (getattr(model, 'results', None) or {}).get('buckling_mesh'):
+            from app.buckling_mesh_display import BucklingDisplayCache, selected_buckling_mode
+            cache = getattr(self, '_buckling_display_cache', None)
+            if cache is None:
+                cache = self._buckling_display_cache = BucklingDisplayCache()
+            mesh_mode = selected_buckling_mode(model.results, cache=cache)
+            if mesh_mode is not None:
+                display = cache.display_segments(model, self._get_consistent_axes)
+                if display is None:
+                    return False
+                elements, mesh_axes = display
+                disp = mesh_mode
         n = len(elements)
         ids = list(disp.keys()); N = len(ids)
         node_map = {str(k): i for i, k in enumerate(ids)}
@@ -9086,7 +9156,7 @@ void main() {
         P1 = np.array([(a.x, a.y, a.z) for a in ni], dtype=np.float64)
         P2 = np.array([(a.x, a.y, a.z) for a in nj], dtype=np.float64)
         beta = np.array([getattr(el, 'beta_angle', 0.0) or 0.0 for el in elements], dtype=np.float64)
-        R = vec_rest_axes(P1, P2, beta)
+        R = vec_rest_axes(P1, P2, beta) if mesh_axes is None else mesh_axes
         cols = []
         for el in elements:
             w = getattr(el.section, 'color', [0.5, 0.5, 0.5, 1.0])
@@ -9125,7 +9195,7 @@ void main() {
 
         secs = {id(el.section): el.section for el in elements}
         all_shaped = all(bool(s.get_shape_coords()) for s in secs.values())
-        use_ext = bool(self.view_extruded) and n <= self._STATIC_EXTRUDE_MAX and all_shaped
+        use_ext = bool(self.view_extruded) and (mesh_axes is not None or n <= self._STATIC_EXTRUDE_MAX) and all_shaped
         self.makeCurrent()
         if use_ext:
             self._build_ltha_extruded_metadata()
