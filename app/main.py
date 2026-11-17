@@ -76,6 +76,9 @@ from core.io_manager import RecentProjectsManager
 from app.ui.recent_projects import RecentProjectsPanel
 from core.model_history import atomic_save_model
 from app.model_history_controller import ModelHistoryController
+from app.project_session import (VIEW_SETTING_KEYS as _VIEW_SETTING_KEYS,
+                                 apply_project_view_settings, can_change_project,
+                                 clear_project_session, project_canvases)
 
 
 def has_ltha_results(model):
@@ -237,13 +240,6 @@ def create_plane_icon(text, state=0):
 
     painter.end()
     return QIcon(pixmap)
-
-_VIEW_SETTING_KEYS = (
-    'view_extruded', 'show_slabs', 'show_joints', 'show_supports', 'show_loads',
-    'show_local_axes', 'show_constraints', 'show_releases', 'load_type_filter',
-    'visible_load_patterns', 'show_grid', 'show_ghost_structure', 'show_hinges',
-    'tributary_loads', 'tributary_heatmap', 'tributary_mesh',
-)
 
 class MainWindow(QMainWindow):
     def __init__(self, startup_progress=None):
@@ -972,6 +968,8 @@ class MainWindow(QMainWindow):
         self._create_welcome_overlay()
         self.canvas_splitter.installEventFilter(self)
 
+        from app.terminal_adapter import TerminalAdapterController
+        self._terminal_adapter = TerminalAdapterController(self)
         self.terminal_panel = TerminalPanel(
             model=None,
             on_model_modified=self.refresh_canvas,
@@ -979,7 +977,11 @@ class MainWindow(QMainWindow):
             on_model_saved=self._on_cli_model_saved,
             on_solve_requested=self.start_analysis_sequence,
             on_unlock=self.on_lock_clicked,
-            parent=self
+            parent=self,
+            mutation_runner=self._terminal_adapter.run,
+            preflight=self._terminal_adapter.preflight,
+            undo_callback=self._terminal_adapter.undo,
+            redo_callback=self._terminal_adapter.redo,
         )
         self.splitter.addWidget(self.terminal_panel)
         self.splitter.setSizes([700, 0])   
@@ -2246,6 +2248,8 @@ class MainWindow(QMainWindow):
         self._hide_statusbar_results_widgets()
         self.btn_deform.setEnabled(False)
         self.btn_deform.setChecked(False)
+        self.btn_play_anim.setEnabled(False)
+        self.action_deform_opts.setEnabled(False)
         self.action_display_forces.setEnabled(False)
         self.action_display_reactions.setEnabled(False)
         self.action_plot_functions.setEnabled(False)
@@ -2272,15 +2276,19 @@ class MainWindow(QMainWindow):
                     cvs.clear_ltha_history()
 
     def on_new_model(self):
+        if not can_change_project(self):
+            return
         if not self._check_unsaved_changes():
             return
         from app.dialogs.new_model_dialog import NewModelDialog
         dialog = NewModelDialog(self)
         if dialog.exec(): 
             if dialog.accepted_data:
+                clear_project_session(self)
                 self._purge_results_and_visuals()                
                 data = dialog.grid_data
                 self.model = StructuralModel(dialog.project_name)
+                apply_project_view_settings(self, self.model.graphics_settings)
                 self._history_controller.reset()
                 self.terminal_panel.set_model(self.model)
                 self.undo_stack.clear()
@@ -2529,6 +2537,8 @@ class MainWindow(QMainWindow):
     def on_open_model(self, filepath=False):
                                 
         from app.dialogs.model_io_dialog import ModelIODialog
+        if not can_change_project(self):
+            return
         if not self._check_unsaved_changes():
             return 
             
@@ -2548,55 +2558,37 @@ class MainWindow(QMainWindow):
         dlg.show()
         QApplication.processEvents()
 
-        if hasattr(self, 'canvas'): self.canvas.setUpdatesEnabled(False)
-        if hasattr(self, 'canvas_2d'): self.canvas_2d.setUpdatesEnabled(False)
+        suspended_canvases = []
     
         try:
-            dlg.stage("Clearing current session...")
-            self._purge_results_and_visuals()
-            dlg.stage("Connecting terminal interface...")
-            self.model = StructuralModel("Loaded Project")
-            self.terminal_panel.set_model(self.model)
-            QApplication.processEvents()
-
             file_size_kb = os.path.getsize(filename) / 1024.0
-            dlg.stage(f"Disk write complete ({file_size_kb:.1f} KB)")
+            dlg.stage(f"Reading project file ({file_size_kb:.1f} KB)")
     
             def _report(msg):
                 dlg.stage(msg)
                 QApplication.processEvents()
 
-            self.model.load_from_file(filename, progress=_report)
+            # A failed read must leave the active model, results and Undo intact.
+            candidate = StructuralModel("Loaded Project")
+            candidate.load_from_file(filename, progress=_report)
+
+            for canvas in project_canvases(self):
+                suspended_canvases.append((canvas, canvas.updatesEnabled()))
+                canvas.setUpdatesEnabled(False)
+
+            dlg.stage("Clearing current session...")
+            clear_project_session(self)
+            self._purge_results_and_visuals()
+            self.model = candidate
+            dlg.stage("Connecting terminal interface...")
+            self.terminal_panel.set_model(self.model)
                                      
             self.undo_stack.clear()
             self.model.file_path = filename
             QApplication.processEvents()
     
             dlg.stage("Restoring viewport settings...")
-            if self.model.graphics_settings:
-                                                                                     
-                app_msaa = self.graphics_settings.get("msaa_level", 1)
-                app_bg = self.graphics_settings.get("background_color")
-                app_edge = self.graphics_settings.get("edge_color")
-                app_shell_edge = self.graphics_settings.get("shell_edge_color")
-                app_theme = self.graphics_settings.get("ui_theme")
-                app_face_op = self.graphics_settings.get("extrude_opacity")                                           
-                app_xh = {_ck: self.graphics_settings[_ck] for _ck in _CROSSHAIR_KEYS if _ck in self.graphics_settings}
-                
-                for _vk in _VIEW_SETTING_KEYS:
-                    self.graphics_settings.pop(_vk, None)
-                self.graphics_settings.update(self.model.graphics_settings)
-                
-                self.graphics_settings["msaa_level"] = app_msaa
-                if app_bg: self.graphics_settings["background_color"] = app_bg
-                if app_edge: self.graphics_settings["edge_color"] = app_edge
-                if app_shell_edge: self.graphics_settings["shell_edge_color"] = app_shell_edge
-                if app_theme: self.graphics_settings["ui_theme"] = app_theme
-                if app_face_op is not None: self.graphics_settings["extrude_opacity"] = app_face_op
-                self.graphics_settings.update(app_xh)
-                
-                self._apply_canvas_view_settings(self.graphics_settings)
-                self.update_graphics_settings(self.graphics_settings)
+            apply_project_view_settings(self, self.model.graphics_settings)
             QApplication.processEvents()
     
             dlg.stage("Applying unit system...")
@@ -2626,13 +2618,10 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Load Error", f"Corrupt file or version mismatch.\n{e}")
 
         finally:
-                                                                   
-                if hasattr(self, 'canvas'): 
-                    self.canvas.setUpdatesEnabled(True)
-                    self.canvas.update()
-                if hasattr(self, 'canvas_2d'): 
-                    self.canvas_2d.setUpdatesEnabled(True)
-                    self.canvas_2d.update()
+            for canvas, updates_enabled in suspended_canvases:
+                canvas.setUpdatesEnabled(updates_enabled)
+                if updates_enabled:
+                    canvas.update()
 
     def on_analysis_options(self):
         if not self.model: return
@@ -4367,6 +4356,9 @@ class MainWindow(QMainWindow):
 
     def _on_tributary_update_received(self):
         """Forces the canvas to dump its cached slab mesh and redraw the new heatmap."""
+        source = self.sender()
+        if source is not None and getattr(source, 'model', None) is not self.model:
+            return
                                                                              
         self.canvas.invalidate_area_vbo()
         
@@ -4742,8 +4734,6 @@ class MainWindow(QMainWindow):
 
     def on_define_load_cases(self):
         if not self.model: return
-                                                                
-        self.model.create_default_cases()
         from app.dialogs.load_case_dialog import LoadCaseManagerDialog
         dialog = LoadCaseManagerDialog(self.model, self)
         dialog.exec()
@@ -4858,11 +4848,19 @@ class MainWindow(QMainWindow):
 
     def _continue_analysis_after_loads(self):
         """Fired once TributaryLoadGenerator finishes any in-flight slab load computation."""
+        source = self.sender()
+        generator = getattr(self, '_tributary_generator', None)
+        pending = getattr(self, '_pending_analysis_args', None)
+        if (generator is None or pending is None
+                or (source is not None and source is not generator)
+                or getattr(generator, 'model', None) is not self.model):
+            return
         try:
-            self._tributary_generator.signal_all_loads_ready.disconnect(self._continue_analysis_after_loads)
+            generator.signal_all_loads_ready.disconnect(self._continue_analysis_after_loads)
         except TypeError:
             pass
-        case_name, show_log = self._pending_analysis_args
+        self._pending_analysis_args = None
+        case_name, show_log = pending
         self._proceed_with_analysis(case_name, show_log)
 
     def _proceed_with_analysis(self, case_name, show_log=True):
@@ -4947,6 +4945,9 @@ class MainWindow(QMainWindow):
 
     def finish_analysis_sequence(self, success, message):
         """Prepare results once before the messages dialog becomes complete."""
+        sender = getattr(self, 'sender', lambda: None)()
+        if sender is not None and sender is not getattr(self, 'worker', None):
+            return
         QApplication.restoreOverrideCursor()
         import os, time
 
@@ -5132,8 +5133,10 @@ class MainWindow(QMainWindow):
         self._progress_dialog.setProperty("_ghost_animated", True)
         self._progress_dialog.show()
 
+        session_token = getattr(self, '_project_session_token', 0)
         self._buckling_thread.finished.connect(
             lambda ok, msg: self._finish_buckling(ok, msg, buckling_out, case_name)
+            if session_token == getattr(self, '_project_session_token', 0) else None
         )
         self._buckling_thread.start()
 
@@ -7011,24 +7014,17 @@ class MainWindow(QMainWindow):
 
     def _on_cli_file_opened(self, new_model):
         """Called by TerminalPanel when the CLI 'open' command succeeds."""
+        if not can_change_project(self):
+            self.terminal_panel.set_model(self.model)
+            return
+        clear_project_session(self)
         self._purge_results_and_visuals()                
         self.model = new_model
+        self.terminal_panel.set_model(new_model)
         self.undo_stack.clear()
         self.update_yield_lines()
 
-        if new_model.graphics_settings:
-            self.graphics_settings.update(new_model.graphics_settings)
-            self.canvas.view_extruded         = self.graphics_settings.get('view_extruded', False)
-            self.canvas.show_slabs            = self.graphics_settings.get('show_slabs', True)
-            self.canvas.show_joints           = self.graphics_settings.get('show_joints', True)
-            self.canvas.show_supports         = self.graphics_settings.get('show_supports', True)
-            self.canvas.show_loads            = self.graphics_settings.get('show_loads', True)
-            self.canvas.show_local_axes       = self.graphics_settings.get('show_local_axes', False)
-            self.canvas.show_constraints      = self.graphics_settings.get('show_constraints', True)
-            self.canvas.show_releases         = self.graphics_settings.get('show_releases', True)
-            self.canvas.load_type_filter      = self.graphics_settings.get('load_type_filter', 'both')
-            self.canvas.visible_load_patterns = self.graphics_settings.get('visible_load_patterns', [])
-            self.update_graphics_settings(self.graphics_settings)
+        apply_project_view_settings(self, new_model.graphics_settings)
 
         if hasattr(new_model, 'saved_unit_system'):
             self.combo_units.blockSignals(True)
@@ -7050,6 +7046,41 @@ class MainWindow(QMainWindow):
         self.update_window_title()
         self.status.showMessage(f"Saved via terminal: {model.file_path}")
         self._record_recent_project(model.file_path, model=model, saved=True)
+
+    def _on_cli_inputs_changed(self):
+        """Dispose terminal edits' stale result views; normal Undo refresh draws."""
+        cache = self.__dict__.get('_analysis_result_metadata_cache')
+        if cache is not None:
+            cache.clear()
+        self._analysis_result_metadata_model = None
+        self._view_overrides = {}
+        self._hide_statusbar_results_widgets()
+        self.btn_deform.setEnabled(False)
+        self.btn_deform.setChecked(False)
+        for action in (self.btn_play_anim, self.action_deform_opts,
+                       self.action_display_forces, self.action_display_reactions,
+                       self.action_plot_functions, self.action_pushover_curve,
+                       self.action_hinge_results, self.action_os_diag):
+            action.setEnabled(False)
+        for canvas in project_canvases(self):
+            if hasattr(canvas, 'clear_force_diagrams'):
+                canvas.clear_force_diagrams()
+            if hasattr(canvas, 'clear_reaction_diagram'):
+                canvas.clear_reaction_diagram(self.model)
+            canvas.view_deflected = False
+            canvas.set_view_overrides({})
+            canvas.anim_factor = 0.0
+            canvas.invalidate_animation_cache()
+            manager = getattr(canvas, 'animation_manager', None)
+            if manager is not None:
+                manager.stop_animation()
+            if hasattr(canvas, 'clear_ltha_history'):
+                canvas.clear_ltha_history()
+        self._solver_mesh_ctx = None
+        self.solver_input_path = None
+        self.solver_output_path = None
+        self._pending_force_result_load = None
+        self._force_result_request_token = getattr(self, '_force_result_request_token', 0) + 1
 
     def _toolbar_toggle_deform(self, checked):
         """Directly toggles the deformed shape on the active canvas without opening the dialog."""
@@ -7237,28 +7268,27 @@ class MainWindow(QMainWindow):
         self.status.showMessage("Area mesh applied.", 3000)
                       
     def _apply_canvas_view_settings(self, gs):
-        """Applies project-level view toggles from a settings dict to the canvas."""
-        self.canvas.view_extruded        = gs.get('view_extruded', False)
-
-        if self.canvas.view_extruded:
-            self.canvas.force_diagram_data = None
-            self.canvas.force_labels = []
-
-        self.canvas.show_slabs           = gs.get('show_slabs', True)
-        self.canvas.show_joints          = gs.get('show_joints', True)
-        self.canvas.show_supports        = gs.get('show_supports', True)
-        self.canvas.show_loads           = gs.get('show_loads', True)
-        self.canvas.show_local_axes      = gs.get('show_local_axes', False)
-        self.canvas.show_constraints     = gs.get('show_constraints', True)
-        self.canvas.show_releases        = gs.get('show_releases', True)
-        self.canvas.show_grid            = gs.get('show_grid', True)
-        self.canvas.show_ghost_structure = gs.get('show_ghost_structure', True)
-        self.canvas.show_hinges          = gs.get('show_hinges', True)
-        self.canvas.load_type_filter     = gs.get('load_type_filter', 'both')
-        self.canvas.visible_load_patterns = gs.get('visible_load_patterns', [])
-        self.canvas.show_tributary_loads = gs.get('tributary_loads', False)
-        self.canvas.show_tributary_heatmap = gs.get('tributary_heatmap', False)
-        self.canvas.show_tributary_mesh    = gs.get('tributary_mesh', False)
+        """Applies a project's view flags to both viewports, including a hidden one."""
+        for canvas in project_canvases(self):
+            canvas.view_extruded = gs.get('view_extruded', False)
+            if canvas.view_extruded:
+                canvas.force_diagram_data = None
+                canvas.force_labels = []
+            canvas.show_slabs = gs.get('show_slabs', True)
+            canvas.show_joints = gs.get('show_joints', True)
+            canvas.show_supports = gs.get('show_supports', True)
+            canvas.show_loads = gs.get('show_loads', True)
+            canvas.show_local_axes = gs.get('show_local_axes', False)
+            canvas.show_constraints = gs.get('show_constraints', True)
+            canvas.show_releases = gs.get('show_releases', True)
+            canvas.show_grid = gs.get('show_grid', True)
+            canvas.show_ghost_structure = gs.get('show_ghost_structure', True)
+            canvas.show_hinges = gs.get('show_hinges', True)
+            canvas.load_type_filter = gs.get('load_type_filter', 'both')
+            canvas.visible_load_patterns = list(gs.get('visible_load_patterns', []))
+            canvas.show_tributary_loads = gs.get('tributary_loads', False)
+            canvas.show_tributary_heatmap = gs.get('tributary_heatmap', False)
+            canvas.show_tributary_mesh = gs.get('tributary_mesh', False)
         
     def _update_active_border(self):
                                                
@@ -7615,6 +7645,8 @@ class MainWindow(QMainWindow):
         """Closes the current project safely and returns to the welcome screen."""
         if not self.model:
             return
+        if not can_change_project(self):
+            return
         if not self._check_unsaved_changes():
             return
 
@@ -7625,6 +7657,7 @@ class MainWindow(QMainWindow):
         if getattr(self, 'terminal_panel', None) and self.terminal_panel.isVisible():
             self._toggle_terminal()
 
+        clear_project_session(self)
         self.model = None
         self._history_controller.reset()
         self.model_tree.refresh()

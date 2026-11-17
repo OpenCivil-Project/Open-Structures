@@ -2,12 +2,23 @@ import sys
 import os
 import shlex
 import copy
+import json
+import math
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from core.model import StructuralModel
+from core.model_history import atomic_save_model
+from core.api.transactions import clone_model
 from core.properties import (Material, RectangularSection, ISection, GeneralSection,
                              CircularSection, PipeSection, TubeSection, TrapezoidalSection)
+from core.api.adapter import ModelAdapter
+from core.api.adapter_families import REGISTRY
+from core.api.command_adapter import COMMANDS, execute as execute_adapter
+
+
+class _NoEdit(Exception):
+    pass
 
 class CLIDispatcher:
     """
@@ -20,11 +31,17 @@ class CLIDispatcher:
     the same object the canvas is rendering.
     """
 
-    def __init__(self, model: StructuralModel):
+    def __init__(self, model: StructuralModel, *, adapter=None, mutation_runner=None,
+                 preflight=None, undo_callback=None, redo_callback=None):
         self.model      = model
         self.undo_stack = []
         self.redo_stack = []
         self.MAX_UNDO   = 50
+        self.adapter = adapter or ModelAdapter(lambda: self.model, mutation_runner=mutation_runner)
+        self._preflight = preflight
+        self._undo_callback = undo_callback
+        self._redo_callback = redo_callback
+        self._candidate_edit = False
 
     def _snapshot(self):
         m = self.model
@@ -58,6 +75,8 @@ class CLIDispatcher:
                 el.node_j = m.nodes[el.node_j.id]
 
     def _push_undo(self):
+        if self._candidate_edit:
+            return
         self.undo_stack.append(self._snapshot())
         if len(self.undo_stack) > self.MAX_UNDO:
             self.undo_stack.pop(0)
@@ -128,10 +147,124 @@ class CLIDispatcher:
         action = cmd[0].lower()
 
         try:
+            if self._preflight is not None:
+                self._preflight(action)
+            if action in COMMANDS:
+                return execute_adapter(self.adapter, raw_input)
+            if action in ("undo", "redo"):
+                callback = self._undo_callback if action == "undo" else self._redo_callback
+                changed = callback() if callback else getattr(self.adapter, action)()
+                print(f" -> {action.title()} OK" if callback or changed else f"Nothing to {action}.")
+                return "modified" if callback or changed else None
+            if action in {"mat", "mod_mat", "del_mat", "sec", "del_sec", "grid", "frame",
+                          "del_frame", "mod_frame", "release", "support", "pattern", "load",
+                          "dist_load", "point_load"}:
+                return self._legacy_edit(action, cmd)
             return self._execute(action, cmd)
+        except _NoEdit:
+            return None
         except Exception as e:
             print(f"Oops, syntax error: {e}. Check 'help' for proper format!")
             return None
+
+    def _legacy_edit(self, action, cmd):
+        """Keep short-command execution, with the same atomic host transaction."""
+        def edit(candidate):
+            live = self.model
+            self.model = candidate
+            self._candidate_edit = True
+            try:
+                if action in ("mat", "sec") and len(cmd) > 1:
+                    family = "materials" if action == "mat" else "sections"
+                    if cmd[1] in getattr(candidate, family):
+                        raise ValueError("Definition already exists; use mod_mat or update to edit it")
+                if action == "mod_mat" and len(cmd) > 2:
+                    aliases = {"e": "E", "rho": "density", "type": "mat_type"}
+                    changes = {}
+                    for token in cmd[2:]:
+                        prop, val = token.split("=", 1)
+                        field = aliases.get(prop.lower(), prop.lower())
+                        if field == "mat_type":
+                            mat = candidate.materials[cmd[1]]
+                            if val == mat.mat_type:
+                                continue
+                            if (mat.nonlinear is not None or mat.derived_from or
+                                    REGISTRY.has_material_dependencies(candidate, mat.name)):
+                                raise ValueError("Material type changes with dependencies require the material modeling workflow")
+                            if val not in ("Steel", "Concrete", "Rebar", "Tendon", "Other"):
+                                raise ValueError("Unknown material type")
+                            mat.mat_type = val
+                            continue
+                        changes[field] = val if field == "grade" else float(val)
+                    if changes:
+                        self.adapter._update_candidate(candidate, "materials[" + json.dumps(cmd[1]) + "]", changes)
+                    else:
+                        REGISTRY.finalize("materials", candidate, cmd[1])
+                    print(f" -> Material '{cmd[1]}' updated")
+                    return "modified"
+                if action == "del_mat" and len(cmd) > 1:
+                    name = cmd[1]
+                    if REGISTRY.has_material_dependencies(candidate, name):
+                        raise ValueError("Material is used by model definitions")
+                if action == "del_sec" and len(cmd) > 1:
+                    name = cmd[1]
+                    if any(getattr(getattr(getattr(mat, "nonlinear", None), "mander", None), "frame_section_name", "") == name
+                           for mat in candidate.materials.values()):
+                        raise ValueError("Section is used by confinement definitions")
+                    if any(hinge.preview_section == name for hinge in candidate.hinge_properties.values()):
+                        raise ValueError("Section is used by a hinge definition")
+                if action == "del_frame" and len(cmd) > 1:
+                    element_id = int(cmd[1])
+                    if (any(element_id in tendon.host_element_ids for tendon in candidate.tendons.values())
+                            or any(hinge.element_id == element_id for hinge in candidate.frame_hinges.values())):
+                        raise ValueError("Frame deletion with hinges/tendon hosts requires the Delete workflow")
+                if action in ("release", "support"):
+                    flag_tokens = cmd[3:] if action == "release" else cmd[2:]
+                    if len(flag_tokens) != 6 or any(flag not in ("0", "1") for flag in flag_tokens):
+                        raise ValueError("Provide exactly six 0/1 flags")
+                    if action == "release" and cmd[2].lower() not in ("i", "j"):
+                        raise ValueError("Release end must be i or j")
+                if action in ("load", "dist_load", "point_load") and len(cmd) > 2:
+                    if cmd[2] not in candidate.load_patterns:
+                        raise ValueError("Unknown load pattern")
+                    number_tokens = ([token.partition("=")[2] for token in cmd[3:]] if action == "load"
+                                     else cmd[3:6] if action == "dist_load" else cmd[3:5])
+                    if any(not math.isfinite(float(token)) for token in number_tokens):
+                        raise ValueError("Load inputs must be finite")
+                if action == "mod_frame" and len(cmd) > 3 and cmd[2].lower() == "cardinal":
+                    if not float(cmd[3]).is_integer():
+                        raise ValueError("Cardinal point must be an integer")
+                result = self._execute(action, cmd)
+                if result != "modified":
+                    raise _NoEdit()
+                if action == "mat":
+                    REGISTRY.finalize("materials", candidate, cmd[1])
+                elif action == "sec":
+                    REGISTRY.finalize("sections", candidate, cmd[1])
+                elif action in ("mod_frame", "release"):
+                    REGISTRY.finalize("elements", candidate, int(cmd[1]))
+                elif action == "frame":
+                    for element_id in set(candidate.elements) - set(live.elements):
+                        REGISTRY.finalize("elements", candidate, element_id)
+                elif action == "grid":
+                    if any(not math.isfinite(float(value)) for value in cmd[2:]):
+                        raise ValueError("Grid ordinates must be finite")
+                elif action == "pattern":
+                    REGISTRY.finalize("load_patterns", candidate, cmd[1], ("self_weight_multiplier",))
+                elif action in ("load", "dist_load", "point_load"):
+                    for load in candidate.loads:
+                        for field in ("fx", "fy", "fz", "mx", "my", "mz", "wx", "wy", "wz", "force", "dist"):
+                            if hasattr(load, field) and not math.isfinite(getattr(load, field)):
+                                raise ValueError("Load inputs must be finite")
+                    if action == "point_load" and (not 0 <= float(cmd[4]) <= 1 or cmd[5] not in ("x", "y", "z")):
+                        raise ValueError("Point load requires x/y/z and a relative distance from zero to one")
+                    if action == "dist_load" and len(cmd) > 6 and cmd[6] not in ("Global", "Local"):
+                        raise ValueError("Load coordinate system must be Global or Local")
+                return result
+            finally:
+                self.model = live
+                self._candidate_edit = False
+        return self.adapter._mutate(edit, f"Terminal {action}")
 
     def _execute(self, action: str, cmd: list):
         model = self.model
@@ -201,6 +334,15 @@ class CLIDispatcher:
             print("    e.g.  point_load 2 LIVE -20 0.5 z      dirs: x y z")
             print("\n  [VIEW]")
             print("  view <mats|secs|beams|patterns|loads|grid>")
+            print("\n  [DYNAMIC ADAPTER — core SI: N, m, Pa; density = unit weight N/m3]")
+            print("  inspect [path|operation]       : registered inputs, types and signatures")
+            print("  get <path>                     : detached input/derived data")
+            print("  set <path> <JSON value>         : validated field update")
+            print("  update <path> field=value ...   : atomic multiple/nested updates")
+            print("  create <family> <type> key=value ...")
+            print("  call <operation> key=value ...  : reviewed core modeling method")
+            print("  clone <path> name=<name> [source_file=<.mf>] [updates={...}]")
+            print('    e.g. set sections.COL.b 0.4; call divide_frame_by_number element_id=1 num_frames=4')
             print("="*65)
             return None
 
@@ -233,16 +375,16 @@ class CLIDispatcher:
             model_path   = os.path.join(proj_dir, f"{proj_name}.mf")
             results_path = os.path.join(proj_dir, f"{proj_name}_results.json")
 
-            if self.model is None:
-                self.model = StructuralModel(proj_name)
-
-            model = self.model
-            model.name                = proj_name
-            model.active_project_dir  = proj_dir
-            model.active_model_path   = model_path
-            model.active_results_path = results_path
-            model.file_path           = model_path
-            model.save_to_file(model_path)
+            candidate = clone_model(self.model)[0] if self.model is not None else StructuralModel(proj_name)
+            candidate.name                = proj_name
+            candidate.active_project_dir  = proj_dir
+            candidate.active_model_path   = model_path
+            candidate.active_results_path = None
+            candidate.file_path           = model_path
+            atomic_save_model(candidate, model_path)
+            self.model = candidate
+            self.undo_stack.clear()
+            self.redo_stack.clear()
             print(f" -> Project '{proj_name}' ready at: {proj_dir}")
             return "opened"
 
@@ -263,7 +405,7 @@ class CLIDispatcher:
             proj_name = os.path.splitext(os.path.basename(filepath))[0]
             self.model.active_project_dir  = proj_dir
             self.model.active_model_path   = filepath
-            self.model.active_results_path = os.path.join(proj_dir, f"{proj_name}_results.json")
+            self.model.active_results_path = None
             self.model.file_path           = filepath               
             print(f" -> Loaded '{self.model.name}' | Nodes: {len(self.model.nodes)}, "
                 f"Elements: {len(self.model.elements)}, Loads: {len(self.model.loads)}")
@@ -274,7 +416,7 @@ class CLIDispatcher:
             if not path:
                 print("Error: No active project. Run 'project <n>' or open a file first.")
                 return None
-            model.save_to_file(path)
+            atomic_save_model(model, path)
                                      
             self.model.active_model_path = path
             self.model.file_path         = path
@@ -636,7 +778,12 @@ def start_terminal():
         file_path = sys.argv[1]
         if os.path.exists(file_path) and file_path.endswith('.mf'):
             try:
-                model.load_from_file(file_path)
+                candidate = StructuralModel(name="CLI_Parametric_Model")
+                candidate.load_from_file(file_path)
+                candidate.active_model_path = os.path.normpath(file_path)
+                candidate.file_path = candidate.active_model_path
+                candidate.active_project_dir = os.path.dirname(os.path.abspath(file_path))
+                model = candidate
                 print(f"\n✅ Successfully loaded model from terminal: {file_path}")
             except Exception as e:
                 print(f"\n❌ Error loading file: {e}")
@@ -659,6 +806,12 @@ def start_terminal():
             print("="*65)
             print(" OpenCivil v0.7 Terminal - Screen Cleared")
             print("="*65)
+        elif result and result.startswith("solve:"):
+            from core.api.engine import solve_model
+            try:
+                solve_model(dispatcher.model, result.split(":", 1)[1])
+            except Exception as error:
+                print(f"Analysis failed: {error}")
 
 if __name__ == "__main__":
     start_terminal()

@@ -55,12 +55,13 @@ def open_model(filepath):
         raise FileNotFoundError(f"Error: File not found: {filepath}")
         
     proj_name = os.path.splitext(os.path.basename(filepath))[0]
-    _active_model = StructuralModel(name=proj_name)
-    _active_model.load_from_file(filepath)
+    model = StructuralModel(name=proj_name)
+    model.load_from_file(filepath)
     
     proj_dir = os.path.dirname(os.path.abspath(filepath))
-    _active_model.active_project_dir = proj_dir
-    _active_model.active_model_path = filepath
+    model.active_project_dir = proj_dir
+    model.active_model_path = filepath
+    _active_model = model
     
     print(f" -> Loaded '{_active_model.name}' | Nodes: {len(_active_model.nodes)}, Elements: {len(_active_model.elements)}")
 
@@ -81,45 +82,86 @@ def get_active_model():
     return _active_model
 
 def solve(case_name):
-    """Universal solver orchestrator. Routes to the correct engine based on case type."""
-    global _active_model
+    """Solve the script's active model, preserving the legacy API return value."""
     if _active_model is None:
         raise RuntimeError("No active project to solve. Run 'project()' first.")
-        
-    model = _active_model
+    solve_model(_active_model, case_name)
+
+
+def solve_model(model, case_name):
+    """Run existing API solver routes against an explicitly supplied model.
+
+    This never changes the script session. Nonlinear, LTHA and native buckling
+    require desktop prerequisite orchestration and are not supported here yet.
+    Return backend success; select result files only after a successful run.
+    """
+    if model is None:
+        raise RuntimeError("No active model to solve.")
     
     if case_name not in model.load_cases:
         raise ValueError(f"Error: Load case '{case_name}' not found. Define it first.")
         
     case = model.load_cases[case_name]
+    supported = case.case_type in ("Linear Static", "Modal", "Response Spectrum")
+    supported = supported or (case.case_type == "Buckling" and
+                             getattr(model, "analysis_engine", "native") == "opensees")
+    if not supported:
+        raise NotImplementedError(
+            f"Standalone solve for '{case.case_type}' is not supported yet; "
+            "use the desktop analysis workflow for its prerequisites.")
+    for label, name in (("Model name", model.name), ("Case name", case_name)):
+        if (not isinstance(name, str) or not name.strip() or
+                any(char in "/\\" or ord(char) < 32 for char in name)):
+            raise ValueError(f"{label} must not contain path separators or control characters")
+    model_path = getattr(model, "active_model_path", None) or getattr(model, "file_path", None)
+    if not model_path:
+        raise RuntimeError("Save the model to a project before solving.")
+    model.active_model_path = model_path
+    project_dir = getattr(model, "active_project_dir", None) or os.path.dirname(os.path.abspath(model_path))
+    model.active_project_dir = project_dir
     
-    out_path = os.path.join(model.active_project_dir, f"{model.name}_{case_name}_results.json")
-    model.active_results_path = out_path
+    out_path = os.path.join(project_dir, f"{model.name}_{case_name}_results.json")
+    # Invalidate static result selection before saving/running: a failed save
+    # or backend can leave a previous successful file at out_path.
+    model.active_results_path = None
+    if case.case_type == "Modal":
+        model.active_modal_results_path = None
     
     _save_project_model(model)
     
     print(f"\n -> Solving Case: '{case_name}' [{case.case_type}]...")
     
     if case.case_type == "Linear Static":
-        run_linear_static_analysis(model.active_model_path, out_path)
-        print(f"\u2705 SUCCESS! Static results saved to:\n   {out_path}")
+        success = run_linear_static_analysis(
+            model.active_model_path, out_path, target_case_name=case_name)
+        if success:
+            model.active_results_path = out_path
+            print(f"\u2705 SUCCESS! Static results saved to:\n   {out_path}")
+        else:
+            print("\u274C LINEAR STATIC FAILED. Check the output logs.")
+        return bool(success)
         
     elif case.case_type == "Modal":
                                                                         
-        model.active_modal_results_path = out_path 
         success = run_modal_analysis(model.active_model_path, out_path, target_case_name=case_name)
         
         if success:
+            model.active_modal_results_path = out_path
+            model.active_results_path = out_path
             print(f"\u2705 MODAL SUCCESS! Results saved to:\n   {out_path}")
         else:
             print("\u274C MODAL FAILED. Check the output logs.")
+        return bool(success)
             
     elif case.case_type == "Buckling" and getattr(model, "analysis_engine", "native") == "opensees":
         from core.opensees_port.os_buckling import run_opensees_buckling
         with open(model.active_model_path, "r", encoding="utf-8") as source:
             data = json.load(source)
-        run_opensees_buckling(data, out_path, case_name)
-        print(f"OpenSees buckling results saved to:\n   {out_path}")
+        success = run_opensees_buckling(data, out_path, case_name)
+        if success:
+            model.active_results_path = out_path
+            print(f"OpenSees buckling results saved to:\n   {out_path}")
+        return bool(success)
 
     elif case.case_type == "Response Spectrum":
                                                         
@@ -148,8 +190,8 @@ def solve(case_name):
         
         with open(out_path, 'w') as f:
             json.dump(results, f, indent=4)
+        model.active_results_path = out_path
             
         print(f"✅ RSA SUCCESS! Dynamic envelope saved to:\n   {out_path}")
         
-    else:
-        print(f" \u26A0\uFE0F Warning: Solver for case type '{case.case_type}' is not yet implemented.")
+        return True

@@ -1079,6 +1079,7 @@ class StructuralModel:
         self.slabs.clear(); self.area_elements.clear(); self.constraints.clear()
         self.link_properties.clear(); self.links.clear()
         self._link_counter = 1
+        self.load_cases.clear(); self.mass_sources.clear()
         self.load_combos.clear()
         self.functions = {}
         self.th_functions = {}
@@ -1088,6 +1089,17 @@ class StructuralModel:
         self.reference_curves = []
         self._node_counter = 1; self._elem_counter = 1; self._slab_counter = 1; self._area_elem_counter = 1
         self._cable_counter = 1
+        self._tendon_counter = 1
+        # These values describe the previous in-memory model, never the file.
+        for attr in ('active_results_path', 'active_modal_results_path',
+                     'valid_result_paths', 'active_mass_source', '_mesh_map',
+                     '_last_new_mesh_nodes', '_is_solver_mesh_copy', '_canvas_mesh_map'):
+            if hasattr(self, attr):
+                delattr(self, attr)
+        if hasattr(self, 'results'):
+            self.results = {}
+        if hasattr(self, 'has_results'):
+            self.has_results = False
 
         _p("Loading project info & grid...")
         self.name = data["info"]["name"]
@@ -1520,9 +1532,8 @@ class StructuralModel:
                 new_lc.ltha_loads = [tuple(x) for x in lc_data.get("ltha_loads", [])]
 
                 self.load_cases[name] = new_lc
-        else:
-                                            
-            self.create_default_cases()
+
+        saved_cases = dict(self.load_cases) if "load_cases" in data else None
 
         _p("Loading load combinations...")
         if "load_combos" in data:
@@ -1579,6 +1590,14 @@ class StructuralModel:
                     lp.tsc_data = tsc
         else: 
             self.add_load_pattern("DEAD", "DEAD", 1.0)
+
+        # Adding a pattern normally creates a same-name case for interactive
+        # editing. An explicit saved case list, including [], is authoritative.
+        if saved_cases is not None:
+            self.load_cases.clear()
+            self.load_cases.update(saved_cases)
+        else:
+            self.create_default_cases()
              
         _p("Loading response spectrum functions...")
         if "functions" in data:

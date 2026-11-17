@@ -1,4 +1,6 @@
-from .engine import wipe, project, open_model, save, solve, get_active_model
+from .engine import wipe, project, open_model, save, solve, solve_model, get_active_model
+
+from .adapter import ModelAdapter, get, inspect, set, update, create, call, clone
 
 from .properties import (
     add_material, 

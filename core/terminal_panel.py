@@ -57,7 +57,9 @@ class TerminalPanel(QWidget):
     """
 
     def __init__(self, model, on_model_modified=None, on_file_opened=None, 
-             on_model_saved=None, on_solve_requested=None, on_unlock=None, parent=None):
+             on_model_saved=None, on_solve_requested=None, on_unlock=None, parent=None,
+             *, mutation_runner=None, preflight=None, undo_callback=None,
+             redo_callback=None):
 
         super().__init__(parent)
 
@@ -66,7 +68,12 @@ class TerminalPanel(QWidget):
         self._on_unlock         = on_unlock                
         self._on_solve_requested = on_solve_requested         
         self._on_model_saved    = on_model_saved           
-        self._dispatcher        = CLIDispatcher(model)
+        self._dispatcher_options = dict(mutation_runner=mutation_runner,
+                                        preflight=preflight,
+                                        undo_callback=undo_callback,
+                                        redo_callback=redo_callback)
+        self._mutation_runner = mutation_runner
+        self._dispatcher        = CLIDispatcher(model, **self._dispatcher_options)
         self._history           = []   
         self._history_index     = -1   
 
@@ -83,7 +90,7 @@ class TerminalPanel(QWidget):
 
     def set_model(self, model):
         """Call this whenever the GUI opens a new model file."""
-        self._dispatcher = CLIDispatcher(model)
+        self._dispatcher = CLIDispatcher(model, **self._dispatcher_options)
         self._append_output("--- Model updated in terminal ---\n")
 
     def toggle(self):
@@ -235,7 +242,8 @@ class TerminalPanel(QWidget):
         elif result == "saved":
             if self._on_model_saved:
                 self._on_model_saved(self._dispatcher.model)
-        elif result == "modified" and self._on_model_modified:
+        elif (result == "modified" and self._on_model_modified
+              and self._mutation_runner is None):
             self._on_model_modified()
             
     def _append_output(self, text: str, color: str = "#d4d4d4"):

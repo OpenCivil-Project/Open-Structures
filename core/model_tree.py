@@ -32,6 +32,16 @@ _LABEL_OVERRIDES = {
     "load_combos": "Load Combinations",
 }
 
+_LOAD_OWNER_FIELDS = {
+    "nodes": "node_id",
+    "elements": "element_id",
+    "area_elements": "area_id",
+    "cables": "cable_id",
+    "tendons": "tendon_id",
+}
+
+_SEARCH_ROLE = int(Qt.ItemDataRole.UserRole) + 1
+
 CATEGORY = "category"
 ENTITY = "entity"
 DETAIL = "detail"
@@ -92,14 +102,29 @@ class _SelectableTreeWidget(QTreeWidget):
         super().keyPressEvent(event)
 
 def _display_name(obj, fallback_id):
-    """Best-effort human label for an entity: .name if present, else id."""
+    """Keep definition names, and show geometry labels with their stable IDs."""
     name = getattr(obj, "name", None)
+    label = getattr(obj, "label", None)
     if isinstance(obj, dict):
-                                                                                 
-        name = obj.get("name") or obj.get("id")
+        name = obj.get("name")
+        label = obj.get("label")
     if name:
         return f"{name}"
+    if label:
+        return f"{label} (#{fallback_id})"
+    if isinstance(obj, dict) and obj.get("id"):
+        return str(obj["id"])
     return f"#{fallback_id}"
+
+
+def _search_text(obj, entity_id):
+    """Search both human names/labels and IDs without changing definition text."""
+    values = [_display_name(obj, entity_id), str(entity_id), f"#{entity_id}"]
+    for field in ("name", "label"):
+        value = obj.get(field) if isinstance(obj, dict) else getattr(obj, field, None)
+        if value is not None:
+            values.append(str(value))
+    return " ".join(values).lower()
 
 class ModelTreeReader:
     """Pure data layer: introspects a StructuralModel, no Qt here."""
@@ -140,14 +165,10 @@ class ModelTreeReader:
         details = list(_iter_children(obj))
 
         loads = getattr(self.model, "loads", [])
-        matched = [
-            ld for ld in loads
-            if entity_id in (
-                getattr(ld, "element_id", None),
-                getattr(ld, "node_id", None),
-                getattr(ld, "cable_id", None),
-            )
-        ]
+        owner_field = _LOAD_OWNER_FIELDS.get(attr_name)
+        matched = [ld for ld in loads
+                   if owner_field is not None
+                   and getattr(ld, owner_field, None) == entity_id]
         if matched:
             details.append(("Loads", matched))
 
@@ -182,7 +203,8 @@ class ModelTreeDock(QDockWidget):
         layout.setContentsMargins(4, 4, 4, 4)
 
         self.search_box = QLineEdit()
-        self.search_box.setPlaceholderText("Filter...")
+        self.search_box.setPlaceholderText("Filter by name, label or ID...")
+        self.search_box.setClearButtonEnabled(True)
         self.search_box.textChanged.connect(self._apply_filter)
         layout.addWidget(self.search_box)
 
@@ -215,6 +237,7 @@ class ModelTreeDock(QDockWidget):
         for attr_name, label, contents in self.reader.categories():
             cat_item = QTreeWidgetItem([f"{label} ({len(contents)})"])
             cat_item.setData(0, Qt.ItemDataRole.UserRole, (CATEGORY, attr_name, None))
+            cat_item.setData(0, _SEARCH_ROLE, label.lower())
             cat_font = cat_item.font(0)
             cat_font.setBold(True)
             cat_item.setFont(0, cat_font)
@@ -224,8 +247,11 @@ class ModelTreeDock(QDockWidget):
             for entity_id, obj in contents.items():
                 leaf = QTreeWidgetItem([_display_name(obj, entity_id)])
                 leaf.setData(0, Qt.ItemDataRole.UserRole, (ENTITY, attr_name, entity_id))
+                leaf.setData(0, _SEARCH_ROLE, _search_text(obj, entity_id))
                 cat_item.addChild(leaf)
                 self._id_to_item[(attr_name, entity_id)] = leaf
+
+        self._apply_filter(self.search_box.text())
 
     def _on_item_clicked(self, item, _col):
         payload = item.data(0, Qt.ItemDataRole.UserRole)
@@ -308,11 +334,13 @@ class ModelTreeDock(QDockWidget):
         for i in range(self.tree.topLevelItemCount()):
             cat_item = self.tree.topLevelItem(i)
                                                                         
-            category_matches = bool(text) and text in cat_item.text(0).lower()
+            category_text = cat_item.data(0, _SEARCH_ROLE) or cat_item.text(0).lower()
+            category_matches = bool(text) and text in category_text
             visible_children = 0
             for j in range(cat_item.childCount()):
                 leaf = cat_item.child(j)
-                match = category_matches or (text in leaf.text(0).lower())
+                searchable = leaf.data(0, _SEARCH_ROLE) or leaf.text(0).lower()
+                match = category_matches or text in searchable
                 leaf.setHidden(bool(text) and not match)
                 if not leaf.isHidden():
                     visible_children += 1
