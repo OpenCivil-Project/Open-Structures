@@ -17,7 +17,8 @@ Entry layout:
         "auto":   function(ctx) -> {key: value}          # values used when the user leaves a param blank
     }
 
-ctx (concrete): fpc, epsc0, epscu (all NEGATIVE), Ec, fct (+), et (+)   [from concrete04_params]
+ctx (concrete): fpc, epsc0, epscu (NEGATIVE), Ec, fct (+), et (+);
+optional eps20 (NEGATIVE) is the independent confinement residual onset.
 ctx (steel):    fy, fu, Es, esh, eu, Esh (ReinforcingSteel hardening modulus), P
 
 Sign convention everywhere: compression negative, as OpenSees wants.
@@ -25,6 +26,46 @@ Sign convention everywhere: compression negative, as OpenSees wants.
 All argument orders below were EXECUTED against openseespy (see test_os_materials.py).
 """
 import math
+
+
+MISSING_FU_HELP = (
+    "Longitudinal fu=0 means ultimate strength was not reported. The OpenSees "
+    "adapter emits ElasticPP: elastic to the measured +/-fy, then an exact "
+    "plateau (Esh=0, b=0; no positive stability hardening and no invented fu). "
+    "The stored catalog selection is retained. Catalog effects that cannot be "
+    "preserved on this plateau and bar slip are unavailable. Automatic "
+    "HingeRadau length, when selected, uses the existing 0.08L convention, without strain "
+    "penetration; an explicit hinge length remains available. A selected "
+    "rupture cutoff uses the supplied eps_su, not a measured rupture claim."
+)
+
+
+def missing_fu_option_reason(name, user):
+    """Explain an active catalog effect that a missing-fu plateau cannot retain."""
+    entry = STEEL_MODELS.get(name)
+    if entry is None:
+        return f"unknown OpenSees steel model '{name}'"
+    p = resolve_params(entry, {"fy": 1.0, "fu": 0.0, "Es": 1.0, "eu": 1.0}, user)
+    if name == "ReinforcingSteel":
+        for key, active in (("buckle", p["buckle"] != "None"),
+                            ("fatigue", p["fatigue"]), ("iso", p["iso"])):
+            if active:
+                return f"steel {key} unavailable: longitudinal fu is missing"
+        return None
+    # These are the catalog's active effects, with their neutral/default values.
+    neutral = {"b": 0.0, "H_iso": 0.0, "H_kin": 0.0, "a1": 0.0, "a3": 0.0,
+               "s3_ratio": 1.0, "pinchX": 1.0, "pinchY": 1.0,
+               "damage1": 0.0, "damage2": 0.0, "beta": 0.0}
+    inert = {"e3_mult", "a2", "a4"}
+    for spec in entry["params"]:
+        key = spec["key"]
+        expected = neutral.get(key, spec["default"])
+        value = p[key]
+        if key in inert or (key == "H_kin" and value is None):
+            continue
+        if value != expected:
+            return f"steel {key} unavailable on the exact plateau: longitudinal fu is missing"
+    return None
 
 def _P(key, label, default, tip, kind="float"):
     return {"key": key, "label": label, "default": default, "tip": tip, "kind": kind}
@@ -52,7 +93,7 @@ def _c01(ops, tag, c, p):
     ops.uniaxialMaterial("Concrete01", tag, c["fpc"], c["epsc0"], p["fpcu"], p["epsU"])
 
 def _c01_auto(c):
-    return {"fpcu": 0.2 * c["fpc"], "epsU": c["epscu"]}
+    return {"fpcu": 0.2 * c["fpc"], "epsU": c.get("eps20", c["epscu"])}
 
 def _c02(ops, tag, c, p):
     ops.uniaxialMaterial("Concrete02", tag, c["fpc"], c["epsc0"], p["fpcu"], p["epsU"],
@@ -60,7 +101,7 @@ def _c02(ops, tag, c, p):
 
 def _c02_auto(c):
     ft = c["fct"]
-    return {"fpcu": 0.2 * c["fpc"], "epsU": c["epscu"], "ft": ft,
+    return {"fpcu": 0.2 * c["fpc"], "epsU": c.get("eps20", c["epscu"]), "ft": ft,
             "Ets": ft / max(c["et"] - ft / c["Ec"], 1e-9)}                                             
 
 def _ccm(ops, tag, c, p):
@@ -96,6 +137,15 @@ def _cd_auto(c):
                                                                                                                         
     return {"ft": c["fct"], "et": 2.0 * c["fct"] / c["Ec"]}
 
+
+def _confinement_envelope(ops, tag, c, p):
+    points = c.get("envelope_points")
+    if not points:
+        raise ValueError("ConfinementEnvelope needs the calculated reference envelope")
+    ops.uniaxialMaterial("ElasticMultiLinear", tag, "-strain",
+                         *(point[0] for point in points), "-stress",
+                         *(point[1] for point in points))
+
 CONCRETE_MODELS = {
     "Concrete04": {
         "label": "Concrete04 (Popovics / Mander envelope)",
@@ -106,13 +156,13 @@ CONCRETE_MODELS = {
         "label": "Concrete01 (Kent-Scott-Park, no tension)",
         "tip": "Parabola to f'c then linear softening to residual fpcu at epsU. No tensile strength.",
         "params": [_P("fpcu", "fpcu  residual crushing strength [Pa, neg]", None, "Auto = 0.2*f'c"),
-                   _P("epsU", "epsU  strain at crushing [neg]", None, "Auto = eps_cu from the Mander curve")],
+                   _P("epsU", "epsU  strain at crushing [neg]", None, "Auto = Mander eps_cu, or strain at 20% strength from the selected independent confinement calculator")],
         "auto": _c01_auto, "emit": _c01},
     "Concrete02": {
         "label": "Concrete02 (linear tension softening)",
         "tip": "Concrete01 compression + tensile strength with linear softening (Ets).",
         "params": [_P("fpcu", "fpcu  residual crushing strength [Pa, neg]", None, "Auto = 0.2*f'c"),
-                   _P("epsU", "epsU  strain at crushing [neg]", None, "Auto = eps_cu"),
+                   _P("epsU", "epsU  strain at crushing [neg]", None, "Auto = Mander eps_cu, or strain at 20% strength from the selected independent confinement calculator"),
                    _P("lam", "lambda  unloading slope ratio", 0.1, "Ratio of unloading slope at epsU to initial slope (typ. 0.1)"),
                    _P("ft", "ft  tensile strength [Pa]", None, "Auto = Mander control-point tensile strength"),
                    _P("Ets", "Ets  tension softening stiffness [Pa]", None, "Auto = ft / (eps_t_end - ft/Ec)")],
@@ -153,10 +203,16 @@ CONCRETE_MODELS = {
                    _P("xn", "xn  compression", 2.3, "Typical 2.3"),
                    _P("r", "r  Popovics exponent", None, "Auto = Ec/(Ec - f'cc/eps_cc)")],
         "auto": _c07_auto, "emit": _c07},
+    "ConfinementEnvelope": {
+        "label": "Confinement reference envelope (reversible)",
+        "tip": "Full calculated compression envelope, piecewise linear. Reversible unload/reload; no cyclic damage or energy dissipation. Tension follows the native reference branch.",
+        "params": [], "auto": None, "emit": _confinement_envelope},
 }
 
 def _b_hardening(s):
     """Strain-hardening ratio b = Esh_secant / Es from fy, fu, eu (secant from yield to ultimate)."""
+    if s["fu"] == 0:
+        return 0.0
     ey = s["fy"] / s["Es"]
     return max((s["fu"] - s["fy"]) / max(s["eu"] - ey, 1e-9) / s["Es"], 1e-4)
 
@@ -284,8 +340,14 @@ def emit_material(ops, kind, name, tag, ctx, user=None, rupture=False, next_tag=
     entry = models_for(kind).get(name)
     if entry is None:
         raise KeyError(f"unknown OpenSees {kind} model '{name}'")
-    p = resolve_params(entry, ctx, user)
-    entry["emit"](ops, tag, ctx, p)
+    if kind == "steel" and ctx["fu"] == 0:
+        reason = missing_fu_option_reason(name, user)
+        if reason:
+            raise ValueError(reason)
+        _epp(ops, tag, ctx, {})
+    else:
+        p = resolve_params(entry, ctx, user)
+        entry["emit"](ops, tag, ctx, p)
     out = tag
     if kind == "steel" and rupture:
         out = next_tag()
@@ -335,30 +397,34 @@ def monotonic_history(end, n=400):
 def run_uniaxial(emit_fn, strains):
     """
     emit_fn(ops, tag) must create a uniaxial material with that tag.
-    Drives it with a unit zeroLength element (displacement == strain, force == stress).
-    Returns (strains, stresses, ok) -- stops early (ok False) on a non-converged step.
+    Drives a zeroLength element with prescribed strain (displacement == strain,
+    force == stress). A separate unit elastic spring supplies the one free DOF
+    required by OpenSees' linear system; it has no connection to the test node.
+    This permits zero tangent / tension-free branches without changing the law.
+    Returns (strains, stresses, ok) -- stops early on an analysis error.
     """
     import openseespy.opensees as ops
     ops.wipe()
     ops.model("basic", "-ndm", 1, "-ndf", 1)
-    ops.node(1, 0.0); ops.node(2, 0.0)
+    ops.node(1, 0.0); ops.node(2, 0.0); ops.node(3, 0.0)
     ops.fix(1, 1)
     emit_fn(ops, 1)
     ops.element("zeroLength", 1, 1, 2, "-mat", 1, "-dir", 1)
-    ops.timeSeries("Linear", 1)
+    auxiliary = 2 ** 30
+    ops.uniaxialMaterial("Elastic", auxiliary, 1.0)
+    ops.element("zeroLength", auxiliary, 1, 3, "-mat", auxiliary, "-dir", 1)
+    ops.timeSeries("Path", 1, "-dt", 1.0, "-values", 0.0, *strains[1:], "-useLast")
     ops.pattern("Plain", 1, 1)
-    ops.load(2, 1.0)
-    ops.system("BandGeneral"); ops.numberer("Plain"); ops.constraints("Plain")
-    ops.test("NormDispIncr", 1e-10, 100); ops.algorithm("ModifiedNewton", "-initial")
+    ops.sp(2, 1, 1.0)
+    ops.system("BandGeneral"); ops.numberer("Plain"); ops.constraints("Transformation")
+    ops.integrator("LoadControl", 1.0)
+    ops.algorithm("Linear")
+    ops.analysis("Static")
     out_e, out_s, ok = [0.0], [0.0], True
-    last = 0.0
     for target in strains[1:]:
-        ops.integrator("DisplacementControl", 2, 1, target - ops.nodeDisp(2, 1))
-        ops.analysis("Static")
         if ops.analyze(1) != 0:
             ok = False
             break
-        last = target
         out_e.append(ops.nodeDisp(2, 1))
         ops.reactions()
         out_s.append(-ops.nodeReaction(1, 1))

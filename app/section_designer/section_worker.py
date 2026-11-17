@@ -356,6 +356,7 @@ class SectionWorker(QRunnable):
                 alpha_yy = factor * int_yy
                 alpha_zz = factor * int_zz
 
+                torsion_fallback = not np.isfinite(J_exact) or J_exact <= 1e-12
                 J_exact = max(J_exact, 1e-12)
                 
                 Asy_computed = A_mesh / alpha_yy if alpha_yy > 1e-20 else 0.0
@@ -364,11 +365,15 @@ class SectionWorker(QRunnable):
                 Asy_exact = min(Asy_computed, A_mesh)
                 Asz_exact = min(Asz_computed, A_mesh)
 
+                shear_fallback = (not np.isfinite(Asy_exact) or not np.isfinite(Asz_exact)
+                                  or Asy_exact <= 1e-12 or Asz_exact <= 1e-12)
                 Asy_exact = Asy_exact if Asy_exact > 1e-12 else (5.0 / 6.0) * A_mesh
                 Asz_exact = Asz_exact if Asz_exact > 1e-12 else (5.0 / 6.0) * A_mesh
 
                 result = {
                     'section_id': self.section_id,
+                    'torsion_fallback': bool(torsion_fallback),
+                    'shear_fallback': bool(shear_fallback),
                     'J_exact': J_exact,
                     'Asy': Asy_exact,
                     'Asz': Asz_exact,

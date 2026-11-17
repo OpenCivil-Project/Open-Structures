@@ -14,7 +14,11 @@ else:
 if root_dir not in sys.path:
     sys.path.append(root_dir)
 
-if "--run-solver" in sys.argv:                                                                 
+if "--run-material-preview" in sys.argv:
+    from app.material_preview_process import main as _material_preview_main
+    sys.exit(_material_preview_main(sys.argv))
+
+if "--run-solver" in sys.argv:
     import OpenGL
     OpenGL.ERROR_CHECKING = False
     OpenGL.ERROR_LOGGING = False
@@ -586,7 +590,7 @@ class MainWindow(QMainWindow):
         self._menu_header(m, "Analysis Data")
         self._menu_item(m, 'fa5s.wave-square', "Response Spectrum Function...", self.on_define_response_spectrum)
         self._menu_item(m, 'fa5s.history',     "Time History Function...",      self.on_define_time_history_functions)
-        self._menu_item(m, 'fa5s.chart-area',  "Pushover Parameters...",        self.on_define_pushover_params)
+        self._menu_item(m, 'fa5s.chart-area',  "Pushover Plot Settings...",     self.on_define_pushover_params)
         self._menu_item(m, 'fa5s.ruler-combined', "Virtual Measurements (Drifts / Responses)...", self.on_define_virtual_measurements)
 
         self.menu_draw = menubar.addMenu("Draw")
@@ -1599,38 +1603,19 @@ class MainWindow(QMainWindow):
             finally:
                 self._syncing_status_scrubber = False
 
+    def _analysis_result_cache(self):
+        """Share only lightweight result metadata for the current model."""
+        from app.analysis_result_cache import ResultMetadataCache
+        cache = self.__dict__.get('_analysis_result_metadata_cache')
+        if cache is None or self.__dict__.get('_analysis_result_metadata_model') is not self.model:
+            cache = ResultMetadataCache()
+            self._analysis_result_metadata_cache = cache
+            self._analysis_result_metadata_model = self.model
+        return cache
+
     def _get_result_case_meta(self, path):
-        """Light metadata for one results file, cached by (mtime, size) so the
-        dropdown never re-parses big JSON files that haven't changed."""
-        import os, json
-        try:
-            st = os.stat(path)
-            sig = (st.st_mtime_ns, st.st_size)
-        except OSError:
-            return None
-
-        cache = self.__dict__.setdefault('_result_meta_cache', {})
-        hit = cache.get(path)
-        if hit and hit[0] == sig:
-            return hit[1]
-
-        try:
-            with open(path, 'r') as f:
-                data = json.load(f)
-        except Exception:
-            return None
-
-        info = data.get("info", {}) or {}
-        meta = {
-            "status": data.get("status"),
-            "type": info.get("type", ""),
-            "modes": list((data.get("mode_shapes") or {}).keys()),
-            "has_rsa": "rsa_info" in data,
-            "geom": info.get("geom_nonlin", "None"),
-            "multistep": bool(data.get("saved_states")),
-        }
-        cache[path] = (sig, meta)
-        return meta
+        """Reuse metadata from loading/capability checks and changed-file signatures."""
+        return self._analysis_result_cache().get(path)
 
     def _populate_statusbar_result_cases(self):
         import os, glob
@@ -1743,6 +1728,7 @@ class MainWindow(QMainWindow):
         self.solver_output_path = path
         self.model.results = new_res
         self.model.has_results = True
+        self._analysis_result_cache().seed(path, new_res)
 
         if key == "MAIN":
             self.switch_modal_view("MAIN_RESULT")
@@ -2249,6 +2235,10 @@ class MainWindow(QMainWindow):
 
     def _purge_results_and_visuals(self):
         """Silently purges all post-processing visuals, locks, and GPU buffers for a fresh file."""
+        cache = self.__dict__.get('_analysis_result_metadata_cache')
+        if cache is not None:
+            cache.clear()
+        self._analysis_result_metadata_model = None
         if getattr(self, 'quick_area_mode_active', False):
             self.on_quick_area_finished()
         self._view_overrides = {}
@@ -4026,93 +4016,45 @@ class MainWindow(QMainWindow):
                     )
                     
     def delete_current_selection(self):
-        if not self.model: return
-        
-        if not self.selected_ids and not self.selected_node_ids and not self.selected_area_ids and not getattr(self, 'selected_link_ids', []) and not getattr(self, 'selected_tendon_ids', []) and not getattr(self, 'selected_cable_ids', []):
+        if self.model is None:
+            return
+        if getattr(self, 'is_locked', False):
+            self.status.showMessage("Cannot delete objects while Analysis Results are active. Unlock model first.")
             return
 
-        final_elem_ids = list(self.selected_ids)
-        
-        final_node_ids = []
-        
-        for nid in self.selected_node_ids:
-            is_safe_to_delete = True
-            
-            for el in self.model.elements.values():
-                                                        
-                if el.node_i.id == nid or el.node_j.id == nid:
-                                                                                       
-                    if el.id not in final_elem_ids:
-                        is_safe_to_delete = False
-                        break                                                                  
-            
-            if is_safe_to_delete:
-                for slab in self.model.slabs.values():
-                    slab_node_ids = [n.id for n in slab.nodes]
-                    if nid in slab_node_ids:
-                                                                                                
-                        is_safe_to_delete = False 
-                        break
+        from app.delete_selection import DeleteSelectionReview
+        from app.dialogs.delete_selection_dialog import DeleteSelectionDialog
 
-            if is_safe_to_delete:
-                for ae in self.model.area_elements.values():
-                    if ae.id not in self.selected_area_ids:                                              
-                        if any(n.id == nid for n in ae.nodes):
-                            is_safe_to_delete = False
-                            break
+        def selection():
+            return {
+                "nodes": list(self.selected_node_ids),
+                "elements": list(self.selected_ids),
+                "area_elements": list(getattr(self, 'selected_area_ids', [])),
+                "links": list(getattr(self, 'selected_link_ids', [])),
+                "tendons": list(getattr(self, 'selected_tendon_ids', [])),
+                "cables": list(getattr(self, 'selected_cable_ids', [])),
+            }
 
-            if is_safe_to_delete:
-                final_node_ids.append(nid)
-            else:
-                print(f"Node {nid} is protected because it supports an existing object.")
-
-        skipped_shared_joints = len(self.selected_node_ids) - len(final_node_ids)
-
-        auto_link_ids = set(getattr(self, 'selected_link_ids', []))
-        if hasattr(self.model, 'links'):
-            kept_node_ids = set(self.selected_node_ids) - set(final_node_ids)
-            for lid, link in self.model.links.items():
-                l_nodes = link.get('nodes', []) if isinstance(link, dict) else getattr(link, 'nodes', [])
-                if len(l_nodes) == 1 and l_nodes[0] in kept_node_ids:
-                    auto_link_ids.add(lid)
-
-        if self.selected_node_ids and not final_node_ids and not final_elem_ids and not self.selected_area_ids and not auto_link_ids:
-            self.status.showMessage("⚠️ Cannot delete selected joints. They are shared with existing elements.")
+        if not any(selection().values()):
             return
-
-        deleted_area_count = len(self.selected_area_ids)
-        deleted_link_count = len(auto_link_ids)
-        deleted_tendon_count = len(getattr(self, 'selected_tendon_ids', []))
-        deleted_cable_count = len(getattr(self, 'selected_cable_ids', []))
-
-        cmd = CmdDeleteSelection(
-            self.model, self, final_node_ids, final_elem_ids,
-            area_elem_ids=list(self.selected_area_ids),
-            link_ids=list(auto_link_ids),
-            tendon_ids=list(getattr(self, 'selected_tendon_ids', [])),
-            cable_ids=list(getattr(self, 'selected_cable_ids', []))           
-        )
-        self.add_command(cmd)
-        
-        self.selected_ids = [] 
-        self.selected_node_ids = []
-        self.selected_area_ids = []
-        self.selected_link_ids = []          
-        self.selected_tendon_ids = []
-        self.selected_cable_ids = []           
-        
-        parts = []
-        if final_elem_ids:     parts.append(f"{len(final_elem_ids)} Frames")
-        if final_node_ids:     parts.append(f"{len(final_node_ids)} Joints")
-        if deleted_area_count: parts.append(f"{deleted_area_count} Areas")
-        if deleted_link_count: parts.append(f"{deleted_link_count} Links")          
-        if deleted_tendon_count: parts.append(f"{deleted_tendon_count} Tendons")
-        if deleted_cable_count: parts.append(f"{deleted_cable_count} Cables")
-        msg = f"Deleted {', '.join(parts)}." if parts else "Nothing deleted."
-        if skipped_shared_joints:
-            msg += f" (⚠️ {skipped_shared_joints} shared joint(s) skipped — still in use by other elements)"
-        self.status.showMessage(msg)
-        print(f"> GUI: {msg}")
+        review = DeleteSelectionReview(self.model, selection)
+        if review.requires_dialog:
+            dialog = DeleteSelectionDialog(review, self)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+        if self.model is not review.model or getattr(self, 'is_locked', False):
+            self.status.showMessage("Model changed or was locked. Review the selection again.")
+            return
+        command = review.build_command(self)
+        if command is None:
+            self.status.showMessage(review.message or "Nothing deleted.")
+            return
+        count = review.delete_count
+        self.add_command(command)
+        if command.error:
+            self.status.showMessage(command.error)
+            return
+        self.status.showMessage(f"Deleted {count} selected object(s) and assignment(s).")
 
     def is_node_connected(self, node_id):
         """Helper to check if any element in the model uses this node."""
@@ -4955,6 +4897,16 @@ class MainWindow(QMainWindow):
         else:
             self.solver_output_path = f"{base_name}_{case_name}_results.json"
 
+        self._solver_mesh_ctx = None
+        self._progress_dialog = AnalysisProgressDialog(c_type, case_name, parent=self)
+        self._progress_dialog.setWindowModality(Qt.WindowModality.NonModal)
+        self._progress_dialog.signal_stop_requested.connect(self.stop_analysis_and_return_to_modeling)
+        self._progress_dialog.update_stage("Saving model and history...", 0)
+        if show_log:
+            self._progress_dialog.setProperty("_ghost_animated", True)
+            self._progress_dialog.show()
+            self._progress_dialog.repaint()
+
         try:
             if hasattr(self.model, 'generate_tendon_loads'):
                 self.model.generate_tendon_loads()
@@ -4966,7 +4918,7 @@ class MainWindow(QMainWindow):
             self.finish_analysis_sequence(False, f"Could not save input file: {e}")
             return
 
-        self._solver_mesh_ctx = None
+        self._progress_dialog.update_stage("Preparing solver input...", 1)
         run_input_path = self.solver_input_path
         run_output_path = self.solver_output_path
         try:
@@ -4990,51 +4942,35 @@ class MainWindow(QMainWindow):
         )
         self.worker.signal_finished.connect(self.finish_analysis_sequence)
 
-        self._progress_dialog = AnalysisProgressDialog(c_type, case_name, parent=self)
-        self._progress_dialog.setWindowModality(Qt.WindowModality.NonModal)
-        self._progress_dialog.signal_stop_requested.connect(self.stop_analysis_and_return_to_modeling)
         self.worker.signal_progress_batch.connect(self._progress_dialog.update_stages)
-        if show_log:
-            self._progress_dialog.setProperty("_ghost_animated", True)
-            self._progress_dialog.show()
-
         self.worker.start()
 
     def finish_analysis_sequence(self, success, message):
-        """Called when the Solver Thread finishes."""
+        """Prepare results once before the messages dialog becomes complete."""
         QApplication.restoreOverrideCursor()
-        import os, json
+        import os, time
 
         if hasattr(self, '_progress_timer'):
             self._progress_timer.stop()
 
         failed_steps = []
         if getattr(self, 'last_run_mode', '') == "Batch Run" and hasattr(self, 'worker'):
-                                                                
             failed_steps = getattr(self.worker, 'batch_failed_steps', [])
-        elif hasattr(self, 'solver_output_path') and os.path.exists(
-                os.path.join(self._solver_mesh_ctx["work_dir"], os.path.basename(self.solver_output_path))
-                if getattr(self, '_solver_mesh_ctx', None) else self.solver_output_path):
-            try:
-                _rp = (os.path.join(self._solver_mesh_ctx["work_dir"], os.path.basename(self.solver_output_path))
-                       if getattr(self, '_solver_mesh_ctx', None) else self.solver_output_path)
-                with open(_rp, 'r') as f:
-                    res_data = json.load(f)
-                    failed_steps = res_data.get("info", {}).get("failed_steps", [])
-            except Exception as e:
-                print(f"Warning: could not read failed_steps from results JSON: {e}")
 
         case_failures = []
         if getattr(self, 'last_run_mode', '') == "Batch Run" and hasattr(self, 'worker'):
             case_failures = getattr(self.worker, 'batch_case_failures', [])
 
-        if getattr(self, '_progress_dialog', None) is not None:
-            self._progress_dialog.finish(success, failed_steps=failed_steps, case_failures=case_failures)
-        
         if success:
+            preparation_start = time.perf_counter()
+            progress_dialog = getattr(self, '_progress_dialog', None)
+            if progress_dialog is not None:
+                progress_dialog.update_stage("Preparing results for display...", 99)
             try:
                 self._finalize_solver_mesh_results()
             except Exception as e:
+                if progress_dialog is not None:
+                    progress_dialog.finish(False)
                 QMessageBox.critical(self, "Solver Mesh", f"Could not bring back the meshed results:\n{e}")
                 self.set_interface_state(True)
                 return
@@ -5042,7 +4978,7 @@ class MainWindow(QMainWindow):
             self._discard_solver_mesh_dir()
 
         if success:
-            self.status.showMessage("Analysis Complete.")
+            self.status.showMessage("Preparing analysis results...")
             import glob
             base_name = os.path.splitext(self.solver_input_path)[0]
             if getattr(self, 'last_run_mode', '') == "Batch Run":
@@ -5053,9 +4989,24 @@ class MainWindow(QMainWindow):
                     paths.append(self.solver_output_path)
                 self.model.valid_result_paths = paths
 
-            self.load_analysis_results()
+            data = self.load_analysis_results()
+            if data is None:
+                self.set_interface_state(True)
+                self.status.showMessage("Analysis results could not be loaded.")
+            else:
+                self.status.showMessage("Analysis Complete.")
+            if data is not None and getattr(self, 'last_run_mode', '') != "Batch Run":
+                failed_steps = (data.get("info") or {}).get("failed_steps", [])
+            if progress_dialog is not None:
+                progress_dialog.update_stage(
+                    f"Result preparation: {time.perf_counter() - preparation_start:.3f} sec", 99)
+                progress_dialog.finish(data is not None, failed_steps=failed_steps,
+                                       case_failures=case_failures)
 
         else:
+            if getattr(self, '_progress_dialog', None) is not None:
+                self._progress_dialog.finish(False, failed_steps=failed_steps,
+                                             case_failures=case_failures)
             self.set_interface_state(True) 
             QMessageBox.critical(self, "Analysis Failed", message)
 
@@ -5189,11 +5140,16 @@ class MainWindow(QMainWindow):
     def _finish_buckling(self, success: bool, message: str,
                          buckling_out: str, case_name: str):
         """Called when the buckling thread finishes."""
-        import json
         QApplication.restoreOverrideCursor()
         self.set_interface_state(True)                                             
+        progress_dialog = getattr(self, '_progress_dialog', None)
+
+        def finish_messages(ok):
+            if progress_dialog is not None:
+                progress_dialog.finish(ok)
 
         if not success:
+            finish_messages(False)
             QMessageBox.critical(
                 self, "Buckling Analysis Failed",
                 f"The buckling engine encountered an error:\n\n{message}"
@@ -5201,19 +5157,23 @@ class MainWindow(QMainWindow):
             return
 
         if not os.path.exists(buckling_out):
+            finish_messages(False)
             QMessageBox.critical(self, "Buckling Analysis Failed",
                                  f"Output file not found:\n{buckling_out}")
             return
 
         try:
-            with open(buckling_out, "r") as f:
-                results = json.load(f)
+            if progress_dialog is not None:
+                progress_dialog.update_stage("Preparing results for display...", 99)
+            results = self._analysis_result_cache().load(buckling_out)
         except Exception as e:
+            finish_messages(False)
             QMessageBox.critical(self, "Results Load Error",
                                  f"Could not parse buckling results:\n{e}")
             return
 
         if results.get("status") == "FAILED":
+            finish_messages(False)
             err = results.get("error", {})
             QMessageBox.critical(
                 self, "Buckling Analysis Failed",
@@ -5247,15 +5207,9 @@ class MainWindow(QMainWindow):
         else:
             self.draw_both_canvases()
 
-        if getattr(self, '_progress_dialog', None) is not None:
-            self._progress_dialog.finish(success)
-
-        if self.model.results.get("mode_shapes") and "Mode 1" in self.model.results["mode_shapes"]:
-            self.switch_modal_view("Mode 1")
+        finish_messages(True)
 
     def load_analysis_results(self):
-        import json
-
         if not hasattr(self, 'solver_output_path') or not self.solver_output_path:
             QMessageBox.warning(self, "Error", "Result path is undefined.")
             return
@@ -5271,8 +5225,7 @@ class MainWindow(QMainWindow):
             return
 
         try:
-            with open(res_path, 'r') as f:
-                data = json.load(f)
+            data = self._analysis_result_cache().load(res_path)
             
             if data.get("status") == "FAILED":
                 err_info = data.get("error", {})
@@ -5311,18 +5264,13 @@ class MainWindow(QMainWindow):
             )
             if not is_pushover_ready:
                 for _rpath in getattr(self.model, 'valid_result_paths', []) or []:
-                    try:
-                        with open(_rpath, 'r') as _rf:
-                            _rdata = json.load(_rf)
-                        _rinfo = _rdata.get("info", {})
-                        if (_rdata.get("status") == "SUCCESS"
-                                and _rinfo.get("type") == "Nonlinear Static"
-                                and _rinfo.get("results_saved_multiple")
-                                and len(_rdata.get("saved_states") or []) >= 2):
-                            is_pushover_ready = True
-                            break
-                    except Exception:
-                        continue
+                    _meta = self._get_result_case_meta(_rpath)
+                    if (_meta and _meta["status"] == "SUCCESS"
+                            and _meta["type"] == "Nonlinear Static"
+                            and _meta["results_saved_multiple"]
+                            and _meta["state_count"] >= 2):
+                        is_pushover_ready = True
+                        break
             self.action_pushover_curve.setEnabled(
                 self.action_pushover_curve.isEnabled() or is_pushover_ready
             )
@@ -5331,15 +5279,11 @@ class MainWindow(QMainWindow):
             _has_nonlinear_static = (_po_info.get("type") == "Nonlinear Static")
             if _has_hinges_in_model and not _has_nonlinear_static:
                 for _rpath in getattr(self.model, 'valid_result_paths', []) or []:
-                    try:
-                        with open(_rpath, 'r') as _rf:
-                            _rdata = json.load(_rf)
-                        if (_rdata.get("status") == "SUCCESS"
-                                and _rdata.get("info", {}).get("type") == "Nonlinear Static"):
-                            _has_nonlinear_static = True
-                            break
-                    except Exception:
-                        continue
+                    _meta = self._get_result_case_meta(_rpath)
+                    if (_meta and _meta["status"] == "SUCCESS"
+                            and _meta["type"] == "Nonlinear Static"):
+                        _has_nonlinear_static = True
+                        break
             from core.opensees_port.os_capabilities import is_opensees
             if is_opensees(self.model):
                                                                           
@@ -5347,16 +5291,12 @@ class MainWindow(QMainWindow):
                                  and _po_info.get("type") == "Nonlinear Static")
                 if not _os_nonlinear:
                     for _rpath in getattr(self.model, 'valid_result_paths', []) or []:
-                        try:
-                            with open(_rpath, 'r') as _rf:
-                                _rd = json.load(_rf)
-                            _ri = _rd.get("info", {})
-                            if (_rd.get("status") == "SUCCESS" and _ri.get("engine") == "opensees"
-                                    and _ri.get("type") == "Nonlinear Static"):
-                                _os_nonlinear = True
-                                break
-                        except (OSError, ValueError):
-                            continue
+                        _meta = self._get_result_case_meta(_rpath)
+                        if (_meta and _meta["status"] == "SUCCESS"
+                                and _meta["engine"] == "opensees"
+                                and _meta["type"] == "Nonlinear Static"):
+                            _os_nonlinear = True
+                            break
                 self.action_hinge_results.setEnabled(_os_nonlinear)
                 self.action_os_diag.setEnabled(_os_nonlinear)
             else:
@@ -5397,6 +5337,7 @@ class MainWindow(QMainWindow):
                 self.switch_modal_view("MAIN_RESULT")
 
             self._populate_statusbar_result_cases()
+            return data
             
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Could not load results:\n{e}")
@@ -5952,7 +5893,7 @@ class MainWindow(QMainWindow):
         self._plot_functions_dlg.show()
 
     def on_define_pushover_params(self):
-        """Define > Pushover Parameter Sets > Force vs Displacement..."""
+        """Define > Pushover Plot Settings: saved presets and comparison curves."""
         if not self.model:
             return
         if getattr(self, 'is_locked', False):
@@ -5960,14 +5901,18 @@ class MainWindow(QMainWindow):
             return
         from app.dialogs.pushover_parameters_dialog import PushoverParametersDialog
         from app.commands import CmdEditPushoverParamSets
+        import copy
+        old_curves = copy.deepcopy(getattr(self.model, "reference_curves", []))
         dlg = PushoverParametersDialog(self.model, self)
         if dlg.exec() != dlg.DialogCode.Accepted:
             return
         new_sets = dlg.result_sets()
-        if new_sets == self.model.pushover_param_sets:
+        new_curves = dlg.result_curves()
+        self.model.reference_curves = old_curves
+        if new_sets == self.model.pushover_param_sets and new_curves == old_curves:
             return                                                                                
-        self.add_command(CmdEditPushoverParamSets(self.model, self, new_sets))
-        self.status.showMessage("Pushover parameter sets updated.")
+        self.add_command(CmdEditPushoverParamSets(self.model, self, new_sets, new_curves=new_curves))
+        self.status.showMessage("Plot presets and comparison curves updated.")
 
     def on_show_pushover_curve(self):
         """

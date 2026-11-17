@@ -11,7 +11,7 @@
             true
         ],
         "analysis_engine": "native",
-        "last_run_case": "CASE1",
+        "last_run_case": "Run All Cases & Combinations",
         "show_analysis_log": true
     },
     "graphics": {
@@ -612,6 +612,8 @@
                 "shear_spring": null
             },
             "num_modes": 12,
+            "eigen_tol": 1e-09,
+            "buckling_segments": 8,
             "modal_fiber_hinges": false,
             "rsa_loads": [],
             "modal_comb": "SRSS",
@@ -1092,6 +1094,7 @@
                 "core_eps_cu_mode": "Mander",
                 "core_eps_cu_user": -0.035,
                 "os_concrete_model": "Concrete04",
+                "os_confinement_model": "Mander",
                 "cm_xcrn": 2.3,
                 "cm_rt": 1.2,
                 "cm_xcrp": 10000.0,
@@ -1126,7 +1129,10 @@
                     "confinement_eps_su": 0.0,
                     "confinement_curve_model": "Park",
                     "tie_layout": "rect",
-                    "rho_s_scale": 1.0
+                    "rho_s_scale": 1.0,
+                    "tie_paths": [],
+                    "tie_supported_x": [],
+                    "tie_supported_y": []
                 },
                 "user_points": []
             },
@@ -1198,6 +1204,9 @@
                 "num_ties_2dir": 3,
                 "tie_layout": "rect",
                 "rho_s_scale": 1.0,
+                "tie_paths": [],
+                "tie_supported_x": [],
+                "tie_supported_y": [],
                 "cover_top": 0.0,
                 "cover_bottom": 0.0,
                 "cover_side": 0.0,

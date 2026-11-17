@@ -7,7 +7,8 @@ into a plain dict that is saved with the model (model.reference_curves).
 
 Stored curve (all arrays in BASE units: x in m, y in N):
     {"name", "x": [...], "y": [...], "x_unit", "y_unit",   # units of the SOURCE file
-     "source", "notes"}
+     "source", "notes", "p_delta_label", "axial_load_N", "Lmeas_m", "feff_to_fh",
+     "L_top", "L_bottom", "arm_unit", "configuration", "L_inflection_m", "ram_to_fh"}
 """
 
 import math
@@ -77,12 +78,18 @@ def parse_numeric_table(path):
 
 def make_reference_curve(name, raw_x, raw_y, x_unit, y_unit, flip_x=False, flip_y=False,
                          scale_x=1.0, scale_y=1.0, source="", notes="",
-                         color="", linewidth=1.2, linestyle="--"):
+                         color="", linewidth=1.2, linestyle="--",
+                         p_delta_label="", axial_load_N=None, Lmeas_m=None, feff_to_fh=False,
+                         L_top=None, L_bottom=None, arm_unit="", configuration="",
+                         L_inflection_m=None, ram_to_fh=False):
     """
     Builds the storable dict. The RAW columns (in the source file's units) are kept
     together with the unit/flip/scale settings, and x/y (base units m, N) are derived
     from them -- so a later Modify can change units/flip/scale exactly, never
     compounding conversions. color "" = automatic (palette by order in the viewer).
+    The optional specimen Feff correction uses signed converted displacement,
+    with compression-positive axial_load_N and Lmeas_m in base units. It never
+    changes the retained source columns.
     """
     if x_unit not in LENGTH_UNITS:
         raise ValueError(f"Unknown length unit: {x_unit}")
@@ -92,6 +99,13 @@ def make_reference_curve(name, raw_x, raw_y, x_unit, y_unit, flip_x=False, flip_
     ry = np.asarray(raw_y, dtype=float)
     xs = rx * float(scale_x) * (-1.0 if flip_x else 1.0) * LENGTH_UNITS[x_unit]
     ys = ry * float(scale_y) * (-1.0 if flip_y else 1.0) * FORCE_UNITS[y_unit]
+    if feff_to_fh:
+        ys = ys - _feff_correction_ratio(p_delta_label, axial_load_N, Lmeas_m) * xs
+    if ram_to_fh:
+        if feff_to_fh:
+            raise ValueError("Choose one reference force convention.")
+        ys = ys + ram_force_adjustment(xs, p_delta_label, axial_load_N, Lmeas_m,
+                                      L_inflection_m, L_top, L_bottom, arm_unit)
     return {
         "name": name.strip(),
         "x": xs.tolist(), "y": ys.tolist(),                                                             
@@ -102,7 +116,139 @@ def make_reference_curve(name, raw_x, raw_y, x_unit, y_unit, flip_x=False, flip_
         "source": os.path.basename(source) if source else "",
         "notes": notes,
         "color": color or "", "linewidth": float(linewidth), "linestyle": linestyle,
+        "p_delta_label": p_delta_label,
+        "axial_load_N": axial_load_N, "Lmeas_m": Lmeas_m,
+        "feff_to_fh": bool(feff_to_fh),
+        "L_top": L_top, "L_bottom": L_bottom, "arm_unit": arm_unit,
+        "configuration": configuration,
+        "L_inflection_m": L_inflection_m, "ram_to_fh": bool(ram_to_fh),
     }
+
+
+def _feff_correction_ratio(p_delta_label, axial_load_N, Lmeas_m):
+    """P/L in N/m. Only the explicitly recorded Feff convention can be corrected."""
+    if p_delta_label != "Feff provided":
+        raise ValueError("Feff to FH correction requires the specimen label 'Feff provided'.")
+    try:
+        axial_load = float(axial_load_N)
+        measured_length = float(Lmeas_m)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Feff to FH correction requires the specimen's axial load and measured length.") from exc
+    if not math.isfinite(axial_load) or axial_load < 0:
+        raise ValueError("Specimen axial load must be finite and compression-positive (or zero).")
+    if not math.isfinite(measured_length) or measured_length <= 0:
+        raise ValueError("Specimen measured length must be finite and positive.")
+    ratio = axial_load / measured_length
+    if not math.isfinite(ratio):
+        raise ValueError("Specimen axial load divided by measured length must be finite.")
+    return ratio
+
+
+RAM_TYPES = {"P Ram rotation increases V": "III", "P Ram rotation decreases V": "IV"}
+
+
+def ram_correction_unavailable(p_delta_label, axial_load_N, Lmeas_m, L_inflection_m,
+                               L_top, L_bottom, arm_unit):
+    """One-line reason, or empty when the reference alone defines net FH.
+
+    Eq. 3.7 reduces to FH*L + P*Delta only when measurement and lateral-load
+    heights coincide, and (IV) the axial load has no extra application height.
+    In Fig. 3.2(c), III's upper arm is a fixed pin separation, not a load offset.
+    """
+    if p_delta_label not in RAM_TYPES:
+        return "Requires a Type III or Type IV reported ram-force label."
+    if L_top is None or L_bottom is None:
+        return "Both L-Top and L-Bottom must be present."
+    if arm_unit not in LENGTH_UNITS:
+        return "Choose the unit of the recorded arm values."
+    try:
+        p, lm, length, a, b = map(float, (axial_load_N, Lmeas_m, L_inflection_m, L_top, L_bottom))
+    except (TypeError, ValueError, OverflowError):
+        return "Requires axial load, lateral-load height and measured-displacement height."
+    if not all(map(math.isfinite, (p, lm, length, a, b))) or p < 0 or min(lm, length) <= 0 or min(a, b) < 0:
+        return "Requires finite compression-positive P, positive heights and nonnegative arms."
+    if not math.isclose(lm, length, rel_tol=1e-10, abs_tol=0.):
+        return "Displacement must be measured at the lateral-load height (Lmeas = L)."
+    if RAM_TYPES[p_delta_label] == "IV" and a != 0:
+        return "Axial and lateral loads must act at the same height (Type IV: L-Top = 0)."
+    if RAM_TYPES[p_delta_label] == "III" and a <= 0:
+        return "Type III requires a positive upper ram-pin separation."
+    return ""
+
+
+def ram_force_adjustment(displacement_m, p_delta_label, axial_load_N, Lmeas_m,
+                         L_inflection_m, L_top, L_bottom, arm_unit, *, small_angle=False):
+    """Signed additive correction to FRep, in N. No model/analysis state is used."""
+    reason = ram_correction_unavailable(p_delta_label, axial_load_N, Lmeas_m,
+                                       L_inflection_m, L_top, L_bottom, arm_unit)
+    if reason:
+        raise ValueError(reason)
+    delta = np.asarray(displacement_m, dtype=float)
+    a, b = float(L_top) * LENGTH_UNITS[arm_unit], float(L_bottom) * LENGTH_UNITS[arm_unit]
+    length = float(L_inflection_m)
+    if RAM_TYPES[p_delta_label] == "III":
+        t = delta / a
+        sign = 1.
+    else:
+        t = delta * (length + a) / (length * (length + a + b))
+        sign = -1.
+    if not np.all(np.isfinite(t)):
+        raise ValueError("Ram geometry and signed displacement must produce finite angles.")
+    # sin(atan(t)); hypot avoids overflow in the exact signed component.
+    return sign * float(axial_load_N) * (t if small_angle else t / np.hypot(1., t))
+
+
+def reference_curve_label(curve):
+    suffix = f" (Type {RAM_TYPES[curve['p_delta_label']]} → FH)" if curve.get("ram_to_fh") else ""
+    return curve["name"] + suffix
+
+
+def read_peer_reference_metadata(data_path=None, metadata_path=None):
+    """Read correction inputs from the explicitly selected data file's sibling metadata.txt.
+
+    P and heights require declared units. Arm numbers remain unconverted until
+    the user chooses their unit; missing units are never assumed from conventions.
+    Returned force and length are in the model's base units (N and m).
+    """
+    if metadata_path is None:
+        if data_path is None:
+            return {}
+        metadata_path = os.path.join(os.path.dirname(os.path.abspath(os.fspath(data_path))), "metadata.txt")
+    try:
+        with open(metadata_path, "r", encoding="utf-8-sig") as handle:
+            text = handle.read()
+    except (OSError, UnicodeError):
+        return {}
+    result = {}
+    label = re.search(r"^[ \t]*P-D:[ \t]*([^\r\n]*)", text, re.M)
+    if label:
+        result["p_delta_label"] = label.group(1).strip()
+    configuration = re.search(r"^[ \t]*Test Configuration:[ \t]*([^\r\n]*)", text, re.M)
+    if configuration:
+        result["configuration"] = configuration.group(1).strip()
+    number = r"[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:[eEdD][+-]?\d+)?"
+    # PEER arms have no declared unit. Retain numbers; the user must choose it.
+    for source_label, key in (("L-Top", "L_top"), ("L-Bottom", "L_bottom")):
+        match = re.search(r"^[ \t]*" + source_label + r":[ \t]*(" + number + r")[ \t]*$", text, re.M)
+        if match:
+            value = float(match.group(1).replace(",", "").replace("D", "E").replace("d", "e"))
+            if math.isfinite(value):
+                result[key] = value
+    for source_label, key, units in (("Axial Load", "axial_load_N", FORCE_UNITS),
+                                     ("L-Measured", "Lmeas_m", LENGTH_UNITS),
+                                     ("L-Inflection", "L_inflection_m", LENGTH_UNITS)):
+        match = re.search(re.escape(source_label) + r":[ \t]*(" + number
+                          + r")[ \t]*\([ \t]*([^()\r\n]+?)[ \t]*\)", text)
+        if not match:
+            continue
+        unit = match.group(2).strip()
+        if unit not in units:
+            continue
+        value = float(match.group(1).replace(",", "").replace("D", "E").replace("d", "e")) * units[unit]
+        if math.isfinite(value):
+            result[key] = value
+    return result
+
 
 def curve_raw(curve):
     """
@@ -115,8 +261,15 @@ def curve_raw(curve):
         return (np.array(curve["raw_x"], dtype=float), np.array(curve["raw_y"], dtype=float), xu, yu,
                 bool(curve.get("flip_x")), bool(curve.get("flip_y")),
                 float(curve.get("scale_x", 1.0)), float(curve.get("scale_y", 1.0)))
-    return (np.array(curve["x"], dtype=float) / LENGTH_UNITS[xu],
-            np.array(curve["y"], dtype=float) / FORCE_UNITS[yu], xu, yu, False, False, 1.0, 1.0)
+    xs, ys = np.array(curve["x"], dtype=float), np.array(curve["y"], dtype=float)
+    if curve.get("feff_to_fh"):
+        ys = ys + _feff_correction_ratio(curve.get("p_delta_label"),
+                                        curve.get("axial_load_N"), curve.get("Lmeas_m")) * xs
+    if curve.get("ram_to_fh"):
+        ys = ys - ram_force_adjustment(xs, **{key: curve.get(key) for key in
+                       ("p_delta_label", "axial_load_N", "Lmeas_m", "L_inflection_m",
+                        "L_top", "L_bottom", "arm_unit")})
+    return (xs / LENGTH_UNITS[xu], ys / FORCE_UNITS[yu], xu, yu, False, False, 1.0, 1.0)
 
 def sanitize_loaded_curves(raw):
     """Used by the model loader: keep only well-formed curves and fill style defaults."""
@@ -132,5 +285,34 @@ def sanitize_loaded_curves(raw):
         c.setdefault("linewidth", 1.2)
         c.setdefault("linestyle", "--")
         c.setdefault("notes", "")
+        if c.get("feff_to_fh") or c.get("ram_to_fh"):
+            try:
+                if c.get("feff_to_fh"):
+                    _feff_correction_ratio(c.get("p_delta_label"), c.get("axial_load_N"), c.get("Lmeas_m"))
+                if c.get("ram_to_fh"):
+                    ram_force_adjustment([0.], **{key: c.get(key) for key in
+                               ("p_delta_label", "axial_load_N", "Lmeas_m", "L_inflection_m",
+                                "L_top", "L_bottom", "arm_unit")})
+                    if c.get("feff_to_fh"):
+                        continue
+                if not np.all(np.isfinite(np.asarray([x, y], dtype=float))):
+                    continue
+                if "raw_x" in c or "raw_y" in c:
+                    if (not isinstance(c.get("raw_x"), list) or not isinstance(c.get("raw_y"), list)
+                            or len(c["raw_x"]) != len(x) or len(c["raw_y"]) != len(x)):
+                        continue
+                    derived = make_reference_curve(
+                        c["name"], c["raw_x"], c["raw_y"], c.get("x_unit"), c.get("y_unit"),
+                        c.get("flip_x", False), c.get("flip_y", False),
+                        c.get("scale_x", 1.0), c.get("scale_y", 1.0),
+                        p_delta_label=c["p_delta_label"], axial_load_N=c["axial_load_N"],
+                        Lmeas_m=c["Lmeas_m"], feff_to_fh=c.get("feff_to_fh", False),
+                        ram_to_fh=c.get("ram_to_fh", False),
+                        **{key: c.get(key) for key in ("L_inflection_m", "L_top", "L_bottom", "arm_unit")})
+                    if not np.all(np.isfinite(np.asarray([derived["x"], derived["y"]], dtype=float))):
+                        continue
+                    c["x"], c["y"] = derived["x"], derived["y"]
+            except (TypeError, ValueError, OverflowError):
+                continue
         out.append(c)
     return out

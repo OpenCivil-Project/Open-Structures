@@ -1,6 +1,39 @@
 import json
 from error_definitions import SolverException
-from core.compact_json import write_json
+from core.compact_json import COMPACT_ABOVE, write_json
+
+
+def _bounded_result_items(data, limit=COMPACT_ABOVE):
+    """Count nested values only until compact output is justified.
+
+    A few nodes can still have large fiber and accepted-step histories. Inspect
+    at most limit + 1 values without copying those histories or encoding JSON.
+    Iterators use memory proportional to nesting depth. Leave circular input
+    to the JSON writer's existing error handling rather than traversing forever.
+    """
+    count = 0
+    active = set()
+    stack = [(iter((data,)), None)]
+    while stack:
+        iterator, container_id = stack[-1]
+        try:
+            value = next(iterator)
+        except StopIteration:
+            stack.pop()
+            if container_id is not None:
+                active.remove(container_id)
+            continue
+        count += 1
+        if count > limit:
+            return count
+        if isinstance(value, (dict, list, tuple)):
+            identity = id(value)
+            if identity in active:
+                return 0
+            active.add(identity)
+            children = iter(value.values()) if isinstance(value, dict) else iter(value)
+            stack.append((children, identity))
+    return count
 
 class ResultWriter:
     def __init__(self, output_path):
@@ -57,6 +90,8 @@ class ResultWriter:
         try:
                                                                                                
             n_items = len(output_data["displacements"]) * (1 + len(saved_states or []))
+            if n_items <= COMPACT_ABOVE:
+                n_items = max(n_items, _bounded_result_items(output_data))
             with open(self.output_path, 'w') as f:
                 write_json(output_data, f, n_items=n_items)
             print("Writer: Save Complete.")

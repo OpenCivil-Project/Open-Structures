@@ -32,8 +32,8 @@ class MaterialDamping:
 @dataclass
 class ManderConfinementData:
     """
-    Confinement geometry/reinforcement feeding the Mander confined-concrete
-    model (see core/mander_model.py). Two data sources: "User Defined"
+    Confinement geometry/reinforcement shared by the native Mander model and
+    OpenSees confinement calculators. Two data sources: "User Defined"
     (typed in manually here) or "Frame Section Property" (source_mode ==
     "frame"), which pulls geometry and the confinement_* fields below
     from a real Section's own ReinforcementData and its assigned tie
@@ -50,9 +50,9 @@ class ManderConfinementData:
     bar_size: str = "15M"
     bar_area: float = 0.0                                                            
 
-    num_x_legs: int = 2
+    num_x_legs: float = 2  # Effective steel quantity with OpenSees; native remains integer.
     x_leg_spacing: float = 0.0                                                          
-    num_y_legs: int = 2
+    num_y_legs: float = 2
     y_leg_spacing: float = 0.0                                                          
 
     num_long_x: int = 0
@@ -77,6 +77,11 @@ class ManderConfinementData:
 
     tie_layout: str = "rect"
     rho_s_scale: float = 1.0
+    # Closed hoop centerlines [x,y] in metres from core lower-left; station
+    # lists index face bars (0-based). Used by independent OpenSees calculators.
+    tie_paths: list = field(default_factory=list)
+    tie_supported_x: list = field(default_factory=list)
+    tie_supported_y: list = field(default_factory=list)
 
     def to_dict(self):
         return dict(self.__dict__)
@@ -118,6 +123,7 @@ class NonlinearMaterialData:
     core_eps_cu_user: float = -0.035
 
     os_concrete_model: str = "Concrete04"
+    os_confinement_model: str = "Mander"
     cm_xcrn: float = 2.3
     cm_rt: float = 1.2
     cm_xcrp: float = 10000.0
@@ -199,11 +205,16 @@ class ReinforcementData:
     long_bar_size: str = ""
     tie_bar_size: str = ""
     tie_spacing: float = 0.0
-    num_ties_3dir: int = 0                                                       
-    num_ties_2dir: int = 0                                                       
+    num_ties_3dir: float = 0  # OpenSees directional equivalent steel legs.
+    num_ties_2dir: float = 0
 
     tie_layout: str = "rect"
     rho_s_scale: float = 1.0
+    # Actual closed hoop paths and supported face-bar indices, same convention
+    # as ManderConfinementData; needed to resolve interlocking tie geometry.
+    tie_paths: list = field(default_factory=list)
+    tie_supported_x: list = field(default_factory=list)
+    tie_supported_y: list = field(default_factory=list)
 
     cover_top: float = 0.0
     cover_bottom: float = 0.0
@@ -364,11 +375,19 @@ def compute_rebar_positions(section, rebar_sizes):
     def get_dia(bar_id, fallback):
         for r in rebar_sizes or []:
             if r["id"] == bar_id:
-                return r["diameter"]
+                return r.get("diameter") if isinstance(section, OctagonalSection) else r["diameter"]
         return fallback
 
-    long_dia = get_dia(reinf.long_bar_size, 0.02)
-    tie_dia = get_dia(reinf.tie_bar_size, 0.01)
+    is_octagon = isinstance(section, OctagonalSection)
+    long_dia = get_dia(reinf.long_bar_size, None if is_octagon else 0.02)
+    tie_dia = get_dia(reinf.tie_bar_size, None if is_octagon else 0.01)
+    if is_octagon:
+        values = (long_dia, tie_dia, reinf.clear_cover, reinf.num_bars_circ)
+        if (not all(isinstance(value, (int, float)) and not isinstance(value, bool)
+                    and math.isfinite(value) for value in values)
+                or long_dia <= 0 or tie_dia <= 0 or reinf.clear_cover < 0
+                or reinf.num_bars_circ < 2 or not float(reinf.num_bars_circ).is_integer()):
+            return []
     eff_cover = reinf.clear_cover + tie_dia + (long_dia / 2.0)
 
     rebars = []
@@ -390,9 +409,9 @@ def compute_rebar_positions(section, rebar_sizes):
                 rebars.append((y_min, z, long_dia))
                 rebars.append((y_max, z, long_dia))
 
-    elif reinf.config == "circular" and isinstance(section, CircularSection):
+    elif reinf.config == "circular" and isinstance(section, (CircularSection, OctagonalSection)):
         d = section.d
-        n = reinf.num_bars_circ
+        n = int(reinf.num_bars_circ) if is_octagon else reinf.num_bars_circ
         if n >= 2 and d > 2 * eff_cover:
             r_reinf = d / 2 - eff_cover
             for i in range(n):
@@ -652,6 +671,33 @@ class CircularSection(Section):
             theta = 2.0 * math.pi * i / segments
             pts.append(( (self.d/2)*math.cos(theta), (self.d/2)*math.sin(theta) ))
         return pts
+
+class OctagonalSection(Section):
+    """Regular gross octagon; d is its flat-to-flat depth, in metres.
+
+    Area/inertias are exact polygon values. Torsion and shear reuse the existing
+    polygon SectionWorker FEM and are stored on save. A supplied saved property
+    set is used unchanged; analysis does not rebuild a section FEM.
+    """
+
+    def __init__(self, name, material: Material, d, props=None):
+        super().__init__(name, material)
+        from core.octagonal_geometry import octagon_fem_properties, octagon_properties
+        self.d = float(d)
+        geometric = octagon_properties(self.d)
+        for key, value in geometric.items():
+            setattr(self, key, value)
+        structural = props if props is not None else octagon_fem_properties(self.d, material.nu)
+        for key in ("J", "As2", "As3"):
+            if key not in structural or not math.isfinite(float(structural[key])) or float(structural[key]) <= 0:
+                raise ValueError("Octagonal section requires positive finite FEM torsion and shear properties.")
+        self.J = float(structural["J"])
+        self.Asy = float(structural["As2"])
+        self.Asz = float(structural["As3"])
+
+    def get_shape_coords(self):
+        from core.octagonal_geometry import octagon_vertices
+        return octagon_vertices(self.d)
 
 class PipeSection(Section):
     def __init__(self, name, material: Material, d, t):

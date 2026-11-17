@@ -1,12 +1,15 @@
 import math
 import csv
+import sys
+import json
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
                              QListWidget, QPushButton, QGroupBox, QFormLayout,
                              QLineEdit, QComboBox, QMessageBox, QColorDialog,
                              QFrame, QSizePolicy, QRadioButton, QButtonGroup,
                              QStackedWidget, QWidget, QTableWidget, QTableWidgetItem,
                              QHeaderView, QAbstractItemView, QGridLayout, QCheckBox,
-                             QApplication, QFileDialog, QCheckBox, QApplication, QFileDialog, QScrollArea)                                  
+                             QApplication, QFileDialog, QCheckBox, QApplication, QFileDialog, QScrollArea,
+                             QPlainTextEdit)
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen, QPainterPath, QKeySequence                     
 from PyQt6.QtCore import Qt, QPointF, QRectF
 from core.properties import (Material, NonlinearMaterialData, ManderConfinementData, MaterialDamping,
@@ -14,9 +17,18 @@ from core.properties import (Material, NonlinearMaterialData, ManderConfinementD
 from core.units import unit_registry
 from core.integrity_checks import check_material_in_use
 from app.ui.theme import apply_dialog_style
-from core.mander_model import generate_mander_curve, default_user_points, get_control_points, unconfined_user_table, generate_rebar_curve, generate_steel_curve
+from app.ui.details_panel import DetailsPanel
+from app.material_preview_runner import (
+    run_material_preview, reference_envelope_responses, MaterialPreviewError,
+)
+from core.mander_model import generate_mander_curve, default_user_points, get_control_points, unconfined_user_table, generate_rebar_curve, generate_steel_curve, effective_leg_count, EFFECTIVE_LEGS_HELP
 from app.dialogs.os_model_panel import OsModelPanel
 from core.opensees_port.os_capabilities import UNSUPPORTED_HYSTERESIS, DEFAULT_HYSTERESIS, UNSUPPORTED_CURVE_MODE, is_opensees
+from core.opensees_port.os_confinement import MODELS as _OS_CONFINEMENT_LABELS, compatibility_note
+from app.dialogs.reinforcement_dialog import (
+    parse_tie_paths, format_tie_paths, parse_tie_supported, format_tie_supported,
+    TieHoopGeometryDialog, AdvancedTieGeometryDialog,
+)
 
 FORCE_SCALES = {
     "N":    1.0,
@@ -903,6 +915,16 @@ class StressStrainPlotWidget(QWidget):
         self._apply(list(layers), None, x_label, y_label, legend)
 
     def _apply(self, layers, marker, x_label, y_label, legend):
+        # Reject invalid samples before Qt's paint callback converts them to pixels.
+        # Keep the previous drawing intact; callers can report the failed preview.
+        points = [point for layer in layers for point in layer["pts"]]
+        if marker is not None:
+            points.append(marker)
+        if any(not all(math.isfinite(float(value)) for value in point[:2]) for point in points):
+            raise ValueError("Material response contains non-finite strain or stress.")
+        bounds = self._calculate_initial_bounds(layers)
+        if not all(math.isfinite(value) for value in bounds):
+            raise ValueError("Material response exceeds the graph's numeric range.")
         self._layers = layers
         self._marker = marker
         self._legend = list(legend or [])
@@ -910,12 +932,12 @@ class StressStrainPlotWidget(QWidget):
             self._x_label = x_label
         if y_label:
             self._y_label = y_label
-        self._view_bounds = self._calculate_initial_bounds()
+        self._view_bounds = bounds
         self.update()
 
-    def _calculate_initial_bounds(self):
+    def _calculate_initial_bounds(self, layers=None):
         """Tight data limits with a 6% pad."""
-        _all = [p for layer in self._layers for p in layer["pts"]]
+        _all = [p for layer in (self._layers if layers is None else layers) for p in layer["pts"]]
         if not _all:
             return -1.0, 1.0, -1.0, 1.0
         xs = [p[0] for p in _all]
@@ -1104,12 +1126,15 @@ class ManderDataDialog(QDialog):
     def __init__(self, model, mander_data: ManderConfinementData, fc_si: float,
                  stress_unit: str, stress_scale: float,
                  length_unit: str, length_scale: float,
-                 on_update=None, parent=None):
+                 on_update=None, parent=None, confinement_model="Mander"):
         super().__init__(parent)
         apply_dialog_style(self)
-        self.setWindowTitle("Mander Concrete Stress-Strain Data")
+        self.setWindowTitle("Mander Concrete Stress-Strain Data" if confinement_model == "Mander"
+                            else "Confinement Geometry and Reinforcement")
         self.model = model
         self.data = mander_data
+        self.confinement_model = confinement_model
+        self._is_opensees = getattr(model, "analysis_engine", "native") == "opensees"
         self._snapshot = mander_data.to_dict()
         self.fc_si = fc_si
         self.ss = stress_scale
@@ -1119,10 +1144,25 @@ class ManderDataDialog(QDialog):
                                                                      
         self._bar_items = _rebar_ids(model)
 
-        root = QVBoxLayout(self)
-        top_row = QHBoxLayout()
+        if self._is_opensees:
+            outer = QVBoxLayout(self)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            scroll.setStyleSheet("background: transparent;")
+            content = QWidget()
+            content.setStyleSheet("background: transparent;")
+            root = QVBoxLayout(content)
+            scroll.setWidget(content)
+            outer.addWidget(scroll, 1)
+            buttons_layout = outer
+        else:
+            root = QVBoxLayout(self)
+            buttons_layout = root
+        top_row = QVBoxLayout() if self._is_opensees else QHBoxLayout()
 
-        self.type_group = QGroupBox("Mander Type")
+        self.type_group = QGroupBox("Mander Type" if confinement_model == "Mander" else "Core Geometry")
         type_layout = QVBoxLayout(self.type_group)
         self.radio_unconf = QRadioButton("Unconfined")
         self.radio_rect = QRadioButton("Confined;  Rectangular Core")
@@ -1135,7 +1175,7 @@ class ManderDataDialog(QDialog):
             self.type_group_btns.addButton(rb)
         top_row.addWidget(self.type_group)
 
-        source_group = QGroupBox("Mander Data Source")
+        source_group = QGroupBox("Mander Data Source" if confinement_model == "Mander" else "Geometry Data Source")
         source_layout = QFormLayout(source_group)
         self.radio_frame = QRadioButton("Frame Section Property")
         self.radio_user = QRadioButton("User Defined")
@@ -1152,6 +1192,17 @@ class ManderDataDialog(QDialog):
         
         source_layout.addRow(self.radio_frame, self.combo_frame_sec)
         source_layout.addRow(self.radio_user, QLabel(""))
+        self.frame_unavailable_note = QLabel("")
+        self.frame_unavailable_note.setWordWrap(True)
+        self.frame_unavailable_note.hide()
+        source_layout.addRow(self.frame_unavailable_note)
+        if self._is_opensees:
+            self.radio_user.setText("Manual preview geometry")
+            preview_note = QLabel("Preview only · analysis uses section reinforcement.")
+            preview_note.setToolTip("Frame Section Property copies geometry here. Edit Section > Reinforcement "
+                                    "to change the geometry used by analysis.")
+            preview_note.setWordWrap(True)
+            source_layout.addRow(preview_note)
         top_row.addWidget(source_group)
 
         self.bar_group = QGroupBox("Confinement Bar Data")
@@ -1190,20 +1241,83 @@ class ManderDataDialog(QDialog):
         x_form = QFormLayout(x_group)
         self.edit_num_x_legs = QLineEdit("2")
         self.edit_x_spacing = QLineEdit("0.")
-        x_form.addRow("Number of X-Direction Tie Legs", self.edit_num_x_legs)
+        self.lbl_num_x_legs = QLabel("Number of X-Direction Tie Legs")
+        x_form.addRow(self.lbl_num_x_legs, self.edit_num_x_legs)
         x_form.addRow(f"CL to CL Distance Between X-Direction Perimeter Tie Legs [{length_unit}]", self.edit_x_spacing)
         
         y_group = QGroupBox("Rectangular Core Y-Direction Confinement Bar Data")
         y_form = QFormLayout(y_group)
         self.edit_num_y_legs = QLineEdit("2")
         self.edit_y_spacing = QLineEdit("0.")
-        y_form.addRow("Number of Y-Direction Tie Legs", self.edit_num_y_legs)
+        self.lbl_num_y_legs = QLabel("Number of Y-Direction Tie Legs")
+        y_form.addRow(self.lbl_num_y_legs, self.edit_num_y_legs)
         y_form.addRow(f"CL to CL Distance Between Y-Direction Perimeter Hoop Legs [{length_unit}]", self.edit_y_spacing)
         
-        ties_layout = QHBoxLayout()
+        ties_layout = QVBoxLayout() if self._is_opensees else QHBoxLayout()
         ties_layout.addWidget(x_group)
         ties_layout.addWidget(y_group)
         rect_layout.addLayout(ties_layout)
+
+        self.tie_topology_group = QGroupBox("Tie Layout (OpenSees)")
+        topology_form = QFormLayout(self.tie_topology_group)
+        self.combo_tie_layout = QComboBox()
+        for label, value in (("Rectangular hoop + cross-ties", "rect"),
+                             ("Rectangular + octagonal ties (RO)", "rect_octagonal"),
+                             ("Rectangular + interlocking ties (RI)", "rect_interlocking")):
+            self.combo_tie_layout.addItem(label, value)
+        topology_form.addRow("Tie layout", self.combo_tie_layout)
+        self.edit_rho_scale = QLineEdit("1.0")
+        self.edit_tie_paths = QPlainTextEdit()
+        self.edit_tie_paths.setMaximumHeight(70)
+        self.edit_tie_paths.setPlaceholderText("Optional polygon lists; required for interlocking ties")
+        self.edit_tie_paths.setToolTip(
+            f"Closed hoop centerline polygons as JSON [x,y] points in {length_unit}, "
+            "measured from the rectangular core lower-left corner. Include every hoop, "
+            "including the outer hoop. Each polygon closes automatically. Example two hoops: "
+            "[[[0,0],[200,0],[200,300],[0,300]], [[100,0],[300,0],[300,300],[100,300]]] "
+            "when lengths are in mm. Leave blank for rectangular or automatic octagonal geometry.")
+        self.btn_edit_hoop_geometry = QPushButton("Edit hoop geometry...")
+        self.btn_edit_hoop_geometry.clicked.connect(self._edit_hoop_geometry)
+        self.chk_advanced_geometry = QCheckBox("Advanced coordinate text")
+        paths_label = QLabel(f"Hoop coordinates [{length_unit}], JSON")
+        paths_label.setWordWrap(True)
+        self.edit_tie_paths.setVisible(False)
+        paths_label.setVisible(False)
+        self.chk_advanced_geometry.toggled.connect(self.edit_tie_paths.setVisible)
+        self.chk_advanced_geometry.toggled.connect(paths_label.setVisible)
+        self.edit_supported_x = QLineEdit()
+        self.edit_supported_y = QLineEdit()
+        support_tip = ("Longitudinal bar numbers starting at 1, separated by commas; "
+                       "include both corner bars (1 and the face bar count). Example: 1, 3, 5. "
+                       "Required for Saatcioglu-Razvi interlocking ties. Leave blank for automatic "
+                       "rectangular/octagonal support geometry.")
+        self.edit_supported_x.setToolTip(support_tip)
+        self.edit_supported_y.setToolTip(support_tip)
+        if confinement_model == "Mander":
+            legacy_tip = ("Explicit hoop paths and support stations apply to Modified Kent-Park "
+                          "and Saatcioglu-Razvi. Mander uses the section tie layout and counts.")
+            for widget in (self.btn_edit_hoop_geometry, self.chk_advanced_geometry,
+                           self.edit_tie_paths, self.edit_supported_x, self.edit_supported_y):
+                widget.setEnabled(False)
+                widget.setToolTip(legacy_tip)
+        for widget in (self.edit_rho_scale, self.edit_tie_paths, self.btn_edit_hoop_geometry,
+                       self.chk_advanced_geometry, paths_label, self.edit_supported_x, self.edit_supported_y):
+            widget.setParent(self.tie_topology_group)
+            widget.hide()
+        self.btn_advanced_tie_geometry = QPushButton("Advanced tie geometry...")
+        self.btn_advanced_tie_geometry.clicked.connect(self._open_advanced_tie_geometry)
+        topology_form.addRow(self.btn_advanced_tie_geometry)
+        self.tie_geometry_note = QLabel()
+        self.tie_geometry_note.setWordWrap(True)
+        topology_form.addRow(self.tie_geometry_note)
+        self.tie_geometry_details = DetailsPanel("Calculation details")
+        topology_form.addRow(self.tie_geometry_details)
+        self.tie_topology_group.setVisible(self._is_opensees)
+        self.combo_tie_layout.currentIndexChanged.connect(self._sync_tie_layout_labels)
+        for edit in (self.edit_num_long_x, self.edit_num_long_y, self.edit_tie_paths,
+                     self.edit_supported_x, self.edit_supported_y):
+            edit.textChanged.connect(self._sync_tie_layout_labels)
+        rect_layout.addWidget(self.tie_topology_group)
         
         self.geo_stack.addWidget(rect_page)
 
@@ -1245,21 +1359,27 @@ class ManderDataDialog(QDialog):
         self.lbl_tie_spacing = QLabel(f"Tie Longitudinal Spacing (CL to CL) [{length_unit}]")
         self.edit_tie_spacing = QLineEdit("0.")
         gen_form.addRow(self.lbl_tie_spacing, self.edit_tie_spacing)
+        self.btn_advanced_circular = QPushButton("Advanced tie geometry...")
+        self.btn_advanced_circular.clicked.connect(self._open_advanced_tie_geometry)
+        gen_form.addRow(self.btn_advanced_circular)
+        self.btn_advanced_circular.hide()
         root.addWidget(self.gen_group)
 
         update_btn = QPushButton("Update Plot")
+        self.update_plot_btn = update_btn
         update_btn.clicked.connect(self._apply_and_update)
         root.addWidget(update_btn)
 
-        root.addWidget(_divider())
+        buttons_layout.addWidget(_divider())
         btn_row = QHBoxLayout()
         ok_btn = QPushButton("OK")
+        self.geometry_ok_btn = ok_btn
         ok_btn.clicked.connect(self._on_ok)
         cancel_btn = QPushButton("Cancel")
         cancel_btn.clicked.connect(self._on_cancel)
         btn_row.addWidget(ok_btn)
         btn_row.addWidget(cancel_btn)
-        root.addLayout(btn_row)
+        buttons_layout.addLayout(btn_row)
 
         self.radio_unconf.toggled.connect(self._on_type_toggled)
         self.radio_rect.toggled.connect(self._on_type_toggled)
@@ -1275,6 +1395,103 @@ class ManderDataDialog(QDialog):
         self.combo_frame_sec.currentTextChanged.connect(self._on_frame_sec_changed)
 
         self._load_from_data()
+        if self._is_opensees:
+            if self.confinement_model == "ModifiedKentPark":
+                for radio in (self.radio_circ_hoop, self.radio_circ_spiral):
+                    radio.setEnabled(False)
+                    radio.setToolTip("Modified Kent-Park requires a rectangular core; select Mander or Saatcioglu-Razvi for circular sections.")
+            screen = self.screen() or QApplication.primaryScreen()
+            if screen is not None:
+                bounds = screen.availableGeometry()
+                self.resize(min(900, int(bounds.width() * .95)), int(bounds.height() * .9))
+
+    def _sync_tie_layout_labels(self, *_):
+        if not self._is_opensees:
+            return
+        layout = self.combo_tie_layout.currentData() or "rect"
+        wording = {"rect": "Straight Tie Legs", "rect_octagonal": "Supported Bars per Face",
+                   "rect_interlocking": "Tie Legs Crossing Cut"}[layout]
+        self.lbl_num_x_legs.setText(f"Number of X-Direction {wording}")
+        self.lbl_num_y_legs.setText(f"Number of Y-Direction {wording}")
+        if self.confinement_model == "Mander":
+            note = "Mander ignores explicit hoop paths and support stations; uses layout and counts."
+        else:
+            note = ("MKP uses hoop steel volume. " if self.confinement_model == "ModifiedKentPark" else
+                    "SR uses hoop steel volume and supported-bar spacing. ")
+            if layout == "rect_interlocking":
+                note += "Enter actual RI hoop paths in Advanced tie geometry."
+                if self.confinement_model == "SaatciogluRazvi":
+                    note += " Supported-bar numbers are required on both faces."
+            elif layout == "rect_octagonal":
+                note += "Automatic RO geometry requires at least 3 bars per face."
+        note += " " + EFFECTIVE_LEGS_HELP
+        self.edit_num_x_legs.setToolTip(EFFECTIVE_LEGS_HELP)
+        self.edit_num_y_legs.setToolTip(EFFECTIVE_LEGS_HELP)
+        self.tie_geometry_details.setText(note)
+        warnings = []
+        if self.confinement_model != "Mander":
+            if layout == "rect_interlocking":
+                if not self.edit_tie_paths.toPlainText().strip():
+                    warnings.append("Define interlocking hoops in Advanced tie geometry.")
+                if self.confinement_model == "SaatciogluRazvi" and (
+                        not self.edit_supported_x.text().strip() or not self.edit_supported_y.text().strip()):
+                    warnings.append("Specify supported bars on both faces.")
+            elif layout == "rect_octagonal" and not self.edit_tie_paths.toPlainText().strip():
+                try:
+                    complete = min(int(self.edit_num_long_x.text()), int(self.edit_num_long_y.text())) >= 3
+                except ValueError:
+                    complete = False
+                if not complete:
+                    warnings.append("Automatic octagonal ties require at least 3 bars per face.")
+        self.tie_geometry_note.setText(" ".join(warnings))
+        self.tie_geometry_note.setVisible(bool(warnings))
+
+    def _open_advanced_tie_geometry(self):
+        try:
+            circular = self._current_type() in ("Confined_Circ_Hoop", "Confined_Circ_Spiral")
+            dims = None if circular else (float(self.edit_x_spacing.text()) / self.ls,
+                                         float(self.edit_y_spacing.text()) / self.ls)
+            if dims and not all(math.isfinite(value) and value > 0 for value in dims):
+                raise ValueError("Core dimensions must be positive")
+            counts = (0, 0) if circular else (int(self.edit_num_long_x.text()), int(self.edit_num_long_y.text()))
+            editor = AdvancedTieGeometryDialog(
+                parse_tie_paths(self.edit_tie_paths.toPlainText(), self.ls),
+                parse_tie_supported(self.edit_supported_x.text(), counts[0]),
+                parse_tie_supported(self.edit_supported_y.text(), counts[1]),
+                float(self.edit_rho_scale.text()), dims, counts,
+                self.confinement_model, self.ls, self.length_unit, self, circular=circular)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Tie Geometry", str(exc))
+            return
+        if editor.exec():
+            paths, sx, sy, scale = editor.result_data
+            self.edit_tie_paths.setPlainText(format_tie_paths(paths, self.ls))
+            self.edit_supported_x.setText(format_tie_supported(sx))
+            self.edit_supported_y.setText(format_tie_supported(sy))
+            self.edit_rho_scale.setText(str(scale))
+
+    def _edit_hoop_geometry(self):
+        try:
+            dims = (float(self.edit_x_spacing.text()) / self.ls,
+                    float(self.edit_y_spacing.text()) / self.ls)
+            if not all(math.isfinite(value) and value > 0 for value in dims):
+                raise ValueError("Core dimensions must be positive")
+            paths = parse_tie_paths(self.edit_tie_paths.toPlainText(), self.ls)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Tie Hoop Geometry", str(exc))
+            return
+        editor = TieHoopGeometryDialog(paths, dims, self.ls, self.length_unit, parent=self)
+        if editor.exec():
+            self.edit_tie_paths.setPlainText(format_tie_paths(editor.result_paths, self.ls))
+
+    def _load_tie_topology(self, data):
+        index = self.combo_tie_layout.findData(getattr(data, "tie_layout", "rect") or "rect")
+        self.combo_tie_layout.setCurrentIndex(index if index >= 0 else 0)
+        self.edit_rho_scale.setText(str(getattr(data, "rho_s_scale", 1.0)))
+        self.edit_tie_paths.setPlainText(format_tie_paths(getattr(data, "tie_paths", []), self.ls))
+        self.edit_supported_x.setText(format_tie_supported(getattr(data, "tie_supported_x", [])))
+        self.edit_supported_y.setText(format_tie_supported(getattr(data, "tie_supported_y", [])))
+        self._sync_tie_layout_labels()
 
     def _current_type(self) -> str:
         if self.radio_rect.isChecked():
@@ -1288,6 +1505,7 @@ class ManderDataDialog(QDialog):
     def _on_type_toggled(self):
         t = self._current_type()
         is_confined = t != "Unconfined"
+        self.btn_advanced_circular.setVisible(self._is_opensees and t in ("Confined_Circ_Hoop", "Confined_Circ_Spiral"))
         for w in (self.combo_bar_size, self.edit_bar_area, self.radio_bar_size, self.radio_bar_area):
             w.setEnabled(is_confined)
         if t == "Confined_Rect":
@@ -1301,6 +1519,8 @@ class ManderDataDialog(QDialog):
             self.lbl_core_diameter.setText(f"Diameter of {word} (CL to CL) [{self.length_unit}]")
             self.lbl_tie_spacing.setText(f"{word[:-1]} Longitudinal Spacing (CL to CL) [{self.length_unit}]")
         else:
+            self.geo_stack.setEnabled(False)
+        if self.radio_frame.isChecked():
             self.geo_stack.setEnabled(False)
 
     def _on_long_mode_toggled(self):
@@ -1356,17 +1576,42 @@ class ManderDataDialog(QDialog):
 
         self.edit_fyh.setText(_fmt4(d.confinement_fyh * self.ss))
         self.edit_tie_spacing.setText(_fmt4(d.tie_spacing * self.ls))
+        self._load_tie_topology(d)
 
         self._on_type_toggled()
         self._on_long_mode_toggled()
+        self._on_source_toggled()
 
     def _pull_into_data(self):
+        if self.radio_frame.isChecked() and self.frame_unavailable_note.text():
+            raise ValueError(self.frame_unavailable_note.text())
         def f(edit, default=0.0):
             try:
                 return float(edit.text() or default)
             except ValueError:
                 return default
 
+        topology = None
+        if self._is_opensees:
+            paths = parse_tie_paths(self.edit_tie_paths.toPlainText(), self.ls)
+            sx = parse_tie_supported(self.edit_supported_x.text(), int(f(self.edit_num_long_x, 0)))
+            sy = parse_tie_supported(self.edit_supported_y.text(), int(f(self.edit_num_long_y, 0)))
+            try:
+                scale = float(self.edit_rho_scale.text() or 1.0)
+            except ValueError as exc:
+                raise ValueError("Transverse steel ratio scale must be a finite nonnegative number") from exc
+            if not math.isfinite(scale) or scale < 0:
+                raise ValueError("Transverse steel ratio scale must be a finite nonnegative number")
+            topology = (paths, sx, sy, scale)
+        leg_values = None
+        if self._is_opensees:
+            active = self._current_type() == "Confined_Rect"
+            def read_legs(edit, key):
+                text = edit.text()
+                unchanged = (text.strip() and float(text) == self._snapshot[key])
+                return effective_leg_count(text or 0, allow_incomplete=not active or bool(unchanged))
+            leg_values = (read_legs(self.edit_num_x_legs, "num_x_legs"),
+                          read_legs(self.edit_num_y_legs, "num_y_legs"))
         d = self.data
         
         d.source_mode = "frame" if self.radio_frame.isChecked() else "user"
@@ -1381,9 +1626,12 @@ class ManderDataDialog(QDialog):
         d.num_long_y = int(f(self.edit_num_long_y, 0))
         d.long_bar_size_rect = self.combo_long_bar_rect.currentText()
 
-        d.num_x_legs = int(f(self.edit_num_x_legs, 0))
+        if leg_values is not None:
+            d.num_x_legs, d.num_y_legs = leg_values
+        else:
+            d.num_x_legs = int(f(self.edit_num_x_legs, 0))
+            d.num_y_legs = int(f(self.edit_num_y_legs, 0))
         d.x_leg_spacing = f(self.edit_x_spacing) / self.ls
-        d.num_y_legs = int(f(self.edit_num_y_legs, 0))
         d.y_leg_spacing = f(self.edit_y_spacing) / self.ls
 
         d.core_diameter = f(self.edit_core_diameter) / self.ls
@@ -1394,14 +1642,25 @@ class ManderDataDialog(QDialog):
 
         d.confinement_fyh = f(self.edit_fyh) / self.ss
         d.tie_spacing = f(self.edit_tie_spacing) / self.ls
+        if topology is not None:
+            d.tie_paths, d.tie_supported_x, d.tie_supported_y, d.rho_s_scale = topology
+            d.tie_layout = self.combo_tie_layout.currentData() or "rect"
 
     def _apply_and_update(self):
-        self._pull_into_data()
+        try:
+            self._pull_into_data()
+        except ValueError as exc:
+            QMessageBox.warning(self, "Confinement Geometry", str(exc))
+            return
         if self.on_update:
             self.on_update()
 
     def _on_ok(self):
-        self._pull_into_data()
+        try:
+            self._pull_into_data()
+        except ValueError as exc:
+            QMessageBox.warning(self, "Confinement Geometry", str(exc))
+            return
         self.accept()
 
     def _on_cancel(self):
@@ -1421,6 +1680,8 @@ class ManderDataDialog(QDialog):
 
     def _on_source_toggled(self):
         is_frame = self.radio_frame.isChecked()
+        if not is_frame:
+            self._frame_geometry_unavailable("")
         self.combo_frame_sec.setEnabled(is_frame)
         
         self.type_group.setEnabled(not is_frame)
@@ -1428,15 +1689,22 @@ class ManderDataDialog(QDialog):
         self.geo_stack.setEnabled(not is_frame)
         self.gen_group.setEnabled(not is_frame)
         
-        if not is_frame:
+        if not is_frame and not self._is_opensees:
             self.data.tie_layout = "rect"
             self.data.rho_s_scale = 1.0
         if is_frame:
             self._on_frame_sec_changed()
 
+    def _frame_geometry_unavailable(self, reason):
+        self.frame_unavailable_note.setText(reason)
+        self.frame_unavailable_note.setVisible(bool(reason))
+        self.update_plot_btn.setEnabled(not reason)
+        self.geometry_ok_btn.setEnabled(not reason)
+
     def _on_frame_sec_changed(self):
         if not self.radio_frame.isChecked():
             return
+        self._frame_geometry_unavailable("")
             
         sec_name = self.combo_frame_sec.currentText()
         if not sec_name or sec_name not in self.model.sections:
@@ -1444,6 +1712,29 @@ class ManderDataDialog(QDialog):
             
         sec = self.model.sections[sec_name]
         r = getattr(sec, "reinforcement", None)
+        if sec.__class__.__name__ == "OctagonalSection":
+            bars = {item["id"]: item for item in getattr(self.model, "rebar_sizes", [])}
+            numeric = lambda value: (isinstance(value, (int, float)) and not isinstance(value, bool)
+                                     and math.isfinite(value))
+            valid = r is not None and r.design_type == "column" and r.config == "circular"
+            if valid:
+                valid = (r.confinement_type in ("spiral", "hoops", "ties") and all(
+                    numeric(value) for value in (sec.d,r.clear_cover,r.tie_spacing,r.num_bars_circ))
+                    and r.clear_cover >= 0 and r.tie_spacing > 0 and r.num_bars_circ >= 2
+                    and float(r.num_bars_circ).is_integer())
+            if valid:
+                for bar_id in (r.long_bar_size,r.tie_bar_size):
+                    bar = bars.get(bar_id) or {}
+                    if not all(numeric(bar.get(key)) and bar[key] > 0 for key in ("diameter","area")):
+                        valid = False
+            if valid:
+                td, ld = bars[r.tie_bar_size]["diameter"], bars[r.long_bar_size]["diameter"]
+                valid = (sec.d > 2*r.clear_cover+2*td+ld and
+                         r.tie_bar_material in self.model.materials and r.long_bar_material in self.model.materials)
+            if not valid:
+                self._frame_geometry_unavailable(
+                    "Octagonal frame geometry unavailable: define the circular cage, bar catalog, materials, cover, pitch and integer bar count.")
+                return
         
         if not r or r.design_type != "column":
             QMessageBox.warning(self, "No Reinforcement Data", 
@@ -1478,12 +1769,13 @@ class ManderDataDialog(QDialog):
             if r.long_bar_size in self._bar_items:
                 self.combo_long_bar_rect.setCurrentText(r.long_bar_size)
                 
-        elif sec.__class__.__name__ == "CircularSection":
+        elif sec.__class__.__name__ in ("CircularSection", "OctagonalSection"):
             self.radio_circ_spiral.setChecked(True) if r.confinement_type == "spiral" else self.radio_circ_hoop.setChecked(True)
             
             ds = max(0.0, sec.d - 2.0 * r.clear_cover - tie_dia)
             self.edit_core_diameter.setText(fmt(ds))
-            self.edit_num_long_bars.setText(str(r.num_bars_circ))
+            self.edit_num_long_bars.setText(str(int(r.num_bars_circ)) if sec.__class__.__name__ == "OctagonalSection"
+                                           else str(r.num_bars_circ))
             
             if r.long_bar_size in self._bar_items:
                 self.combo_long_bar_size.setCurrentText(r.long_bar_size)
@@ -1497,6 +1789,11 @@ class ManderDataDialog(QDialog):
         _is_os = getattr(self.model, "analysis_engine", "native") == "opensees"
         self.data.tie_layout = (getattr(r, "tie_layout", "rect") or "rect") if _is_os else "rect"
         self.data.rho_s_scale = float(getattr(r, "rho_s_scale", 1.0) or 1.0) if _is_os else 1.0
+        if _is_os:
+            self.data.tie_paths = json.loads(json.dumps(getattr(r, "tie_paths", [])))
+            self.data.tie_supported_x = list(getattr(r, "tie_supported_x", []))
+            self.data.tie_supported_y = list(getattr(r, "tie_supported_y", []))
+            self._load_tie_topology(self.data)
 
         self.data.tie_bar_material = r.tie_bar_material
         self.data.confinement_fu = 0.0
@@ -1537,7 +1834,7 @@ def _split_cycles(pts, ids):
 
 class OsConcretePreviewDialog(QDialog):
     """
-    OpenSees concrete preview. 'Modify/Show Mander Data...' opens the SAME Mander dialog as the native plot.
+    OpenSees concrete preview using the shared confinement geometry editor.
     Both curves are run through the selected OpenSees concrete model with an increasing-amplitude cyclic history
     (4 compression cycles, each unloaded into a small tension excursion). Cycles are shaded light -> dark so
     the order is readable, and the dashed line is the monotonic envelope the loops come from.
@@ -1549,6 +1846,8 @@ class OsConcretePreviewDialog(QDialog):
         super().__init__(parent)
         apply_dialog_style(self)
         self.setWindowTitle("OpenSees Concrete Response (cyclic)")
+        if dlg.nl_data.os_concrete_model == "ConfinementEnvelope":
+            self.setWindowTitle("Calculated Confinement Reference Response (reversible)")
         self.resize(700, 660)
         self._dlg = dlg                                                                 
         self._res = {}
@@ -1570,10 +1869,15 @@ class OsConcretePreviewDialog(QDialog):
 
         self.plot = StressStrainPlotWidget()
         root.addWidget(self.plot, 1)
-        self.lbl = QLabel("")
-        self.lbl.setWordWrap(True)
-        root.addWidget(self.lbl)
-        self.mander_btn = QPushButton("Modify/Show Mander Data...")
+        self.preview_status = QLabel("Preview only · analysis uses section reinforcement.")
+        self.preview_status.setWordWrap(True)
+        root.addWidget(self.preview_status)
+        self.preview_details = DetailsPanel("Response details")
+        self.lbl = self.preview_details.label
+        root.addWidget(self.preview_details)
+        selected = getattr(dlg.nl_data, "os_confinement_model", "Mander") or "Mander"
+        self.mander_btn = QPushButton("Modify/Show Mander Data..." if selected == "Mander"
+                                     else "Modify/Show Confinement Geometry...")
         self.mander_btn.clicked.connect(self._open_mander_dialog)
         root.addWidget(self.mander_btn)
         done = QPushButton("Done"); done.clicked.connect(self.accept)
@@ -1585,20 +1889,31 @@ class OsConcretePreviewDialog(QDialog):
         ManderDataDialog(model=dlg.model, mander_data=dlg.nl_data.mander, fc_si=dlg.fc_si,
                          stress_unit=dlg.stress_unit, stress_scale=dlg.stress_scale,
                          length_unit=dlg.length_unit, length_scale=dlg.length_scale,
-                         on_update=self._refresh, parent=self).exec()
+                         on_update=self._refresh, parent=self,
+                         confinement_model=getattr(dlg.nl_data, "os_confinement_model", "Mander")).exec()
         self._refresh()
 
     def _run(self, osm, ctx, user, name):
         """Cyclic loops + monotonic envelope for one set of Concrete04-style parameters."""
         e0, ecu = abs(ctx["epsc0"]), abs(ctx["epscu"])
+        if name in ("Concrete01", "Concrete02"):
+            resolved = osm.resolve_params(osm.CONCRETE_MODELS[name], ctx, user)
+            ecu = abs(float(resolved["epsU"]))
+        elif name == "ConfinementEnvelope" and "envelope_points" in ctx:
+            ecu = abs(ctx.get("eps20", ctx["epscu"]))
         top = ecu if ecu > 1.05 * e0 else 1.5 * e0                                                       
         levels = [0.5 * e0, e0, 0.5 * (e0 + top), 0.98 * top]                                
         strains, ids = osm.cyclic_history(levels, tension=2.0 * ctx["et"])
         sc = self._dlg.stress_scale
-        emit = lambda ops, tag: osm.emit_material(ops, "concrete", name, tag, ctx, user)
-        es, ss, ok = osm.run_uniaxial(emit, strains)
+        histories = [strains, osm.monotonic_history(1.25 * top)]
+        if name == "ConfinementEnvelope":
+            responses = reference_envelope_responses(ctx.get("envelope_points", []), histories)
+        else:
+            responses = run_material_preview(
+                "concrete", name, ctx, user, histories,
+                parent=self if isinstance(self, QWidget) else None)
+        (es, ss, ok), (ee, se, ok_env) = responses
         pts = [(e, s_ * sc) for e, s_ in zip(es, ss)]
-        ee, se, ok_env = osm.run_uniaxial(emit, osm.monotonic_history(1.25 * top))
         env = [(e, s_ * sc) for e, s_ in zip(ee, se)]
         return {"cyc": _split_cycles(pts, ids[:len(pts)]), "env": env, "ok": ok and ok_env}
 
@@ -1612,23 +1927,48 @@ class OsConcretePreviewDialog(QDialog):
         try:
             mat = {"name": "preview", "fy": dlg.fc_si, "E": dlg.e_si}
             area = _rebar_area_lookup(dlg.model)
+            diameter = {b["id"]: b["diameter"] for b in getattr(dlg.model, "rebar_sizes", [])}
             keys = ("fpc", "epsc0", "epscu", "Ec", "fct", "et")
-            pu = osn.concrete04_params(mat, d, None, area)
+            pu = osn.concrete04_params(mat, d, None, area, diameter)
             cu = {k: pu[k] for k in keys}
             cc = pc = None
             mander = d.mander
             if getattr(mander, "mander_type", "Unconfined") != "Unconfined":
-                pc = osn.concrete04_params(mat, d, mander, area)
+                pc = osn.concrete04_params(mat, d, mander, area, diameter)
                 cc = {k: pc[k] for k in keys}
+                if "eps20" in pc:
+                    cc["eps20"] = pc["eps20"]
+                if "envelope_points" in pc:
+                    cc["envelope_points"] = pc["envelope_points"]
+            if "envelope_points" in pu:
+                cu["envelope_points"] = pu["envelope_points"]
             name = d.os_concrete_model
             self._res["u"] = self._run(osm, cu, pu["user"], name)
             if not self._res["u"]["ok"]:
                 note.append("Unconfined run stopped early: no convergence.")
             if cc:
+                selected = getattr(d, "os_confinement_model", "Mander") or "Mander"
+                label = _OS_CONFINEMENT_LABELS.get(selected, selected)
                 self._res["c"] = self._run(osm, cc, pc["user"], name)
-                self._res["c_label"] = "Confined (" + mander.mander_type.replace("_", " ") + ")"
-                note.append(f"Confined: f'cc = {abs(cc['fpc']) * dlg.stress_scale:.4g} {dlg.stress_unit} "
+                self._res["c_label"] = "Confined (" + label + ")"
+                note.append(f"{label}: f'cc = {abs(cc['fpc']) * dlg.stress_scale:.4g} {dlg.stress_unit} "
                             f"(x{pc['fcc_ratio']:.2f}),  eps_cc = {cc['epsc0']:.5f},  eps_cu = {cc['epscu']:.5f}")
+                details = pc.get("confinement", {})
+                if selected != "Mander":
+                    values = []
+                    if "rho_s" in details:
+                        values.append(f"rho_s = {details['rho_s']:.5g}")
+                    for key in ("fl_x", "fl_y", "fle"):
+                        if key in details:
+                            values.append(f"{key} = {details[key] * dlg.stress_scale:.4g} {dlg.stress_unit}")
+                    for key in ("eps85", "eps20"):
+                        if key in details:
+                            values.append(f"{key} = {abs(details[key]):.5f}")
+                    if values:
+                        note.append(";  ".join(values))
+                note.append(compatibility_note(selected, name))
+                if selected == "Mander" and (mander.tie_paths or mander.tie_supported_x or mander.tie_supported_y):
+                    note.append("Mander ignores explicit hoop paths and support stations; uses tie layout and counts.")
                 if not self._res["c"]["ok"]:
                     note.append("Confined run stopped early: no convergence.")
             else:
@@ -1636,17 +1976,34 @@ class OsConcretePreviewDialog(QDialog):
                             f"eps_c0 = {cu['epsc0']:.5f},  eps_cu = {cu['epscu']:.5f}")
             if name == "Concrete04":
                 note.append("Concrete04 drops to zero stress at eps_cu (its built-in crushing cut-off).")
+            elif name in ("Concrete01", "Concrete02"):
+                resolved = osm.resolve_params(osm.CONCRETE_MODELS[name], cc or cu,
+                                              (pc or pu)["user"])
+                note.append(f"{name}: residual strength = {resolved['fpcu'] * dlg.stress_scale:.4g} {dlg.stress_unit} "
+                            f"at epsU = {resolved['epsU']:.5f}.")
             note.append("Cycles are shaded light to dark (first to last); dashed = monotonic envelope. "
                         "Preview only: in the section model the core is rebuilt from each section's own ties.")
         except Exception as ex:
             note.append(f"Preview failed: {ex}")
+            if isinstance(ex, MaterialPreviewError) and ex.details:
+                note.append(ex.details)
         self.combo_show.blockSignals(True)
         if "c" not in self._res:
             self.combo_show.setCurrentIndex(2)
         self.combo_show.setEnabled("c" in self._res)
         self.combo_show.blockSignals(False)
         self.lbl.setText("\n".join(note))
-        self._render()
+        warnings = [line for line in note if "stopped early" in line or line.startswith("Preview failed:")]
+        preview_source = ("Calculated reference response · reversible; no cyclic damage."
+                          if d.os_concrete_model == "ConfinementEnvelope" else
+                          "Preview only · analysis uses section reinforcement.")
+        self.preview_status.setText("\n".join([preview_source] + warnings))
+        try:
+            self._render()
+        except (ValueError, OverflowError) as ex:
+            self._res = {}
+            self.plot.set_layers([], x_label="Strain (m/m)", y_label=f"Stress [{dlg.stress_unit}]")
+            self.preview_status.setText(f"Preview failed: {ex}")
 
     def _render(self, *_):
         r = self._res
@@ -1668,7 +2025,7 @@ class OsConcretePreviewDialog(QDialog):
         if show in (0, 2):
             add("u", self.UNCONF, "Unconfined cover")
         if show in (0, 1) and "c" in r:
-            add("c", self.CONF, r["c_label"])
+            add("c", self.CONF, r.get("c_label", "Confined core"))
         if self.chk_env.isChecked():
             legend.append(("Monotonic envelope", "#8a8a8a", True))
         self.plot.set_layers(layers, x_label="Strain (m/m)",
@@ -1751,7 +2108,7 @@ class NonlinearMaterialDialog(QDialog):
         super().__init__(parent)
         apply_dialog_style(self)
         self.setWindowTitle("Nonlinear Material Data")
-        self.resize(680, 500)
+        self.resize(680, 660)
 
         self.model = model
         self.material_name = material_name
@@ -1778,12 +2135,7 @@ class NonlinearMaterialDialog(QDialog):
         root = QVBoxLayout(content_widget)
 
         header_form = QFormLayout()
-        name_edit = QLineEdit(material_name)
-        name_edit.setReadOnly(True)
-        type_edit = QLineEdit(material_type)
-        type_edit.setReadOnly(True)
-        header_form.addRow("Material Name", name_edit)
-        header_form.addRow("Material Type", type_edit)
+        header_form.addRow("Material", QLabel(f"{material_name} · {material_type}"))
         root.addLayout(header_form)
 
         hyst_group = QGroupBox("Hysteresis Type")
@@ -1798,6 +2150,7 @@ class NonlinearMaterialDialog(QDialog):
         root.addWidget(hyst_group)
 
         dp_group = QGroupBox("Drucker-Prager Parameters")
+        self.dp_group = dp_group
         dp_form = QFormLayout(dp_group)
         self.edit_friction = QLineEdit("0.")
         self.edit_dilatational = QLineEdit("0.")
@@ -1824,15 +2177,30 @@ class NonlinearMaterialDialog(QDialog):
             self.combo_parametric_model.addItems(["Simple"])
         else:
             self.combo_parametric_model.addItems(["Mander (Exact)"])
+
+        self.combo_os_confinement = QComboBox()
+        for key, label in _OS_CONFINEMENT_LABELS.items():
+            self.combo_os_confinement.addItem(label, key)
+        self.combo_os_confinement.setToolTip(
+            "OpenSees confinement property calculator. The OpenSees Concrete Model below "
+            "controls the envelope and cyclic response. Core geometry and ties are rebuilt "
+            "independently for each section. Modified Kent-Park supports rectangular cores; "
+            "Saatcioglu-Razvi also supports circular cores. Both independent calculators "
+            "support rectangular, RO and explicit RI geometry. RI requires actual hoop paths; "
+            "Saatcioglu-Razvi also requires supported-bar numbers for explicit or nonuniform supports.")
+        self.combo_os_confinement.currentIndexChanged.connect(self._sync_core_epscu)
             
         mode_row.addWidget(self.radio_parametric)
         mode_row.addWidget(self.combo_parametric_model)
         mode_row.addWidget(self.radio_user_defined)
         curve_layout.addLayout(mode_row)
+        self.confinement_form = QFormLayout()
+        self.confinement_form.addRow("Confinement model", self.combo_os_confinement)
+        curve_layout.addLayout(self.confinement_form)
 
-        convert_btn = QPushButton("Convert To User Defined")
-        convert_btn.clicked.connect(self._convert_to_user_defined)
-        curve_layout.addWidget(convert_btn)
+        self.btn_convert_to_user_defined = QPushButton("Convert To User Defined")
+        self.btn_convert_to_user_defined.clicked.connect(self._convert_to_user_defined)
+        curve_layout.addWidget(self.btn_convert_to_user_defined)
 
         self.curve_stack = QStackedWidget()
 
@@ -1848,19 +2216,27 @@ class NonlinearMaterialDialog(QDialog):
         concrete_form.addRow("Strain At Unconfined Compressive Strength, f'c", self.edit_eps_c0)
         concrete_form.addRow("Ultimate Unconfined Strain Capacity", self.edit_eps_cu)
         self.combo_core_epscu = QComboBox()
-        self.combo_core_epscu.addItems(["Mander (energy balance)", "User value"])
+        self.combo_core_epscu.addItems(["Automatic from confinement model", "User value"])
         self.edit_core_epscu = QLineEdit("-3.500E-02")
         self.combo_core_epscu.currentIndexChanged.connect(self._sync_core_epscu)
-        concrete_form.addRow("Confined Core \u03b5_cu (OpenSees)", self.combo_core_epscu)
-        concrete_form.addRow("Confined Core \u03b5_cu Value", self.edit_core_epscu)
+        concrete_form.addRow("Confined Core Strain Limit (OpenSees)", self.combo_core_epscu)
+        self.core_user_strain_label = QLabel("Confined core user strain")
+        concrete_form.addRow(self.core_user_strain_label, self.edit_core_epscu)
         _tip = ("OpenSees engine only. Ultimate compressive strain of the CONFINED CORE concrete. "
-                "'Mander (energy balance)' keeps the computed value; 'User value' overrides it "
+                "'Automatic from confinement model' keeps the computed value; 'User value' overrides it "
                 "(negative = compression). Cover concrete is not affected.")
         self.combo_core_epscu.setToolTip(_tip); self.edit_core_epscu.setToolTip(_tip)
         self.os_conc_panel = OsModelPanel("concrete")
         self.os_conc_panel.model_changed.connect(self._sync_core_epscu)
+        self.os_conc_panel.parameters_changed.connect(self._sync_core_epscu)
+        self.core_endpoint_note = QLabel()
+        self.core_endpoint_note.setWordWrap(True)
+        concrete_form.addRow(self.core_endpoint_note)
+        self.confinement_details = DetailsPanel("Confinement details")
+        self.lbl_confinement_compatibility = self.confinement_details.label
+        concrete_form.addRow(self.confinement_details)
         self.os_conc_panel.preview_requested.connect(self._preview_opensees)
-        concrete_form.addRow("OpenSees Concrete Model", self.os_conc_panel)
+        concrete_form.addRow("Concrete response", self.os_conc_panel)
         self.param_input_stack.addWidget(concrete_w)
         
         rebar_w = QWidget()
@@ -1871,6 +2247,7 @@ class NonlinearMaterialDialog(QDialog):
         rebar_form.addRow("Strain At Onset of Strain Hardening", self.edit_rebar_eps_sh)
         rebar_form.addRow("Ultimate Strain Capacity", self.edit_rebar_eps_su)
         self.os_rebar_panel = OsModelPanel("steel")
+        self.os_rebar_panel.set_material_context(self.fu_si)
         self.os_rebar_panel.preview_requested.connect(self._preview_opensees)
         rebar_form.addRow("OpenSees Steel Model", self.os_rebar_panel)
         self.param_input_stack.addWidget(rebar_w)
@@ -1885,6 +2262,7 @@ class NonlinearMaterialDialog(QDialog):
         steel_form.addRow("Strain At Maximum Stress", self.edit_steel_eps_su)
         steel_form.addRow("Strain At Rupture", self.edit_steel_eps_rupture)
         self.os_steel_panel = OsModelPanel("steel")
+        self.os_steel_panel.set_material_context(self.fu_si)
         self.os_steel_panel.preview_requested.connect(self._preview_opensees)
         steel_form.addRow("OpenSees Steel Model", self.os_steel_panel)
         self.param_input_stack.addWidget(steel_w)
@@ -1988,18 +2366,59 @@ class NonlinearMaterialDialog(QDialog):
     def _sync_core_epscu(self, *_):
         opensees = is_opensees(self.model)
         is_conc = self.material_type not in ("Rebar", "Steel")
+        self.combo_parametric_model.setVisible(not (opensees and is_conc))
+        self.dp_group.setVisible(not opensees)
+        self.combo_os_confinement.setVisible(opensees and is_conc)
+        self.confinement_form.labelForField(self.combo_os_confinement).setVisible(opensees and is_conc)
+        self.combo_os_confinement.setEnabled(opensees and is_conc)
+        selected = self.combo_os_confinement.currentData() or "Mander"
+        self.btn_convert_to_user_defined.setEnabled(not opensees)
+        self.btn_convert_to_user_defined.setVisible(not opensees)
+        self.radio_user_defined.setVisible(not opensees)
+        endpoint = ("Mander: automatic uses the energy-balance endpoint. " if selected == "Mander" else
+                    _OS_CONFINEMENT_LABELS[selected] + ": automatic uses its calculated endpoint. "
+                    "Concrete01/02 use the strain at 20% residual strength; "
+                    "Concrete04 uses its cutoff strain. ")
+        tip = ("OpenSees confined core only. " + endpoint +
+               "User value overrides the corresponding core endpoint (negative = compression). "
+               "Explicit Concrete01/02 epsU parameters take precedence.")
+        self.combo_core_epscu.setToolTip(tip)
+        self.edit_core_epscu.setToolTip(tip)
         self.combo_core_epscu.setEnabled(opensees and is_conc)
         self.edit_core_epscu.setEnabled(opensees and is_conc and self.combo_core_epscu.currentIndex() == 1)
         for _p in (self.os_conc_panel, self.os_rebar_panel, self.os_steel_panel):
             _p.set_os_enabled(opensees)
                                                                                                               
         self.btn_show_plot.setEnabled(not opensees)
+        self.btn_show_plot.setVisible(not opensees)
         self.btn_show_plot.setToolTip("Native solver only. With the OpenSees engine use \"Preview OpenSees response...\" "
                                       "in the OpenSees model section, which runs the real material." if opensees else "")
                                                                                   
         _uses_ecu = self.os_conc_panel.current_model() in ("Concrete04", "Concrete01", "Concrete02")                                           
+        if hasattr(self, "lbl_confinement_compatibility"):
+            self.confinement_details.setVisible(opensees and is_conc)
+        if not _uses_ecu:
+            tip = ("This material does not consume the core strain limit. Its own envelope controls the tail; "
+                   "the calculated endpoint remains available as damage-event metadata.")
+            self.combo_core_epscu.setToolTip(tip)
+            self.edit_core_epscu.setToolTip(tip)
+        self.confinement_details.setText(compatibility_note(selected, self.os_conc_panel.current_model()) + "\n" + tip)
         self.combo_core_epscu.setEnabled(opensees and is_conc and _uses_ecu)
         self.edit_core_epscu.setEnabled(opensees and is_conc and _uses_ecu and self.combo_core_epscu.currentIndex() == 1)
+        show_user_strain = opensees and is_conc and _uses_ecu and self.combo_core_epscu.currentIndex() == 1
+        self.edit_core_epscu.setVisible(show_user_strain)
+        self.core_user_strain_label.setVisible(show_user_strain)
+        law, overrides, _ = self.os_conc_panel.get_state()
+        if not _uses_ecu:
+            endpoint_note = "Core endpoint follows the selected response model."
+        elif law in ("Concrete01", "Concrete02") and "epsU" in overrides:
+            endpoint_note = f"Core endpoint: epsU = {overrides['epsU']:.6g} (parameter override)."
+        elif self.combo_core_epscu.currentIndex() == 1:
+            endpoint_note = "Core endpoint uses the user strain below."
+        else:
+            endpoint_note = "Core endpoint: automatic from the confinement model."
+        self.core_endpoint_note.setText(endpoint_note)
+        self.core_endpoint_note.setVisible(opensees and is_conc)
 
     def _apply_opensees_restrictions(self):
         """Grey out combo items / radio buttons OpenSees can't back, per
@@ -2074,6 +2493,10 @@ class NonlinearMaterialDialog(QDialog):
                                           getattr(d, "os_params", None), getattr(d, "os_rupture", False))
         else:
             idx = self.combo_parametric_model.findText(getattr(d, "parametric_model", "Mander (Exact)"))
+            selection = self.combo_os_confinement.findData(getattr(d, "os_confinement_model", "Mander"))
+            self.combo_os_confinement.blockSignals(True)
+            self.combo_os_confinement.setCurrentIndex(selection if selection >= 0 else 0)
+            self.combo_os_confinement.blockSignals(False)
             self.edit_eps_c0.setText(_fmt4(d.eps_c0))
             self.edit_eps_cu.setText(_fmt4(d.eps_cu))
             self.combo_core_epscu.setCurrentIndex(1 if getattr(d, "core_eps_cu_mode", "Mander") == "User" else 0)
@@ -2121,6 +2544,7 @@ class NonlinearMaterialDialog(QDialog):
             d.os_steel_model, d.os_params, d.os_rupture = self.os_steel_panel.get_state()
         else:
             d.parametric_model = self.combo_parametric_model.currentText()
+            d.os_confinement_model = self.combo_os_confinement.currentData() or "Mander"
             d.eps_c0 = f(self.edit_eps_c0, 2.0e-3)
             d.eps_cu = f(self.edit_eps_cu, 5.0e-3)
             d.core_eps_cu_mode = "User" if self.combo_core_epscu.currentIndex() == 1 else "Mander"
@@ -2137,16 +2561,11 @@ class NonlinearMaterialDialog(QDialog):
 
     def _preview_opensees(self):
         """Cyclic strain history on this one material in OpenSees -> stress-strain plot."""
-        try:
-            import openseespy.opensees              
-        except Exception:
-            QMessageBox.warning(self, "OpenSees not available", "openseespy is not installed in this environment.")
-            return
         from core.opensees_port import os_materials as osm
         from core.opensees_port import os_nonlinear as osn
-        self._pull_common_fields()
-        d = self.nl_data
         try:
+            self._pull_common_fields()
+            d = self.nl_data
             if self.material_type in ("Rebar", "Steel"):
                 mat = {"name": "preview", "type": "rebar" if self.material_type == "Rebar" else "steel",
                        "fy": self.fc_si, "fu": self.fu_si, "E": self.e_si}
@@ -2162,22 +2581,25 @@ class NonlinearMaterialDialog(QDialog):
                 return
             strains = osm.strain_history(peaks)
 
-            def _emit(ops, tag):
-                if rupture:                                                                                        
-                    osm.emit_material(ops, kind, name, tag + 10, ctx, user, True, next_tag=lambda: tag)
-                else:
-                    osm.emit_material(ops, kind, name, tag, ctx, user)
-            es, ss, ok = osm.run_uniaxial(_emit, strains)
+            [(es, ss, ok)] = run_material_preview(
+                kind, name, ctx, user, [strains], rupture=rupture, parent=self)
         except Exception as ex:
-            QMessageBox.warning(self, "OpenSees preview failed", str(ex))
+            box = QMessageBox(QMessageBox.Icon.Warning, "OpenSees preview failed", str(ex), parent=self)
+            if isinstance(ex, MaterialPreviewError) and ex.details:
+                box.setDetailedText(ex.details)
+            box.exec()
             return
-        pts = [(e, s_ * self.stress_scale) for e, s_ in zip(es, ss)]
-        dlg = StressStrainPlotDialog(f"{name} (OpenSees, cyclic)", self.material_type, lambda: (pts, None),
-                                     model=self.model, fc_si=self.fc_si, stress_unit=getattr(self, "stress_unit", ""),
-                                     stress_scale=self.stress_scale, parent=self)
-        if not ok:
-            dlg.setWindowTitle("Material Stress-Strain Curve Plot  (analysis stopped early: no convergence)")
-        dlg.exec()
+        try:
+            pts = [(e, s_ * self.stress_scale) for e, s_ in zip(es, ss)]
+            preview_name = f"{name} -> ElasticPP (fu unreported)" if ctx.get("fu_missing") else name
+            dlg = StressStrainPlotDialog(f"{preview_name} (OpenSees, cyclic)", self.material_type, lambda: (pts, None),
+                                         model=self.model, fc_si=self.fc_si, stress_unit=getattr(self, "stress_unit", ""),
+                                         stress_scale=self.stress_scale, parent=self)
+            if not ok:
+                dlg.setWindowTitle("Material Stress-Strain Curve Plot  (analysis stopped early: no convergence)")
+            dlg.exec()
+        except (ValueError, OverflowError) as ex:
+            QMessageBox.warning(self, "OpenSees preview failed", str(ex))
 
     def _show_parametric_plot(self):
         self._pull_common_fields()
@@ -2219,7 +2641,7 @@ class NonlinearMaterialDialog(QDialog):
                 pts_si, result = generate_mander_curve(
                     self.fc_si, eps_c0, eps_cu, slope, self.e_si, mander=self.nl_data.mander,
                     area_lookup=_rebar_area_lookup(self.model),
-                    model_choice=model_choice
+                    model_choice=model_choice, effective_legs=is_opensees(self.model)
                 )
                 pts_display = [(s, f_ * self.stress_scale) for (s, f_) in pts_si]
                 ratio = result.get("fcc_ratio", 1.0)
@@ -2295,11 +2717,12 @@ class NonlinearMaterialDialog(QDialog):
             eps_cu = f(self.edit_eps_cu, 5.0e-3)
             pts_si, _result = generate_mander_curve(
                 self.fc_si, eps_c0, eps_cu, slope, self.e_si, mander=self.nl_data.mander,
-                n=n_inter, area_lookup=_rebar_area_lookup(self.model), model_choice=model_choice
+                n=n_inter, area_lookup=_rebar_area_lookup(self.model), model_choice=model_choice,
+                effective_legs=is_opensees(self.model),
             )
             control_pts_si, _cp_result = get_control_points(
                 self.fc_si, eps_c0, eps_cu, slope, self.e_si, mander=self.nl_data.mander,
-                area_lookup=_rebar_area_lookup(self.model),
+                area_lookup=_rebar_area_lookup(self.model), effective_legs=is_opensees(self.model),
             )
             pts_display = [[s, f_ * self.stress_scale, ""] for (s, f_) in pts_si]
 
@@ -2374,10 +2797,12 @@ class NonlinearMaterialDialog(QDialog):
         return unconfined_user_table(
             self.fc_si, f(self.edit_eps_c0, 2.0e-3), f(self.edit_eps_cu, 5.0e-3),
             self.e_si, mander=self.nl_data.mander,
-            area_lookup=_rebar_area_lookup(self.model),
+            area_lookup=_rebar_area_lookup(self.model), effective_legs=is_opensees(self.model),
         )
 
     def _convert_to_user_defined(self):
+        if is_opensees(self.model):
+            return
         self._pull_common_fields()
         self._short_table_count = None
 

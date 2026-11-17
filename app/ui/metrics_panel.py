@@ -20,16 +20,29 @@ import numpy as np
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont, QKeySequence
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QFileDialog, QHBoxLayout, QHeaderView,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView,
     QLabel, QPushButton, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from core import metrics as M
+from app.ui.details_panel import DetailsPanel
 
 DASH = "\u2014"
 XI = "\u03be"
 DELTA = "\u0394"
 MINUS = "\u2212"
+
+def material_limit_status(validity):
+    """Describe the recorded strain check without claiming complete model validity."""
+    from core.fiber_validity import loaded_validity
+    value = loaded_validity(validity)
+    first = value.get("first_exceedance")
+    if first:
+        prefix = "Material strain limit" if value["available"] else "Known material strain limit"
+        return f"{prefix} reached at step {first['step']}"
+    if not value["available"]:
+        return "Material strain limits: unavailable"
+    return "Material strain limits: none reached in recorded states"
 
 def _fmt(v, nd=4):
     if v is None:
@@ -111,6 +124,7 @@ class MetricsPanel(QWidget):
         self._y_unit = ""
         self._pname = "Analysis"
         self._notes = []
+        self._validity_export_text = ""
         self.setMinimumWidth(480)
 
         lay = QVBoxLayout(self)
@@ -120,6 +134,14 @@ class MetricsPanel(QWidget):
         f.setBold(True)
         title.setFont(f)
         lay.addWidget(title)
+        self.lbl_validity = QLabel()
+        self.lbl_validity.setWordWrap(True)
+        self.lbl_validity.hide()
+        lay.addWidget(self.lbl_validity)
+        self.chk_valid_range = QCheckBox("Metrics before first strain limit")
+        self.chk_valid_range.setChecked(False)
+        self.chk_valid_range.hide()
+        lay.addWidget(self.chk_valid_range)
 
         row = QHBoxLayout()
         self.lbl_cmp = QLabel("Compare with")
@@ -136,10 +158,16 @@ class MetricsPanel(QWidget):
         self.tabs.addTab(self.tbl_cyc, "Per Cycle")
         lay.addWidget(self.tabs, 1)
 
-        self.lbl_note = QLabel("")
-        self.lbl_note.setWordWrap(True)
+        self.lbl_metric_status = QLabel()
+        self.lbl_metric_status.setWordWrap(True)
+        self.lbl_metric_status.hide()
+        lay.addWidget(self.lbl_metric_status)
+        self.details_panel = DetailsPanel("Metric details")
+        self.btn_details = self.details_panel.button
+        self.lbl_note = self.details_panel.label
         self.lbl_note.setStyleSheet("color: gray;")
-        lay.addWidget(self.lbl_note)
+        self.details_panel.hide()
+        lay.addWidget(self.details_panel)
 
         btns = QHBoxLayout()
         self.btn_export = QPushButton("Export Metrics to CSV...")
@@ -170,7 +198,16 @@ class MetricsPanel(QWidget):
     def _message(self, text):
         self.tbl_sum.fill([""], [])
         self.tbl_cyc.fill([""], [])
+        self.tabs.setTabVisible(1, False)
+        self.lbl_metric_status.setText(text)
+        self.lbl_metric_status.show()
+        self.set_notes(text)
+
+    def set_notes(self, text):
+        """Keep calculation qualifications accessible and available to CSV export."""
         self.lbl_note.setText(text)
+        self.details_panel.setVisible(bool(text))
+        self.lbl_note.setVisible(bool(text) and self.btn_details.isChecked())
 
     def _rebuild(self, *_):
         if self._primary is None:
@@ -229,6 +266,15 @@ class MetricsPanel(QWidget):
                              self._last_of_largest_level(t_ref) if ref else None, nd=3))
         head = ["", self._pname] if ref is None else ["", self._pname, ref[0], f"{DELTA} %"]
         self.tbl_sum.fill(head, rows)
+        cyclic = s_an["n_cycles"] >= 2 and (ref is None or sr["n_cycles"] >= 2)
+        # Keep the full computed tables for export; only the presentation changes.
+        for row in range(6, self.tbl_sum.rowCount()):
+            self.tbl_sum.setRowHidden(row, not cyclic)
+        self.tabs.setTabVisible(1, cyclic)
+        if not cyclic:
+            self.tabs.setCurrentIndex(0)
+        self.lbl_metric_status.setText("Cyclic metrics require at least two zero-crossing cycles.")
+        self.lbl_metric_status.setVisible(not cyclic)
 
         if ref is None:
             h = ["Cycle", "Level", f"x+ ({lu})", f"x{MINUS} ({lu})", f"F+ peak ({fu})", f"F{MINUS} peak ({fu})",
@@ -262,7 +308,7 @@ class MetricsPanel(QWidget):
                          f"level and cycle number within the level.")
             if s_an["n_cycles"] != sr["n_cycles"]:
                 notes.append(f"Cycle count differs: analysis {s_an['n_cycles']}, reference {sr['n_cycles']}.")
-        self.lbl_note.setText("\n".join(notes))
+        self.set_notes("\n".join(notes))
 
     @staticmethod
     def _last_of_largest_level(rows):
@@ -270,6 +316,19 @@ class MetricsPanel(QWidget):
             return None
         lvl = max(rows, key=lambda r: r.x_pos - r.x_neg).level
         return [r for r in rows if r.level == lvl][-1].strength_ratio
+
+    def set_validity(self, validity):
+        """Display frozen result limits; owners provide already-filtered arrays."""
+        from core.fiber_validity import loaded_validity, validity_text
+        value = loaded_validity(validity)
+        self._validity_export_text = validity_text(value)
+        self.lbl_validity.setText(material_limit_status(value))
+        self.lbl_validity.setToolTip(value.get("reason") or self._validity_export_text)
+        self.lbl_validity.show()
+        self.chk_valid_range.show()
+        usable = value["available"] and value.get("valid_up_to_step") is not None
+        self.chk_valid_range.setEnabled(usable)
+        self.chk_valid_range.setToolTip("" if usable else self.lbl_validity.toolTip())
 
     def _on_export(self):
         path, _ = QFileDialog.getSaveFileName(self, "Export Curve Metrics", "curve_metrics.csv",
@@ -286,6 +345,8 @@ class MetricsPanel(QWidget):
                 w.writerow([])
                 w.writerow(head)
                 w.writerows(body)
+            if not self.lbl_validity.isHidden():
+                w.writerow([self._validity_export_text])
             if self.lbl_note.text():
                 w.writerow([])
                 for line in self.lbl_note.text().splitlines():

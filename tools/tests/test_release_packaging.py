@@ -77,6 +77,7 @@ class PackagingSafetyTests(unittest.TestCase):
             "core/opensees_port/OS_OP.py",
             "core/opensees_port/os_nonlinear.py",
             "core/opensees_port/os_materials.py",
+            "core/opensees_port/os_confinement.py",
             "core/opensees_port/python_export_runner.py",
             "core/solver/linear_static/result_writer.py",
             "core/solver/linear_static/error_definitions.py",
@@ -84,6 +85,7 @@ class PackagingSafetyTests(unittest.TestCase):
             "core/solver/modal/mass_assembler.py",
             "core/properties.py",
             "core/mander_model.py",
+            "core/reinforcement_geometry.py",
             "core/compact_json.py",
             "core/units.py",
         }.issubset(source_paths))

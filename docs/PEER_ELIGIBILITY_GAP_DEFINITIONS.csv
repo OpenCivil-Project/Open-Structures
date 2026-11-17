@@ -1,0 +1,37 @@
+﻿gap_id,title,inventory_sections,trigger,any_route_resolution
+I01,Ordinary OS longitudinal-fu adapter,"2,4,9",Corner/ring fu absent/zero or not greater than fy.,Native Simple can use measured fy without inventing fu.
+I02,Noncircular gross/core shape mapping,"5,9",Spiral gross section Square or Octagonal.,Manual native fibers exist; actual polygon/core/ring remains D04.
+I03,Full tie topology/form mapping,"3,9","I/RI/RD/RU/RJ/RIJ/UJ, spiraled ties, irregular cross-ties or welded grid.",Closed custom paths possible with actual detail; open U/J remains P01.
+I04,Fractional effective shear-leg mapping,"3,4,9",Shear-leg count not integer.,Actual hoop paths avoid rounding equivalent counts; source detail needed.
+I05,Mixed longitudinal diameters,"4,9",Actual intermediate bars and different diameter.,Native custom fiber areas preserve both.
+I06,Mixed longitudinal steel,"4,9",Actual intermediate bars and different fy or fu.,Native custom materials preserve both.
+I07,Nonuniform/additional bar coordinates,"4,9","Perimeter mismatch, nonuniform spacing, bundles or explicitly uncovered bars.",Native coordinates possible; incomplete coordinates remain D06.
+I08,Unequal directional covers,"4,9",Different rectangular directional clear covers.,Native custom rectangle preserves both.
+I09,Hoop-set count import,"4,9",Positive close-region Hoop Sets.,Manual geometry/sections; no count-to-region-length inference.
+I10,Regional transverse reinforcement import,"4,9",Wide count/pitch positive or comment states finite confinement extent.,Manual section/member segmentation when region detail is supplied.
+I11,Reported transverse-ratio import,"3,9",Positive reported transverse reinforcement ratio.,Manual reconcile ratio/conventions; raw ratio is not substituted.
+I12,Physical configuration/assembly mapping,"7,9",Non-Cantilever config or explicit flexible/joint/pier-cap/PSC detail.,Manual frames/restraints exist; compliance/geometry remains D07/D10/D11.
+I13,P-D/ram arm apparatus mapping,"7,9",Nonstandard P-D or nonzero L-Top/L-Bottom.,Manual apparatus mapping with actual force/geometry detail.
+I14,Measured-versus-inflection length mapping,"7,9",L-Measured differs from L-Inflection.,Manual monitor/member geometry can distinguish lengths.
+I15,Explicit no-transverse-steel adapter,"3,5,9",Comment explicitly no spiral reinforcement.,Manual unconfined concrete/actual bars; no nonexistent fyh requested.
+I16,Source damage-marker import,"8,9",Any source damage observation positive.,Manual source annotation; source markers are separate from computed events.
+I17,Explicit circular-hoop form import,"5,9",Comment explicitly individual circular hoops.,Existing Hoop selector/native form override.
+I18,General specimen metadata persistence,9,All416: ordinary save/load drops general peer_validation.,External metadata/manual record; universal archival gap.
+D01,Unavailable/incomplete chronological FD source,"9,10",Unavailable235/236 or audited incomplete165/169/170/171/410.,Actual complete measured history required for validation.
+D02,Missing required measured steel/input,"2,9",Nonpositive active longitudinal/transverse fy or absent active intermediate fy.,Measured input required; no-spiral transverse zeros are N/A.
+D03,Explicitly uncertain measured input,9,Comment questions test-day fc or states unknown/unmeasured/assumed input.,Resolve measurement provenance; a number alone is insufficient.
+D04,Actual polygon/core/ring detail,"5,9",Noncircular Spiral gross shape.,Native custom available; inscribed D alone does not specify actual geometry.
+D05,Actual closed-tie paths/support details,"3,4,9",I/RI/RD or irregular/spiraled/grid geometry.,"Need every closed path/support, then existing MKP/SR can be assessed."
+D06,Unresolved additional bar coordinates,"4,9",Perimeter mismatch or two-layer bundles.,Obtain exact additional/bundle positions for custom fibers.
+D07,Flexible support/assembly compliance detail,"7,9",Flexible base/support or possible joint rotation.,Need compliance; existing manual springs/restraints remain available.
+D08,Unidentified force convention/ram details,"7,9","Nonstandard P-D at nonzero P, or blank/Not defined P-D at any P.","Need source/test-specific convention/actuator mapping, not generic P-Delta."
+D09,Changed axial schedule/stage detail,"7,9,10",Reduced P278/296/297 or varying P388.,Need actual load values/history/stage boundaries.
+D10,Pier-cap/eccentric load geometry,"7,9",Pier-cap comments/hammerhead configuration.,Need offsets/assembly stiffness/load application.
+D11,PSC pile/connection source mapping,"5,7,9",PSC pile-wharf connection comments.,Need tendon/prestress/joint/section detail; no PSC law inferred.
+P01,Open U/J anchorage mechanics,"3,4",RU/RJ/RIJ/UJ.,Absent full open-bar anchorage/confinement mechanics.
+P02,Splice/splitting/pullout mechanics,"4,8",Positive splice length or splice/splitting-bond comment.,"Bond_SP01 is strain penetration, not splice splitting/pullout."
+P03,Hoop fracture/evolving confinement loss,"4,8",Positive source Spiral Fracture displacement.,No transverse failure state/confinement update.
+P04,Coupled flexure-shear degradation,8,Failure Type Flexure-Shear.,Independent series spring is not damage-coupled shear-flexure.
+P05,Nonstandard/circular nonlinear shear route,8,Spiral record Failure Type Shear.,Current shear derivation rectangular; native arbitrary fibers have elastic shear.
+P06,Independent synchronized axial history,7,Comment axial load varies.,No independent synchronized P/displacement static controller.
+P07,One route with required geometry and shear,"4,8",Rectangular shear-related failure with native-only geometry/fy-only route.,Native custom fibers cannot acquire ordinary OS nonlinear shear by mixing routes.

@@ -174,6 +174,15 @@ def build_fiber_cells(fibers, kinds):
     for index, (point, area) in enumerate(zip(points, areas)):
         if index < len(kinds) and kinds[index] == "Rebar":
             cells[index] = _circle(point, float(area))
+        elif "polygon" in fibers[index]:
+            try:
+                polygon = np.asarray(fibers[index]["polygon"], dtype=float)
+                if polygon.ndim == 2 and polygon.shape[1] == 2 and len(polygon) >= 3 and np.all(np.isfinite(polygon)):
+                    cells[index] = np.column_stack((-polygon[:,0], polygon[:,1]))
+                else:
+                    indices.append(index)
+            except (TypeError, ValueError):
+                indices.append(index)
         else:
             indices.append(index)
     if (not _annular_cells(points, areas, indices, cells, tol)

@@ -1,8 +1,9 @@
 import json
+import copy
 from core.compact_json import write_json
 from core.mesh import Node, FrameElement, TendonObject
 from core.properties import (Material, RectangularSection, ISection, GeneralSection,
-                             CircularSection, PipeSection, TubeSection, TrapezoidalSection,
+                             CircularSection, OctagonalSection, PipeSection, TubeSection, TrapezoidalSection,
                              ArbitrarySection, ShellSection, PlaneSection, AsolidSection, AreaSection, TendonSection,
                              ReinforcementData, NonlinearMaterialData, MaterialDamping, HingeProperty)
 from core.grid import GridLines
@@ -595,6 +596,9 @@ class StructuralModel:
             "pushover_param_sets": list(getattr(self, 'pushover_param_sets', [])),
             "reference_curves": list(getattr(self, 'reference_curves', []))
         }
+        # Opaque specimen provenance: persist without interpreting analysis inputs.
+        if hasattr(self, "peer_validation"):
+            data["peer_validation"] = copy.deepcopy(self.peer_validation)
 
         _p(f"Saving {len(self.load_cases)} load case(s)...")
         for lc in self.load_cases.values():
@@ -702,6 +706,8 @@ class StructuralModel:
                 sec_data.update({"type": "i_section", "h": sec.h, "w_top": sec.w_top, "t_top": sec.t_top, "w_bot": sec.w_bot, "t_bot": sec.t_bot, "t_web": sec.t_web})
             elif isinstance(sec, CircularSection):
                 sec_data.update({"type": "circular", "d": sec.d})
+            elif isinstance(sec, OctagonalSection):
+                sec_data.update({"type": "octagonal", "d": sec.d})
             elif isinstance(sec, PipeSection):
                 sec_data.update({"type": "pipe", "d": sec.d, "t": sec.t})
             elif isinstance(sec, TubeSection):
@@ -1057,6 +1063,10 @@ class StructuralModel:
         _p("Reading file from disk...")
         with open(filepath, 'r') as f:
             data = json.load(f)
+        if "peer_validation" in data:
+            self.peer_validation = copy.deepcopy(data["peer_validation"])
+        elif hasattr(self, "peer_validation"):
+            del self.peer_validation
             
         _p("Clearing current model data...")
         self.nodes.clear(); self.elements.clear(); self.materials.clear()
@@ -1128,6 +1138,8 @@ class StructuralModel:
                 )
             elif s_data["type"] == "circular":
                 sec = CircularSection(s_data["name"], mat, s_data["d"])
+            elif s_data["type"] == "octagonal":
+                sec = OctagonalSection(s_data["name"], mat, s_data["d"], props=s_data.get("properties"))
             elif s_data["type"] == "pipe":
                 sec = PipeSection(s_data["name"], mat, s_data["d"], s_data["t"])
             elif s_data["type"] == "tube":
@@ -2142,41 +2154,50 @@ class StructuralModel:
         self._cleanup_orphan_node(n1_id)
         self._cleanup_orphan_node(n2_id)
 
-    def _cleanup_orphan_node(self, node_id):
+    def _can_cleanup_orphan_node(self, node_id, removed_element_ids=()):
         """
-        Deletes a node only if it is completely unused.
-        Also removes any Nodal Loads assigned to it.
+        Uses the existing orphan-cleanup rules without modifying the model.
         """
-        if node_id not in self.nodes: return
-        
-        for el in self.elements.values():
+        if node_id not in self.nodes: return False
+
+        for eid, el in self.elements.items():
+            if eid in removed_element_ids:
+                continue
             if el.node_i.id == node_id or el.node_j.id == node_id:
-                return               
+                return False
 
         for slab in self.slabs.values():
             for n in slab.nodes:
                 if n.id == node_id:
-                    return               
+                    return False
 
         for ae in self.area_elements.values():
             for n in ae.nodes:
                 if n.id == node_id:
-                    return
+                    return False
 
         for link in self.links.values():
             if node_id in link['nodes']:
-                return
+                return False
 
         if any(self.nodes[node_id].restraints):
-            return 
+            return False
+
+        return True
+
+    def _cleanup_orphan_node(self, node_id):
+        """Deletes a completely unused node and its assigned nodal loads."""
+        if not self._can_cleanup_orphan_node(node_id):
+            return
 
         self.loads = [
-            load for load in self.loads 
+            load for load in self.loads
             if not (hasattr(load, 'node_id') and load.node_id == node_id)
         ]
 
         del self.nodes[node_id]
         print(f"Garbage Collector: Removed orphaned Node {node_id} and its loads.")
+
 
     def assign_member_point_load(self, element_id, pattern_name, force, dist, is_relative, 
                                  coord_system, direction, load_type="Force", mode="replace"):

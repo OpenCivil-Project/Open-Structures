@@ -12,15 +12,358 @@ it is NOT user-editable here, since a rectangular/trapezoidal section
 always gets a rectangular perimeter bar pattern and a circular section
 always gets a circular one.
 """
+import json
+import math
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QLineEdit,
     QComboBox, QGroupBox, QRadioButton, QButtonGroup, QPushButton,
-    QStackedWidget, QMessageBox, QScrollArea, QFrame
+    QStackedWidget, QMessageBox, QScrollArea, QFrame, QPlainTextEdit,
+    QTableWidget, QTableWidgetItem, QHeaderView, QCheckBox, QWidget, QInputDialog
 )
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QGuiApplication
+from PyQt6.QtCore import Qt, QPointF
+from PyQt6.QtGui import QGuiApplication, QPainter, QPen, QColor
 from core.properties import ReinforcementData
+from core.mander_model import effective_leg_count, EFFECTIVE_LEGS_HELP
 from app.ui.theme import apply_dialog_style
+from app.ui.details_panel import DetailsPanel
+
+
+def parse_tie_paths(text, length_scale=1.0):
+    """Read optional closed hoop polygons, converting displayed lengths to SI."""
+    if not text.strip():
+        return []
+    try:
+        raw = json.loads(text)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Tie hoop paths must be valid JSON: a list of polygon point lists") from exc
+    if not isinstance(raw, list):
+        raise ValueError("Tie hoop paths must be a list of polygons")
+    paths = []
+    for index, polygon in enumerate(raw, 1):
+        if not isinstance(polygon, list) or len(polygon) < 3:
+            raise ValueError(f"Tie hoop path {index} needs at least three corners")
+        points = []
+        for point in polygon:
+            if not isinstance(point, (list, tuple)) or len(point) != 2:
+                raise ValueError(f"Tie hoop path {index} needs [x, y] coordinate pairs")
+            if any(isinstance(value, bool) or not isinstance(value, (int, float))
+                   or not math.isfinite(value) for value in point):
+                raise ValueError(f"Tie hoop path {index} coordinates must be finite numbers")
+            points.append([float(point[0]) / length_scale, float(point[1]) / length_scale])
+        if len({tuple(point) for point in points}) < 3:
+            raise ValueError(f"Tie hoop path {index} needs at least three distinct corners")
+        paths.append(points)
+    return paths
+
+
+def format_tie_paths(paths, length_scale=1.0):
+    if not paths:
+        return ""
+    display = [[[float(x) * length_scale, float(y) * length_scale] for x, y in path]
+               for path in paths]
+    return json.dumps(display, separators=(", ", ": "))
+
+
+def parse_tie_supported(text, count=0):
+    """Displayed bar numbers are one-based; stored station indices are zero-based."""
+    if not text.strip():
+        return []
+    try:
+        numbers = [int(token.strip()) for token in text.split(",")]
+    except ValueError as exc:
+        raise ValueError("Supported bar numbers must be comma-separated whole numbers") from exc
+    if any(number < 1 or (count > 0 and number > count) for number in numbers):
+        raise ValueError("Supported bar numbers must be between 1 and the face bar count")
+    if len(set(numbers)) != len(numbers):
+        raise ValueError("Supported bar numbers must not repeat")
+    if count > 0 and (1 not in numbers or count not in numbers):
+        raise ValueError("Supported bar numbers must include both corner bars (1 and the face bar count)")
+    return sorted(number - 1 for number in numbers)
+
+
+def format_tie_supported(indices):
+    return ", ".join(str(int(index) + 1) for index in indices)
+
+
+class TieHoopPlot(QWidget):
+    """Small coordinate preview of the hoop centerline polygons being edited."""
+    COLORS = ("#2979ff", "#f57c00", "#00897b", "#8e24aa")
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.paths = []
+        self.core_dims = None
+        self.setMinimumHeight(180)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.fillRect(self.rect(), QColor("#ffffff"))
+        dims = self.core_dims or (0, 0)
+        max_x = max([dims[0], 1e-9] + [x for path in self.paths for x, _ in path])
+        max_y = max([dims[1], 1e-9] + [y for path in self.paths for _, y in path])
+        scale = min((self.width() - 70) / max_x, (self.height() - 40) / max_y)
+        origin_x, origin_y = 35, self.height() - 22
+
+        def point(x, y):
+            return QPointF(origin_x + x * scale, origin_y - y * scale)
+
+        if self.core_dims:
+            painter.setPen(QPen(QColor("#b0b0b0"), 1, Qt.PenStyle.DashLine))
+            corners = [(0,0),(dims[0],0),(dims[0],dims[1]),(0,dims[1]),(0,0)]
+            for left, right in zip(corners, corners[1:]):
+                painter.drawLine(point(*left), point(*right))
+        for number, path in enumerate(self.paths):
+            if len(path) < 2:
+                continue
+            painter.setPen(QPen(QColor(self.COLORS[number % len(self.COLORS)]), 2))
+            for left, right in zip(path, path[1:] + path[:1]):
+                painter.drawLine(point(*left), point(*right))
+            painter.drawText(point(*path[0]) + QPointF(4, -4), str(number + 1))
+        painter.setPen(QColor("#333333"))
+        painter.drawText(4, self.height() - 5, "0")
+        painter.drawText(self.width() - 20, self.height() - 5, "X")
+        painter.drawText(4, 15, "Y")
+
+
+class TieHoopGeometryDialog(QDialog):
+    """Edit all actual hoop centerline points in a table with a drawn preview."""
+    def __init__(self, paths, core_dims=None, length_scale=1.0, length_unit="m", parent=None):
+        super().__init__(parent)
+        apply_dialog_style(self)
+        self.setWindowTitle("Tie Hoop Geometry")
+        self.resize(640, 620)
+        self.core_dims = core_dims
+        self.length_scale = length_scale
+        self.result_paths = None
+        root = QVBoxLayout(self)
+        note = QLabel("Enter each hoop's corners in order, measured from the core lower-left corner. "
+                      "Every hoop closes automatically. Include all actual hoops; templates are editable proposals.")
+        note.setWordWrap(True)
+        root.addWidget(note)
+        templates = QHBoxLayout()
+        self.outer_button = QPushButton("Add outer hoop")
+        self.overlap_button = QPushButton("Add two overlapping hoops...")
+        self.outer_button.clicked.connect(self._add_outer)
+        self.overlap_button.clicked.connect(self._add_overlapping)
+        for button in (self.outer_button, self.overlap_button):
+            button.setEnabled(bool(core_dims and min(core_dims) > 0))
+            templates.addWidget(button)
+        root.addLayout(templates)
+        self.plot = TieHoopPlot()
+        self.plot.core_dims = core_dims
+        root.addWidget(self.plot)
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["Hoop", f"X [{length_unit}]", f"Y [{length_unit}]"])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.itemChanged.connect(self._refresh)
+        root.addWidget(self.table, 1)
+        edit_buttons = QHBoxLayout()
+        add_vertex = QPushButton("Add corner")
+        remove = QPushButton("Remove selected corners")
+        add_vertex.clicked.connect(self._add_corner)
+        remove.clicked.connect(self._remove_rows)
+        edit_buttons.addWidget(add_vertex)
+        edit_buttons.addWidget(remove)
+        root.addLayout(edit_buttons)
+        self.status = QLabel("")
+        self.status.setWordWrap(True)
+        root.addWidget(self.status)
+        done = QHBoxLayout()
+        save = QPushButton("Apply geometry")
+        cancel = QPushButton("Cancel")
+        save.clicked.connect(self._apply)
+        cancel.clicked.connect(self.reject)
+        done.addWidget(save)
+        done.addWidget(cancel)
+        root.addLayout(done)
+        self._append_paths(paths)
+
+    def _append_paths(self, paths):
+        start = self._next_hoop_number()
+        self.table.blockSignals(True)
+        for number, path in enumerate(paths, start):
+            for x, y in path:
+                row = self.table.rowCount()
+                self.table.insertRow(row)
+                for column, value in enumerate((number, x * self.length_scale, y * self.length_scale)):
+                    text = str(value) if column == 0 else format(value, ".17g")
+                    self.table.setItem(row, column, QTableWidgetItem(text))
+        self.table.blockSignals(False)
+        self._refresh()
+
+    def _paths(self, require_complete=True):
+        groups = {}
+        for row in range(self.table.rowCount()):
+            values = [self.table.item(row, column).text() if self.table.item(row, column) else ""
+                      for column in range(3)]
+            try:
+                number = int(values[0])
+                x, y = float(values[1]) / self.length_scale, float(values[2]) / self.length_scale
+                if number < 1 or not math.isfinite(x) or not math.isfinite(y):
+                    raise ValueError
+                if x < 0 or y < 0:
+                    raise ValueError
+                if self.core_dims and (x > self.core_dims[0] + 1e-12 or y > self.core_dims[1] + 1e-12):
+                    raise ValueError
+            except ValueError as exc:
+                raise ValueError(f"Corner row {row + 1}: use a positive hoop number and finite coordinates inside the core") from exc
+            groups.setdefault(number, []).append([x, y])
+        paths = [groups[key] for key in sorted(groups)]
+        if require_complete:
+            return parse_tie_paths(format_tie_paths(paths))
+        return paths
+
+    def _refresh(self, *_):
+        try:
+            self.plot.paths = self._paths(require_complete=False)
+            self.status.setText("Hoops close automatically; colored numbers identify each hoop.")
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            self.plot.paths = []
+        self.plot.update()
+
+    def _add_outer(self):
+        bc, hc = self.core_dims
+        self._append_paths([[[0,0],[bc,0],[bc,hc],[0,hc]]])
+
+    def _add_overlapping(self):
+        overlap, accepted = QInputDialog.getDouble(self, "Overlapping hoops", "Overlap [% of core width]", 33.333, 1, 99, 2)
+        if accepted:
+            self.add_overlapping_template(overlap / 100)
+
+    def add_overlapping_template(self, fraction):
+        bc, hc = self.core_dims
+        half = bc * (1 + fraction) / 2
+        self._append_paths([[[0,0],[half,0],[half,hc],[0,hc]],
+                            [[bc-half,0],[bc,0],[bc,hc],[bc-half,hc]]])
+
+    def _add_corner(self):
+        row = self.table.currentRow()
+        selected = self.table.item(row, 0) if row >= 0 else None
+        hoop = selected.text() if selected else str(self._next_hoop_number())
+        index = self.table.rowCount()
+        self.table.insertRow(index)
+        for column, value in enumerate((hoop, "0", "0")):
+            self.table.setItem(index, column, QTableWidgetItem(value))
+
+    def _next_hoop_number(self):
+        numbers = []
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            if item is not None:
+                try:
+                    numbers.append(int(item.text()))
+                except ValueError:
+                    pass
+        return max(numbers, default=0) + 1
+
+    def _remove_rows(self):
+        for row in sorted({item.row() for item in self.table.selectedIndexes()}, reverse=True):
+            self.table.removeRow(row)
+        self._refresh()
+
+    def _apply(self):
+        try:
+            self.result_paths = self._paths()
+            if self.result_paths and self.core_dims:
+                from core.opensees_port.os_confinement import _path_ratios
+                _path_ratios(self.result_paths, *self.core_dims, 1.0, 1.0)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Tie Hoop Geometry", str(exc))
+            return
+        self.accept()
+
+
+class AdvancedTieGeometryDialog(QDialog):
+    """Transactional editor shared by preview geometry and section reinforcement."""
+    def __init__(self, paths, supported_x, supported_y, scale, core_dims, counts,
+                 calculator, length_scale=1.0, length_unit="m", parent=None, circular=False):
+        super().__init__(parent)
+        apply_dialog_style(self)
+        self.setWindowTitle("Advanced Tie Geometry")
+        self.resize(520, 380 if calculator == "SaatciogluRazvi" and not circular else 260)
+        self.core_dims, self.counts = core_dims, counts
+        self.length_scale, self.length_unit = length_scale, length_unit
+        self.result_data = None
+        root = QVBoxLayout(self)
+        self.note = QLabel(
+            "Mander uses layout and counts; ignores explicit hoop coordinates."
+            if calculator == "Mander" else
+            "Custom hoops describe confinement. Leave blank to use the section layout.")
+        self.note.setToolTip(
+            "Enter all physical closed hoops for interlocking ties. Blank paths use the rectangular "
+            "leg counts or automatic octagonal geometry. These inputs do not move longitudinal bars "
+            "or change the core mesh.")
+        self.note.setWordWrap(True)
+        if circular:
+            self.note.setText("Circular geometry comes from the section's hoop diameter and spacing.")
+        root.addWidget(self.note)
+        self.geometry_button = QPushButton("Edit hoop coordinates...")
+        self.geometry_button.clicked.connect(self._edit_paths)
+        root.addWidget(self.geometry_button)
+        self.paths_edit = QPlainTextEdit(format_tie_paths(paths, length_scale))
+        self.paths_edit.setMaximumHeight(130)
+        self.raw_toggle = QCheckBox("Show coordinate JSON")
+        self.raw_toggle.toggled.connect(self.paths_edit.setVisible)
+        root.addWidget(self.raw_toggle)
+        root.addWidget(self.paths_edit)
+        self.paths_edit.hide()
+        self.form = form = QFormLayout()
+        self.supported_x = QLineEdit(format_tie_supported(supported_x))
+        self.supported_y = QLineEdit(format_tie_supported(supported_y))
+        for edit in (self.supported_x, self.supported_y):
+            edit.setToolTip("One-based bar numbers separated by commas. Include both face corner bars. "
+                            "SR needs these for explicit hoops or nonuniform supports.")
+            edit.setEnabled(calculator == "SaatciogluRazvi" and not circular)
+        form.addRow("Supported bars on vertical face", self.supported_x)
+        form.addRow("Supported bars on horizontal face", self.supported_y)
+        for edit in (self.supported_x, self.supported_y):
+            form.setRowVisible(edit, calculator == "SaatciogluRazvi" and not circular)
+        self.scale_edit = QLineEdit(str(scale))
+        form.addRow("Transverse steel ratio scale", self.scale_edit)
+        self.scale_edit.setToolTip("Multiplier on the calculated transverse steel ratio. The default is 1.")
+        root.addLayout(form)
+        if calculator == "Mander" or circular:
+            for widget in (self.geometry_button, self.raw_toggle, self.paths_edit):
+                widget.setEnabled(False)
+                widget.hide()
+        done = QHBoxLayout()
+        apply = QPushButton("Apply")
+        cancel = QPushButton("Cancel")
+        apply.clicked.connect(self._apply)
+        cancel.clicked.connect(self.reject)
+        done.addWidget(apply)
+        done.addWidget(cancel)
+        root.addLayout(done)
+
+    def _edit_paths(self):
+        try:
+            paths = parse_tie_paths(self.paths_edit.toPlainText(), self.length_scale)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Tie Geometry", str(exc))
+            return
+        editor = TieHoopGeometryDialog(paths, self.core_dims, self.length_scale,
+                                       self.length_unit, self)
+        if editor.exec():
+            self.paths_edit.setPlainText(format_tie_paths(editor.result_paths, self.length_scale))
+
+    def _apply(self):
+        try:
+            paths = parse_tie_paths(self.paths_edit.toPlainText(), self.length_scale)
+            if paths and self.core_dims:
+                from core.opensees_port.os_confinement import _path_ratios
+                _path_ratios(paths, *self.core_dims, 1.0, 1.0)
+            sx = parse_tie_supported(self.supported_x.text(), self.counts[0])
+            sy = parse_tie_supported(self.supported_y.text(), self.counts[1])
+            scale = float(self.scale_edit.text())
+            if not math.isfinite(scale) or scale < 0:
+                raise ValueError("Transverse steel ratio scale must be finite and nonnegative")
+        except ValueError as exc:
+            QMessageBox.warning(self, "Tie Geometry", str(exc))
+            return
+        self.result_data = paths, sx, sy, scale
+        self.accept()
 
 def _rebar_materials(model):
     """Material names in the model whose mat_type is 'rebar'."""
@@ -29,14 +372,24 @@ def _rebar_materials(model):
     return names
 
 class ReinforcementDialog(QDialog):
-    def __init__(self, model, config: str, reinforcement: ReinforcementData | None = None, parent=None):
+    def __init__(self, model, config: str, reinforcement: ReinforcementData | None = None, parent=None,
+                 core_dims=None, confinement_model="Mander"):
         super().__init__(parent)
         apply_dialog_style(self)
         self.setWindowTitle("Reinforcement Data")
-        self.setFixedWidth(440)                                         
+        self.setMinimumWidth(620)
+        self.resize(760, 700)
 
         self.model = model
         self.config = config                                                                         
+        self.core_dims = core_dims
+        self.confinement_model = confinement_model
+        # Permit an unchanged legacy incomplete record to round-trip. New or
+        # edited OpenSees counts must still provide the required steel input.
+        self._original_leg_counts = {
+            "3dir": getattr(reinforcement, "num_ties_3dir", None),
+            "2dir": getattr(reinforcement, "num_ties_2dir", None),
+        }
         self.result_data: ReinforcementData | None = None
 
         if not getattr(self.model, "rebar_sizes", []):
@@ -50,17 +403,17 @@ class ReinforcementDialog(QDialog):
         root.setSpacing(10)
         root.setContentsMargins(14, 14, 14, 14)
 
-        mat_group = QGroupBox("Rebar Material")
+        mat_group = QGroupBox("Materials")
         mat_form = QFormLayout(mat_group)
         rebar_names = _rebar_materials(model)
 
         self.combo_long_mat = QComboBox()
         self.combo_long_mat.addItems(rebar_names)
-        mat_form.addRow("Longitudinal Bars:", self.combo_long_mat)
+        mat_form.addRow("Longitudinal bars", self.combo_long_mat)
 
         self.combo_tie_mat = QComboBox()
         self.combo_tie_mat.addItems(rebar_names)
-        mat_form.addRow("Confinement Bars (Ties):", self.combo_tie_mat)
+        mat_form.addRow("Ties / hoops", self.combo_tie_mat)
 
         if not rebar_names:
             note = QLabel("No Rebar-type materials defined yet — add one via\nDefine Materials before setting reinforcement.")
@@ -69,10 +422,12 @@ class ReinforcementDialog(QDialog):
 
         root.addWidget(mat_group)
 
-        type_group = QGroupBox("Design Type")
+        type_group = QGroupBox("Reinforcement type")
         type_layout = QHBoxLayout(type_group)
-        self.radio_column = QRadioButton("Column  (P-M2-M3 Design)")
-        self.radio_beam = QRadioButton("Beam  (M3 Design Only)")
+        self.radio_column = QRadioButton("Column")
+        self.radio_column.setToolTip("Column reinforcement for axial force and biaxial bending (P-M2-M3).")
+        self.radio_beam = QRadioButton("Beam")
+        self.radio_beam.setToolTip("Beam reinforcement for major-axis bending (M3).")
         self.radio_column.setChecked(True)
         self.design_type_grp = QButtonGroup(self)
         self.design_type_grp.addButton(self.radio_column)
@@ -89,6 +444,8 @@ class ReinforcementDialog(QDialog):
                                                                            
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("background: transparent;")
+        self.stack.setStyleSheet("background: transparent;")
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(self.stack)
@@ -114,14 +471,17 @@ class ReinforcementDialog(QDialog):
     def _build_column_page(self):
         page = QGroupBox()
         layout = QVBoxLayout(page)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(6)
 
-        conf_group = QGroupBox("Confinement Bars")
+        conf_group = QGroupBox("Transverse reinforcement")
         conf_layout = QHBoxLayout(conf_group)
         self.radio_ties = QRadioButton("Ties")
         self.radio_spiral = QRadioButton("Spiral")
         (self.radio_ties if self.config == "rectangular" else self.radio_spiral).setChecked(True)
         if self.config == "rectangular":
             self.radio_spiral.setEnabled(False)                                              
+            self.radio_spiral.hide()
         conf_bgrp = QButtonGroup(self)
         conf_bgrp.addButton(self.radio_ties)
         conf_bgrp.addButton(self.radio_spiral)
@@ -129,17 +489,26 @@ class ReinforcementDialog(QDialog):
         conf_layout.addWidget(self.radio_spiral)
         layout.addWidget(conf_group)
 
-        long_group = QGroupBox(f"Longitudinal Bars - {self.config.capitalize()} Configuration")
+        columns = QHBoxLayout()
+        bars_column = QVBoxLayout()
+        ties_column = QVBoxLayout()
+        columns.addLayout(bars_column, 1)
+        columns.addLayout(ties_column, 1)
+        layout.addLayout(columns)
+
+        long_group = QGroupBox("Longitudinal bars")
         long_form = QFormLayout(long_group)
+        long_form.setVerticalSpacing(6)
 
         self.col_cover = QLineEdit("0.04")
-        long_form.addRow("Clear Cover for Confinement Bars:", self.col_cover)
+        long_form.addRow("Clear cover [m]", self.col_cover)
+        self.col_cover.setToolTip("Distance to the outside face of the transverse reinforcement, in metres.")
 
         if self.config == "rectangular":
             self.col_n3 = QLineEdit("3")
-            long_form.addRow("Number of Longit Bars Along 3-dir Face:", self.col_n3)
+            long_form.addRow("Bars on 3-dir face", self.col_n3)
             self.col_n2 = QLineEdit("3")
-            long_form.addRow("Number of Longit Bars Along 2-dir Face:", self.col_n2)
+            long_form.addRow("Bars on 2-dir face", self.col_n2)
         else:
             self.col_ncirc = QLineEdit("8")
             long_form.addRow("Number of Longitudinal Bars:", self.col_ncirc)
@@ -147,50 +516,194 @@ class ReinforcementDialog(QDialog):
         self.col_bar_size = QComboBox()
         self.col_bar_size.addItems(self.rebar_ids)
         self.col_bar_size.setCurrentText("#9")
-        long_form.addRow("Longitudinal Bar Size:", self.col_bar_size)
+        long_form.addRow("Bar size", self.col_bar_size)
 
-        layout.addWidget(long_group)
+        bars_column.addWidget(long_group)
+        bars_column.addStretch()
 
-        tie_group = QGroupBox("Confinement Bars")
+        tie_group = QGroupBox("Ties / hoops")
         tie_form = QFormLayout(tie_group)
+        tie_form.setVerticalSpacing(6)
 
         self.col_tie_size = QComboBox()
         self.col_tie_size.addItems(self.rebar_ids)
         self.col_tie_size.setCurrentText("#4")
-        tie_form.addRow("Confinement Bar Size:", self.col_tie_size)
+        tie_form.addRow("Bar size", self.col_tie_size)
 
         self.col_tie_spacing = QLineEdit("0.15")
-        tie_form.addRow("Longitudinal Spacing of Confinement Bars:", self.col_tie_spacing)
+        tie_form.addRow("Spacing [m]", self.col_tie_spacing)
 
         if self.config == "rectangular":
             self.col_ties3 = QLineEdit("3")
-            tie_form.addRow("Number of Confinement Bars in 3-dir:", self.col_ties3)
+            self.lbl_col_ties3 = QLabel("Number of Confinement Bars in 3-dir:")
+            tie_form.addRow(self.lbl_col_ties3, self.col_ties3)
             self.col_ties2 = QLineEdit("3")
-            tie_form.addRow("Number of Confinement Bars in 2-dir:", self.col_ties2)
+            self.lbl_col_ties2 = QLabel("Number of Confinement Bars in 2-dir:")
+            tie_form.addRow(self.lbl_col_ties2, self.col_ties2)
 
-        layout.addWidget(tie_group)
+        ties_column.addWidget(tie_group)
 
-        self.os_group = QGroupBox("Tie Layout (OpenSees engine)")
+        self.os_group = QGroupBox("Tie layout")
         os_form = QFormLayout(self.os_group)
         self.col_tie_layout = QComboBox()
         self.col_tie_layout.addItem("Rectangular hoop + cross-ties", "rect")
         if self.config == "rectangular":
-            self.col_tie_layout.addItem("Rectangular + octagonal ties (RO)", "rect_octagonal")
-            self.col_tie_layout.addItem("Rectangular + interlocking ties (RI)", "rect_interlocking")
+            self.col_tie_layout.addItem("Rectangular + octagonal ties", "rect_octagonal")
+            self.col_tie_layout.addItem("Interlocking hoops", "rect_interlocking")
         os_form.addRow("Tie Layout:", self.col_tie_layout)
         self.col_rho_scale = QLineEdit("1.0")
-        os_form.addRow("Tie Ratio (rho_s) Scale Factor:", self.col_rho_scale)
-        os_note = QLabel("RO: enter the number of laterally supported bars per face in the\n"
-                         "tie-count fields above (arching); the steel ratio is computed from the\n"
-                         "hoop + inscribed octagon geometry. RI: enter the number of legs crossing a\n"
-                         "section cut (e.g. 4) in the tie-count fields. Scale multiplies rho_x, rho_y.")
-        os_note.setStyleSheet("color: gray; font-size: 10px; font-style: italic;")
-        os_form.addRow(os_note)
+        self.os_group.setToolTip("These are the section reinforcement inputs used by the OpenSees analysis.")
+        self.col_tie_paths = QPlainTextEdit()
+        self.col_tie_paths.setMaximumHeight(75)
+        self.col_tie_paths.setPlaceholderText("[[[0,0],[0.2,0],[0.2,0.3],[0,0.3]]]")
+        self.col_tie_paths.setToolTip(
+            "List all closed tie hoop centerline polygons as JSON [x,y] points in metres. "
+            "Coordinates start at the core lower-left corner. Each polygon closes automatically. "
+            "Example two overlapping hoops: [[[0,0],[0.2,0],[0.2,0.3],[0,0.3]], "
+            "[[0.1,0],[0.3,0],[0.3,0.3],[0.1,0.3]]]. Required for interlocking (RI).")
+        self.col_edit_geometry = QPushButton("Edit hoop geometry...")
+        self.col_edit_geometry.setToolTip(
+            "Explicit hoop paths and support stations apply to Modified Kent-Park and "
+            "Saatcioglu-Razvi. Mander uses the section tie layout and counts.")
+        self.col_edit_geometry.clicked.connect(self._edit_hoop_geometry)
+        self.col_advanced_geometry = QCheckBox("Advanced coordinate text")
+        path_label = QLabel("Hoop coordinates [m], JSON")
+        path_label.setWordWrap(True)
+        self.col_supported_x = QLineEdit()
+        self.col_supported_y = QLineEdit()
+        support_tip = ("One-based longitudinal bar numbers, e.g. 1, 3, 5; include both corner "
+                       "bars (1 and the face bar count). Required for Saatcioglu-Razvi interlocking "
+                       "ties; leave blank for automatic rectangular/octagonal support geometry.")
+        for edit in (self.col_supported_x, self.col_supported_y):
+            edit.setToolTip(support_tip)
+        supported_x_label = QLabel("Supported bars on vertical face:")
+        supported_y_label = QLabel("Supported bars on horizontal face:")
+        self.col_tie_paths.setVisible(False)
+        path_label.setVisible(False)
+        self.col_advanced_geometry.toggled.connect(self.col_tie_paths.setVisible)
+        self.col_advanced_geometry.toggled.connect(path_label.setVisible)
+        # Backing fields preserve loaded inputs; the transactional modal owns editing.
+        for widget in (self.col_rho_scale, self.col_tie_paths, self.col_edit_geometry,
+                       self.col_advanced_geometry, self.col_supported_x, self.col_supported_y,
+                       path_label, supported_x_label, supported_y_label):
+            widget.setParent(self.os_group)
+            widget.hide()
+        self.col_advanced_button = QPushButton("Advanced tie geometry...")
+        self.col_advanced_button.clicked.connect(self._open_advanced_tie_geometry)
+        os_form.addRow(self.col_advanced_button)
+        self.col_geometry_note = QLabel()
+        self.col_geometry_note.setWordWrap(True)
+        os_form.addRow(self.col_geometry_note)
+        self.col_geometry_details = DetailsPanel("Calculation details")
+        os_form.addRow(self.col_geometry_details)
+        self.col_tie_layout.setVisible(self.config == "rectangular")
+        os_form.labelForField(self.col_tie_layout).setVisible(self.config == "rectangular")
+        self.col_tie_layout.currentIndexChanged.connect(self._sync_tie_count_labels)
+        geometry_edits = [self.col_supported_x, self.col_supported_y]
+        if self.config == "rectangular":
+            geometry_edits.extend((self.col_ties3, self.col_ties2))
+        for edit in geometry_edits:
+            edit.textChanged.connect(self._sync_geometry_note)
+        self.col_tie_paths.textChanged.connect(self._sync_geometry_note)
+        self._sync_tie_count_labels()
+        self._sync_geometry_note()
         self.os_group.setVisible(getattr(self.model, "analysis_engine", "native") == "opensees")
-        layout.addWidget(self.os_group)
+        ties_column.addWidget(self.os_group)
+        ties_column.addStretch()
 
         layout.addStretch()
         return page
+
+    def _sync_tie_count_labels(self, *_):
+        if self.config != "rectangular":
+            return
+        if getattr(self.model, "analysis_engine", "native") != "opensees":
+            self.lbl_col_ties3.setText("Tie legs in 3-dir")
+            self.lbl_col_ties2.setText("Tie legs in 2-dir")
+            return
+        layout = self.col_tie_layout.currentData() or "rect"
+        wording = {"rect": "Straight Tie Legs", "rect_octagonal": "Supported Bars per Face",
+                   "rect_interlocking": "Tie Legs Crossing Cut"}[layout]
+        self.lbl_col_ties3.setText(f"{wording} in 3-dir")
+        self.lbl_col_ties2.setText(f"{wording} in 2-dir")
+        if hasattr(self, "col_geometry_note"):
+            self._sync_geometry_note()
+
+    def _sync_geometry_note(self, *_):
+        if self.confinement_model == "Mander":
+            note = "Mander uses tie layout and counts; explicit hoops and supported-bar numbers are ignored."
+        elif self.config == "circular":
+            note = ("Modified Kent-Park requires a rectangular core. Select Mander or Saatcioglu-Razvi for this section."
+                    if self.confinement_model == "ModifiedKentPark" else
+                    "Saatcioglu-Razvi uses uniform circular pressure (k2 = 1).")
+        else:
+            note = ("MKP uses actual hoop steel volume. " if self.confinement_model == "ModifiedKentPark" else
+                    "SR uses actual hoop steel volume and supported-bar spacing. ")
+            if self.col_tie_layout.currentData() == "rect_interlocking":
+                note += "RI requires actual hoop paths in Advanced tie geometry."
+                if self.confinement_model == "SaatciogluRazvi":
+                    note += " Enter supported-bar numbers on both faces."
+            elif self.col_tie_layout.currentData() == "rect_octagonal":
+                note += "RO uses an outer hoop plus an inscribed octagon through face stations."
+        if self.config == "rectangular" and getattr(self.model, "analysis_engine", "native") == "opensees":
+            note += " " + EFFECTIVE_LEGS_HELP
+            self.col_ties3.setToolTip(EFFECTIVE_LEGS_HELP)
+            self.col_ties2.setToolTip(EFFECTIVE_LEGS_HELP)
+        self.col_geometry_details.setText(note)
+        messages = []
+        if self.config == "circular" and self.confinement_model == "ModifiedKentPark":
+            messages.append("Modified Kent-Park requires a rectangular core.")
+        if self.config == "rectangular":
+            if self.col_tie_paths.toPlainText().strip():
+                messages.append("Custom hoop coordinates are ignored by Mander." if self.confinement_model == "Mander"
+                                else "Custom hoop geometry.")
+            elif self.col_tie_layout.currentData() == "rect_interlocking" and self.confinement_model != "Mander":
+                messages.append("Interlocking hoops need coordinates in Advanced tie geometry.")
+            if self.confinement_model == "SaatciogluRazvi" and self.col_tie_layout.currentData() == "rect_interlocking":
+                if not self.col_supported_x.text().strip() or not self.col_supported_y.text().strip():
+                    messages.append("Specify supported bars on both faces.")
+            if getattr(self.model, "analysis_engine", "native") == "opensees":
+                try:
+                    if any(float(edit.text()) % 1 for edit in (self.col_ties3, self.col_ties2)):
+                        messages.append("Fractional leg counts; see calculation details.")
+                except ValueError:
+                    pass
+        self.col_geometry_note.setText(" ".join(messages))
+        self.col_geometry_note.setVisible(bool(messages))
+
+    def _open_advanced_tie_geometry(self):
+        try:
+            dims = self.core_dims() if callable(self.core_dims) else self.core_dims
+            counts = ((int(self.col_n3.text()), int(self.col_n2.text()))
+                      if self.config == "rectangular" else (0, 0))
+            editor = AdvancedTieGeometryDialog(
+                parse_tie_paths(self.col_tie_paths.toPlainText()),
+                parse_tie_supported(self.col_supported_x.text(), counts[0]),
+                parse_tie_supported(self.col_supported_y.text(), counts[1]),
+                float(self.col_rho_scale.text()), dims, counts,
+                self.confinement_model, parent=self, circular=self.config == "circular")
+        except ValueError as exc:
+            QMessageBox.warning(self, "Tie Geometry", str(exc))
+            return
+        if editor.exec():
+            paths, sx, sy, scale = editor.result_data
+            self.col_tie_paths.setPlainText(format_tie_paths(paths))
+            self.col_supported_x.setText(format_tie_supported(sx))
+            self.col_supported_y.setText(format_tie_supported(sy))
+            self.col_rho_scale.setText(str(scale))
+
+    def _edit_hoop_geometry(self):
+        try:
+            paths = parse_tie_paths(self.col_tie_paths.toPlainText())
+            dims = self.core_dims() if callable(self.core_dims) else self.core_dims
+            if dims and (not all(math.isfinite(value) and value > 0 for value in dims)):
+                raise ValueError("Core dimensions must be positive; check cover and tie diameter")
+        except ValueError as exc:
+            QMessageBox.warning(self, "Tie Hoop Geometry", str(exc))
+            return
+        editor = TieHoopGeometryDialog(paths, dims, parent=self)
+        if editor.exec():
+            self.col_tie_paths.setPlainText(format_tie_paths(editor.result_paths))
 
     def _build_beam_page(self):
         page = QGroupBox()
@@ -252,6 +765,9 @@ class ReinforcementDialog(QDialog):
             i = self.col_tie_layout.findData(getattr(r, "tie_layout", "rect") or "rect")
             self.col_tie_layout.setCurrentIndex(i if i >= 0 else 0)
             self.col_rho_scale.setText(str(getattr(r, "rho_s_scale", 1.0)))
+            self.col_tie_paths.setPlainText(format_tie_paths(getattr(r, "tie_paths", [])))
+            self.col_supported_x.setText(format_tie_supported(getattr(r, "tie_supported_x", [])))
+            self.col_supported_y.setText(format_tie_supported(getattr(r, "tie_supported_y", [])))
             if self.config == "rectangular":
                 self.col_n3.setText(str(r.num_bars_3dir))
                 self.col_n2.setText(str(r.num_bars_2dir))
@@ -293,13 +809,26 @@ class ReinforcementDialog(QDialog):
                 data.tie_spacing = float(self.col_tie_spacing.text() or 0)
                 data.tie_layout = self.col_tie_layout.currentData() or "rect"
                 data.rho_s_scale = float(self.col_rho_scale.text() or 1.0)
-                if data.rho_s_scale <= 0:
-                    raise ValueError("Tie ratio scale factor must be > 0")
+                if not math.isfinite(data.rho_s_scale) or data.rho_s_scale < 0:
+                    raise ValueError("Tie ratio scale factor must be finite and nonnegative")
                 if self.config == "rectangular":
                     data.num_bars_3dir = int(self.col_n3.text() or 0)
                     data.num_bars_2dir = int(self.col_n2.text() or 0)
-                    data.num_ties_3dir = int(self.col_ties3.text() or 0)
-                    data.num_ties_2dir = int(self.col_ties2.text() or 0)
+                    if getattr(self.model, "analysis_engine", "native") == "opensees":
+                        def read_legs(edit, direction):
+                            text = edit.text()
+                            previous = self._original_leg_counts[direction]
+                            unchanged = (text.strip() and previous is not None and
+                                         float(text) == previous)
+                            return effective_leg_count(text, allow_incomplete=bool(unchanged))
+                        data.num_ties_3dir = read_legs(self.col_ties3, "3dir")
+                        data.num_ties_2dir = read_legs(self.col_ties2, "2dir")
+                    else:
+                        data.num_ties_3dir = int(self.col_ties3.text() or 0)
+                        data.num_ties_2dir = int(self.col_ties2.text() or 0)
+                    data.tie_paths = parse_tie_paths(self.col_tie_paths.toPlainText())
+                    data.tie_supported_x = parse_tie_supported(self.col_supported_x.text(), data.num_bars_3dir)
+                    data.tie_supported_y = parse_tie_supported(self.col_supported_y.text(), data.num_bars_2dir)
                 else:
                     data.num_bars_circ = int(self.col_ncirc.text() or 0)
             else:

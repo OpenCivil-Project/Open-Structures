@@ -125,7 +125,7 @@ class CmdDeleteSelection(QUndoCommand):
     Command to Delete Frames, Shells, Links, Tendons, Cables and/or Joints.
     Includes DOUBLE SAFETY CHECK to protect nodes still in use.
     """
-    def __init__(self, model, main_window, node_ids, elem_ids, area_elem_ids=None, link_ids=None, tendon_ids=None, cable_ids=None):
+    def __init__(self, model, main_window, node_ids, elem_ids, area_elem_ids=None, link_ids=None, tendon_ids=None, cable_ids=None, *, plan_only=False):
         super().__init__("Delete Selection")
         self.model = model
         self.main_window = main_window
@@ -259,6 +259,10 @@ class CmdDeleteSelection(QUndoCommand):
         self.link_ids_to_del = list(ids_links_to_delete)
         self.tendon_ids_to_del = list(ids_tendons_to_delete)
         self.cable_ids_to_del = list(ids_cables_to_delete)
+
+        # The review reads the existing cascade without allocating undo snapshots.
+        if plan_only:
+            return
 
         self.saved_nodes = {}
         self.saved_elems = {}
@@ -1967,19 +1971,26 @@ class CmdEditPushoverParamSets(QUndoCommand):
     the undo stack is what marks the model as modified (so closing prompts
     to save) and gives Ctrl+Z / Ctrl+Y for set edits.
     """
-    def __init__(self, model, main_window, new_sets, description="Edit Pushover Parameter Sets"):
+    def __init__(self, model, main_window, new_sets, description="Edit Pushover Parameter Sets",
+                 new_curves=None):
         super().__init__(description)
         self.model = model
         self.main_window = main_window
         self.old_sets = copy.deepcopy(model.pushover_param_sets)
         self.new_sets = copy.deepcopy(new_sets)
+        self.old_curves = copy.deepcopy(getattr(model, "reference_curves", []))
+        self.new_curves = copy.deepcopy(new_curves) if new_curves is not None else None
 
     def redo(self):
         self.model.pushover_param_sets = copy.deepcopy(self.new_sets)
+        if self.new_curves is not None:
+            self.model.reference_curves = copy.deepcopy(self.new_curves)
         self._refresh_view()
 
     def undo(self):
         self.model.pushover_param_sets = copy.deepcopy(self.old_sets)
+        if self.new_curves is not None:
+            self.model.reference_curves = copy.deepcopy(self.old_curves)
         self._refresh_view()
 
     def _refresh_view(self):

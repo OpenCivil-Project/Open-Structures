@@ -1040,6 +1040,17 @@ class OpenCivilToOpenSees:
         self._transf_kind = transf_kind
         self._nl_builder = NonlinearSectionBuilder(
             self.d, ops=ops, fiber_size_ratio=int(fiber_size_ratio), n_int_pts=int(n_int_pts))
+        self._nl_builder.preflight_confinement()
+        from core.opensees_port.os_nonlinear import MissingUltimateStrengthError
+        for section_name in {element.get("sec_name") for element in self.d.get("elements", [])}:
+            section = self._nl_builder.sections.get(section_name) or {}
+            reinforcement = section.get("reinforcement") or {}
+            material = self._nl_builder.materials.get(reinforcement.get("long_bar_material")) or {}
+            if material.get("fu") == 0:
+                self._nl_builder.plan_section(section_name)
+                if bar_slip:
+                    raise MissingUltimateStrengthError(
+                        f"section '{section_name}': bar slip unavailable: longitudinal fu is missing")
         self._nl_builder.slip_R = float(slip_R)
         self._nl_builder.slip_sy_mult = float(slip_sy_mult)                                                        
         self._nl_builder.slip_su_mult = float(slip_su_mult)
@@ -1130,6 +1141,15 @@ class OpenCivilToOpenSees:
                     f"element {tag} (section '{sec_name}'): no convertible reinforcement/nonlinear "
                     f"data -- kept ELASTIC")
             except Exception as e:
+                from core.opensees_port.os_nonlinear import MissingUltimateStrengthError
+                if isinstance(e, MissingUltimateStrengthError):
+                    raise
+                section = self._nl_builder.sections.get(sec_name) or {}
+                material = self._nl_builder.materials.get(section.get('mat_name')) or {}
+                nonlinear = material.get('nonlinear') or {}
+                if (nonlinear.get('os_confinement_model', 'Mander') != 'Mander' or
+                        nonlinear.get('os_concrete_model') == 'ConfinementEnvelope'):
+                    raise
                 self.unsupported.append(
                     f"element {tag} (section '{sec_name}'): fiber section build failed "
                     f"({type(e).__name__}: {e}) -- kept ELASTIC")
@@ -1339,7 +1359,7 @@ class OpenCivilToOpenSees:
         def _save_state(hinge=True):
             _t = time.perf_counter()
             if hinge:
-                info["hinge_states"] = hinge_recorder.capture()
+                info["hinge_states"] = hinge_recorder.capture(prog["n"])
                 prog["hinge_n"] = prog["n"]
                 self._perf["capture_n"] += 1
             prog["saved_n"] = prog["n"]
@@ -1361,7 +1381,7 @@ class OpenCivilToOpenSees:
                 _save_state(hinge=True)
             elif prog["hinge_n"] != prog["n"]:
                                                                                                   
-                info["hinge_states"] = hinge_recorder.capture()
+                info["hinge_states"] = hinge_recorder.capture(prog["n"])
                 prog["hinge_n"] = prog["n"]
                 if want_states and info["states"]:
                     info["states"][-1]["hinge_states"] = info["hinge_states"]
@@ -2086,6 +2106,7 @@ def run_opensees_nonlinear_static(oc_data, output_json_path, case_name, progress
         "n_events": 0,
         "events": [],
         "opensees_history": hist_meta,
+        "opensees_fiber_validity": conv._hinge_recorder.validity.result(),
         "opensees_hinge_schema": 1,
         "opensees_hinge_sections": info["hinge_sections"],
         "opensees_hinge_warnings": info["hinge_warnings"],

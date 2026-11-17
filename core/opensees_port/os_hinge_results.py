@@ -14,6 +14,9 @@ strains are recorded, including cyclic material history and centroids.
 
 import math
 
+from core.reinforcement_geometry import section_tie_geometry
+from core.fiber_validity import FiberValidityTracker, section_strain_limits
+
 def _finite_vector(values, minimum=1):
     result = [float(v) for v in values]
     if len(result) < minimum or not all(math.isfinite(v) for v in result):
@@ -40,11 +43,73 @@ class OpenSeesHingeRecorder:
         self.history = {}
         self._targets = []
         self._fiber_response = {}
+        self._reinforcement_snapshots = {}
+        self._discovery_failures = []
         self._discover()
+        self.validity = FiberValidityTracker(self.sections)
+        for key, reason in self._discovery_failures:
+            self.validity.unavailable(key, reason)
 
     def _warn(self, message):
         if message not in self.warnings:
             self.warnings.append(message)
+
+    def _reinforcement_snapshot(self, section_name):
+        """Freeze the built section's drawing once, separate from step histories.
+
+        Bar positions/areas come from the emitted SectionPlan. These drawings
+        remain reference geometry; transverse steel is not a solver fiber.
+        Missing legacy converter data must not interrupt response recording.
+        """
+        if section_name in self._reinforcement_snapshots:
+            return self._reinforcement_snapshots[section_name]
+        snapshot = None
+        builder = getattr(self.converter, "_nl_builder", None)
+        if builder is not None:
+            try:
+                source = builder.sections[section_name]
+                built = builder._built.get(section_name) or {}
+                plan = built.get("plan") or builder._plans.get(section_name)
+                if plan is not None:
+                    if source["type"] == "rectangular":
+                        b, h = float(source["b"]), float(source["h"])
+                        outline = [[-b / 2, -h / 2], [b / 2, -h / 2],
+                                   [b / 2, h / 2], [-b / 2, h / 2]]
+                    elif source["type"] == "circular":
+                        radius = float(source["d"]) / 2
+                        outline = [[radius * math.cos(2 * math.pi * i / 96),
+                                    radius * math.sin(2 * math.pi * i / 96)] for i in range(96)]
+                    elif source["type"] == "octagonal":
+                        from core.octagonal_geometry import octagon_vertices
+                        outline = [list(point) for point in octagon_vertices(source["d"])]
+                    else:
+                        raise ValueError("unsupported reinforcement outline")
+                    reinforcement = source.get("reinforcement") or {}
+                    rebars = []
+                    for index, (y, z, area) in enumerate(plan.bars):
+                        if plan.design == "beam":
+                            field = ("top_bar_size" if index < reinforcement.get("top_bar_count", 0)
+                                     else "bottom_bar_size")
+                        else:
+                            field = "long_bar_size"
+                        bar_ids = [reinforcement.get(field)]
+                        diameter = next((builder.dia[bar_id] for bar_id in bar_ids
+                                         if bar_id in builder.dia and bar_id in builder.area and
+                                         math.isclose(area, builder.area[bar_id], rel_tol=1e-12)),
+                                        math.sqrt(4 * area / math.pi))
+                        rebars.append([float(y), float(z), float(diameter)])
+                    concrete = plan.concrete.get("core") or plan.concrete.get("cover") or {}
+                    parameters = concrete.get("params") or {}
+                    snapshot = {
+                        "outline": outline, "rebars": rebars,
+                        "ties": section_tie_geometry(source, reinforcement, builder.dia),
+                        "confinement_model": parameters.get("confinement_model", ""),
+                        "concrete_model": parameters.get("os_model", ""),
+                    }
+            except Exception as exc:
+                self._warn(f"Section {section_name}: reinforcement drawing unavailable ({exc}).")
+        self._reinforcement_snapshots[section_name] = snapshot
+        return snapshot
 
     def _discover(self):
         conv = self.converter
@@ -61,6 +126,8 @@ class OpenSeesHingeRecorder:
                         raise ValueError("integration point/weight count mismatch")
                 except Exception as exc:
                     self._warn(f"Frame {eid}, OpenSees element {tag}: section locations unavailable ({exc}).")
+                    self._discovery_failures.append((f"{eid}:{tag}",
+                        "A nonlinear element's integration-section locations were not available."))
                     continue
                 integration = "HingeRadau" if getattr(conv, "_nl_hinge", "lobatto") == "radau" else "Lobatto"
                 for index, (point, weight) in enumerate(zip(points, weights), 1):
@@ -72,6 +139,11 @@ class OpenSeesHingeRecorder:
                         "position_m": point, "integration_weight_m": weight,
                         "fibers": [],
                     }
+                    builder = getattr(conv, "_nl_builder", None)
+                    meta["strain_limits"] = section_strain_limits(builder, element["sec_name"])
+                    snapshot = self._reinforcement_snapshot(element["sec_name"])
+                    if snapshot is not None:
+                        meta["reinforcement_geometry"] = snapshot
                                                                          
                     if integration == "HingeRadau" and index in (1, len(points)) and weight > 0:
                         meta["hinge_length_m"] = weight
@@ -103,11 +175,24 @@ class OpenSeesHingeRecorder:
                     raise ValueError("invalid fiber row width")
                 rows = [flat[j:j + width] for j in range(0, len(flat), width)]
                 geometry, stresses, strains = [], [], []
+                source_name = self.sections[key]["section_name"]
+                builder = getattr(self.converter, "_nl_builder", None)
+                built = (getattr(builder, "_built", {}).get(source_name) or {}) if builder else {}
+                plan = built.get("plan")
+                cap_cells = getattr(plan, "cap_cells", [])
                 for row in rows:
                     if row[2] <= 0:
                         raise ValueError("nonpositive fiber area")
                     geometry.append({"y": row[0], "z": row[1], "area": row[2],
                                      "material_tag": int(row[3]) if width == 6 else None})
+                    for cell in cap_cells:
+                        cy, cz = builder._to_os(cell["y"], cell["z"])
+                        if (math.isclose(row[0], cy, abs_tol=1e-13)
+                                and math.isclose(row[1], cz, abs_tol=1e-13)
+                                and math.isclose(row[2], cell["area"], rel_tol=1e-12)):
+                            geometry[-1]["polygon"] = [list(builder._to_os(y,z)) for y,z in cell["polygon"]]
+                            geometry[-1]["role"] = "cover"
+                            break
                     stresses.append(row[-2])
                     strains.append(row[-1])
                 self._fiber_response[key] = (response, width)
@@ -127,13 +212,15 @@ class OpenSeesHingeRecorder:
                 f = _finite_vector(self.ops.eleResponse(tag, "section", index, "force"), 3)[:3]
             except Exception as exc:
                 self._warn(f"OpenSees section {key}: light history skipped at step {step} ({exc}).")
+                self.validity.unavailable(key, "Accepted-step section response is missing.")
                 continue
+            self.validity.observe(key, step, d, f)
             h = self.history.setdefault(key, {"steps": [], "d": [], "f": []})
             h["steps"].append(int(step))
             h["d"].append(_short(d))
             h["f"].append(_short(f))
 
-    def capture(self):
+    def capture(self, step=None):
         states = {}
         for key, tag, index in self._targets:
             try:
@@ -144,6 +231,9 @@ class OpenSeesHingeRecorder:
                 if previous and geometry is not previous and previous != geometry:
                     raise ValueError("fiber geometry/order changed during this analysis")
                 self.sections[key]["fibers"] = geometry
+                self.validity.check_geometry(key, deformation, strains)
+                if step == 0:
+                    self.validity.observe(key, 0, deformation, force)
                 states[key] = {"section_deformation": _short(deformation), "section_force": _short(force),
                                "fiber_stress": _short(stresses), "fiber_strain": _short(strains)}
             except Exception as exc:

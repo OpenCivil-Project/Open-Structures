@@ -7,9 +7,9 @@ M3=-My (and the corresponding curvatures use the same signs).
 
 Fiber map convention (one place: _to_display): a recorded fiber (y, z) is shown at
 x = -y (= OpenCivil coord 3, horizontal) and y = z (= OpenCivil coord 2, vertical),
-the same layout as the native hinge dialog. The map also draws the model's section
-outline and rebar layout underneath, and _build_geometry checks that the recorded
-fibers really sit on that layout, so a wrong y/z convention in the recorder shows up.
+the same layout as the native hinge dialog. The map also draws the analysis-time
+section outline and reinforcement (or current-model geometry for older results).
+_build_geometry checks the recorded fibers against that reference layout.
 """
 
 import copy
@@ -19,11 +19,11 @@ import math
 import os
 
 import numpy as np
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import QCoreApplication, QEvent, Qt, QTimer
 from PyQt6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog,
-    QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
-    QPushButton, QSlider, QSpinBox, QTableWidget, QTableWidgetItem,
+    QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
+    QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QTableWidget, QTableWidgetItem,
     QTabWidget, QVBoxLayout, QWidget,
 )
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
@@ -38,6 +38,10 @@ from matplotlib.ticker import MaxNLocator
 from app.ui.theme import (apply_dialog_style, style_plot_axes, style_legend, PlotNavigator, COLORS,
                           plot_color, on_theme_changed, off_theme_changed, section_map_palette)
 from core.units import make_unit_converter, UNIT_SYSTEMS
+from core.reinforcement_geometry import section_tie_geometry
+from core.fiber_validity import loaded_validity
+from app.ui.metrics_panel import material_limit_status
+from app.ui.details_panel import DetailsPanel
 from app.dialogs.opensees_fiber_mesh import build_fiber_cells
 
 TAG_COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#9467bd", "#17becf",
@@ -106,6 +110,8 @@ _FRAME_OPS = (
 def _model_section(model, section):
     """The model Section object (outline, rebar) behind a recorded section, or None."""
     secs = getattr(model, "sections", None) or {}
+    if not isinstance(secs, dict):
+        secs = {}
     try:
         found = secs.get(section.get("section_name"))
     except AttributeError:
@@ -113,6 +119,8 @@ def _model_section(model, section):
     if found is not None and hasattr(found, "get_shape_coords"):
         return found
     els = getattr(model, "elements", None) or {}
+    if not isinstance(els, dict):
+        els = {}
     eid = section.get("element_id")
     element = els.get(eid, els.get(str(eid)))
     if element is None:
@@ -148,14 +156,62 @@ def _match_rebars(pts, area, rebars):
     return hits
 
 def _build_geometry(model, section):
-    """Fiber positions in map frame, kinds (Rebar / Concrete / ...), the model outline and rebar
-    layout, and a warning when the recorded fibers do not sit on that layout."""
+    """Recorded fiber cells and reinforcement in the same map coordinate frame."""
     fibers = section.get("fibers", [])
     pts = np.array([_to_display(float(f["y"]), float(f["z"])) for f in fibers], float).reshape(-1, 2)
     area = np.array([float(f["area"]) for f in fibers], float)
-    outline, rebars = [], []
+    outline, rebars, ties, segments = [], [], [], []
+    tie_note, layout, confinement_model = "", "", ""
     sec = _model_section(model, section)
-    if sec is not None:
+    snapshot = section.get("reinforcement_geometry")
+    saved_geometry = isinstance(snapshot, dict)
+    incomplete_snapshot = False
+
+    def display_rows(rows, size, minimum=0):
+        """Validate saved SI local2/local3 coordinates, then swap into the map frame."""
+        nonlocal incomplete_snapshot
+        try:
+            if isinstance(rows, (list, tuple)) and not rows and minimum == 0:
+                return []
+            values = np.asarray(rows, float)
+            if (values.ndim != 2 or values.shape[1] != size or len(values) < minimum
+                    or not np.isfinite(values).all()):
+                raise ValueError("invalid reference coordinates")
+            if size == 3 and np.any(values[:, 2] <= 0):
+                raise ValueError("invalid reference bar diameter")
+            order = (1, 0, 2) if size == 3 else (1, 0)
+            return values[:, order].tolist()
+        except (TypeError, ValueError, OverflowError):
+            incomplete_snapshot = incomplete_snapshot or saved_geometry
+            return []
+
+    def path_list(record, field):
+        nonlocal incomplete_snapshot
+        rows = record.get(field, [])
+        if not isinstance(rows, list):
+            incomplete_snapshot = incomplete_snapshot or saved_geometry
+            return []
+        return rows
+
+    if saved_geometry:
+        outline = display_rows(snapshot.get("outline", []), 2, 3)
+        rebars = display_rows(snapshot.get("rebars", []), 3)
+        tie_geometry = snapshot.get("ties", {})
+        if isinstance(tie_geometry, dict):
+            ties = [path for rows in path_list(tie_geometry, "paths")
+                    if (path := display_rows(rows, 2, 3))]
+            for rows in path_list(tie_geometry, "segments"):
+                segment = display_rows(rows, 2, 2)
+                if len(segment) == 2:
+                    segments.append(segment)
+                else:
+                    incomplete_snapshot = True
+            tie_note = str(tie_geometry.get("note") or "")
+            layout = str(tie_geometry.get("layout") or "")
+        else:
+            incomplete_snapshot = True
+        confinement_model = str(snapshot.get("confinement_model") or "")
+    elif sec is not None:
         try:
             outline = [(float(p[1]), float(p[0])) for p in (sec.get_shape_coords() or [])]
         except Exception:
@@ -177,27 +233,48 @@ def _build_geometry(model, section):
                       for r in compute_rebar_positions(reference_sec, getattr(model, "rebar_sizes", []))]
         except Exception:
             rebars = []
-    tie = None
-    reinf = getattr(sec, "reinforcement", None) if sec is not None else None
-    if reinf is not None and getattr(reinf, "design_type", "column") == "column":
         try:
-            tie_dia = 0.01
-            for r in getattr(model, "rebar_sizes", []) or []:
-                if r.get("id") == reinf.tie_bar_size:
-                    tie_dia = r.get("diameter", 0.01)
-                    break
-            off = reinf.clear_cover + tie_dia / 2.0
             if getattr(sec, "b", None) is not None:
-                cb, ch = sec.b - 2 * off, sec.h - 2 * off
-                if cb > 0 and ch > 0:
-                    tie = [(ch / 2, cb / 2), (ch / 2, -cb / 2), (-ch / 2, -cb / 2), (-ch / 2, cb / 2)]
+                shape = {"type": "rectangular", "b": sec.b, "h": sec.h}
+            elif type(sec).__name__ == "OctagonalSection":
+                shape = {"type": "octagonal", "d": sec.d}
             elif getattr(sec, "d", None) is not None:
-                radius = sec.d / 2 - off
-                if radius > 0:
-                    angles = np.linspace(0, 2 * math.pi, 128, endpoint=False)
-                    tie = [(radius * math.cos(angle), radius * math.sin(angle)) for angle in angles]
+                shape = {"type": "circular", "d": sec.d}
+            else:
+                shape = {}
+            dia_lookup = {r["id"]: r["diameter"] for r in getattr(model, "rebar_sizes", []) or []}
+            tie_geometry = section_tie_geometry(shape, getattr(sec, "reinforcement", None),
+                                                dia_lookup, opensees=True)
+            ties = [path for rows in tie_geometry.get("paths", [])
+                    if (path := display_rows(rows, 2, 3))]
+            segments = [segment for rows in tie_geometry.get("segments", [])
+                        if len(segment := display_rows(rows, 2, 2)) == 2]
+            tie_note = str(tie_geometry.get("note") or "")
+            layout = str(tie_geometry.get("layout") or "")
         except Exception:
-            tie = None
+            tie_note = "Tie geometry is unavailable for this section."
+        nl = getattr(getattr(sec, "material", None), "nonlinear", None)
+        if nl is not None:
+            confinement_model = str(getattr(nl, "os_confinement_model", "Mander") or "Mander")
+    source = "Saved analysis geometry" if saved_geometry else "Current model geometry (older results)"
+    reference = "saved analysis" if saved_geometry else "model's"
+    layout_names = {"rect": "Rectangular", "rect_octagonal": "RO: outer + octagonal hoop",
+                    "rect_interlocking": "RI: overlapping hoops", "circular": "Circular",
+                    "hoop": "Circular hoop", "spiral": "Spiral"}
+    notes = [source] if (saved_geometry or outline or rebars or ties or segments or tie_note) else []
+    if incomplete_snapshot:
+        notes.append("Saved reinforcement geometry is incomplete; recorded fibers remain visible.")
+    if layout and (ties or segments):
+        notes.append(layout_names.get(layout, layout))
+    if confinement_model:
+        notes.append("Confinement: " + {"ModifiedKentPark": "Modified Kent–Park",
+                                       "SaatciogluRazvi": "Saatcioglu–Razvi"}.get(
+                                           confinement_model, confinement_model))
+    if tie_note:
+        notes.append(tie_note)
+    if confinement_model == "Mander" and (ties or segments):
+        notes.append("Mander uses tie layout and counts; explicit paths/support lists do not alter confinement.")
+    tie = ties[0] if ties else None
     path = Path(np.array(outline, float)) if len(outline) >= 3 else None
 
     def score(matrix):
@@ -218,7 +295,7 @@ def _build_geometry(model, section):
         if scores[0] >= scores[best] - 0.02:
             best = 0
         if best != 0 and scores[best] >= 0.8:
-            warning = ("Fiber positions do not line up with the model's section outline / rebar layout "
+            warning = (f"Fiber positions do not line up with the {reference} section outline / rebar layout "
                        f"as plotted, but they do when the fibers are {_FRAME_OPS[best][0]}. "
                        "Check the OpenSees recorder's y/z convention "
                        "(assumed: y = -local 3, z = local 2).")
@@ -226,9 +303,10 @@ def _build_geometry(model, section):
         else:
             use_hits = results[0][1]
             if scores[0] < 0.8:
-                warning = (f"Fiber positions only partly agree with the model's section outline / rebar "
-                           f"layout ({100 * scores[0]:.0f}% match, no orientation fits). The section may "
-                           "have changed since the analysis ran, or the recorder wrote different geometry.")
+                detail = ("The recorder wrote inconsistent geometry." if saved_geometry else
+                          "The section may have changed since the analysis ran, or the recorder wrote different geometry.")
+                warning = (f"Fiber positions only partly agree with the {reference} section outline / rebar "
+                           f"layout ({100 * scores[0]:.0f}% match, no orientation fits). " + detail)
     kinds = [_explicit_kind(f) for f in fibers]
     for hit in use_hits:
         if hit is not None:
@@ -239,8 +317,9 @@ def _build_geometry(model, section):
     cells = build_fiber_cells(fibers, kinds)
     return {"xy": pts, "area": area, "kind": kinds, "tags": [_tag_text(f) for f in fibers],
             "cells": cells, "cell_paths": [Path(cell) if cell is not None else None for cell in cells],
-            "outline": outline, "rebars": rebars, "tie": tie,
-            "name": str(getattr(sec, "name", "") or section.get("section_name") or ""),
+            "outline": outline, "rebars": rebars, "tie": tie, "ties": ties, "segments": segments,
+            "geometry_note": " · ".join(notes), "saved_geometry": saved_geometry,
+            "name": str(section.get("section_name") or getattr(sec, "name", "") or ""),
             "warning": warning}
 
 def _load_opensees_case(path, case_name):
@@ -308,7 +387,7 @@ def _load_opensees_case(path, case_name):
     if not has_record:
         return None
     return {"case_name": case_name, "sections": sections, "steps": steps,
-            "warnings": warnings}
+            "warnings": warnings, "validity": loaded_validity(info.get("opensees_fiber_validity"))}
 
 def _section_history(case, key):
     """Use NaN rows for unrecorded data so matplotlib displays honest gaps."""
@@ -386,7 +465,7 @@ class OpenSeesHingeResultsDialog(QDialog):
     def __init__(self, parent, model, base_name, case_paths,
                  selected_element_ids=None, animation_manager=None):
         super().__init__(parent)
-        self.setWindowTitle("Hinge / Section Results — OpenSees")
+        self.setWindowTitle("Section response — OpenSees")
         self.resize(1120, 800)
         apply_dialog_style(self)
         self.model = model
@@ -418,7 +497,19 @@ class OpenSeesHingeResultsDialog(QDialog):
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._render)
-        outer = QVBoxLayout(self)
+        root = QVBoxLayout(self)
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.viewport().setAutoFillBackground(False)
+        content = QWidget()
+        content.setObjectName("sectionResponseScrollBody")
+        content.setStyleSheet("#sectionResponseScrollBody { background: transparent; }")
+        content.setMinimumWidth(900)
+        outer = QVBoxLayout(content)
+        outer.setContentsMargins(0, 0, 8, 0)
+        self.scroll_area.setWidget(content)
+        root.addWidget(self.scroll_area, 1)
         top = QGridLayout()
         self.combo_case = QComboBox()
         self.combo_case.addItems(sorted(self._cases))
@@ -439,6 +530,11 @@ class OpenSeesHingeResultsDialog(QDialog):
         self.lbl_section = QLabel()
         self.lbl_section.setWordWrap(True)
         outer.addWidget(self.lbl_section)
+        self.lbl_limits = QLabel()
+        self.lbl_limits.setWordWrap(True)
+        outer.addWidget(self.lbl_limits)
+        self.section_details = DetailsPanel("Section details")
+        outer.addWidget(self.section_details)
         step_row = QHBoxLayout()
         step_row.addWidget(QLabel("Saved state"))
         self.slider_step = QSlider(Qt.Orientation.Horizontal)
@@ -452,18 +548,23 @@ class OpenSeesHingeResultsDialog(QDialog):
         self.lbl_warning.setWordWrap(True)
         self.lbl_warning.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         outer.addWidget(self.lbl_warning)
+        self.warning_details = DetailsPanel("Warnings")
+        self.warning_details.hide()
+        outer.addWidget(self.warning_details)
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._build_section_tab(), "Section / Hinge Response")
+        self.tabs.addTab(self._build_section_tab(), "Section response")
         self.tabs.addTab(self._build_fiber_tab(), "Fiber Response")
+        self.tabs.setMinimumHeight(500)
         outer.addWidget(self.tabs, 1)
         footer = QHBoxLayout()
-        note = QLabel("Recorded solver points. ABCDE hinge states are not defined for these OpenSees materials.")
-        note.setWordWrap(True)
-        footer.addWidget(note, 1)
+        footer.addStretch(1)
         close = QPushButton("Close")
         close.clicked.connect(self.close)
         footer.addWidget(close)
-        outer.addLayout(footer)
+        root.addLayout(footer)
+        for control in (self.combo_case, self.combo_section, self.combo_units,
+                        self.combo_dof, self.slider_step, self.spin_step):
+            control.installEventFilter(self)
         self.combo_case.currentIndexChanged.connect(self._case_changed)
         self.combo_section.currentIndexChanged.connect(self._section_changed)
         self.chk_selected_only.toggled.connect(self._populate_sections)
@@ -479,6 +580,14 @@ class OpenSeesHingeResultsDialog(QDialog):
             canvas.mpl_connect("resize_event", lambda _event: self._relayout_timer.start())
         self._case_changed()
         on_theme_changed(self._on_theme_changed)
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.Wheel:
+            if not isinstance(watched, QComboBox) or not watched.view().isVisible():
+                # Scroll the body without changing the displayed case, units or state.
+                QCoreApplication.sendEvent(self.scroll_area.viewport(), event)
+                return True
+        return super().eventFilter(watched, event)
 
     def _on_theme_changed(self, _name):
         """Light/Dark switched while open: restyle widgets and rebuild every plot."""
@@ -512,6 +621,9 @@ class OpenSeesHingeResultsDialog(QDialog):
     def _plot():
         figure = Figure(figsize=(5, 4))
         canvas = FigureCanvas(figure)
+        # Let the scroll body use the chart minimum, not Matplotlib's size hint.
+        canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+        canvas.setMinimumHeight(300)
         axes = figure.add_subplot(111)
         style_plot_axes(figure, axes)
         return figure, canvas, axes
@@ -552,12 +664,13 @@ class OpenSeesHingeResultsDialog(QDialog):
         self.f_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.f_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.f_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.f_table.setMinimumHeight(150)
         self.f_table.verticalHeader().setVisible(False)
         self.f_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.f_table.itemSelectionChanged.connect(self._fiber_selected)
         left.addWidget(self.f_table, 2)
         self.s_fig, self.s_canvas, self.s_ax = self._plot()
-        self.s_canvas.setMinimumHeight(220)
+        self.s_canvas.setMinimumHeight(240)
         self.s_canvas.mpl_connect("button_press_event", self._map_clicked)
         self.s_nav = PlotNavigator(self.s_canvas, self.s_ax, pan_buttons=(2, 3))
         self.s_canvas.setToolTip("Left-click: pick a fiber cell (rebar first; click it again for the concrete under it)   |   "
@@ -570,8 +683,17 @@ class OpenSeesHingeResultsDialog(QDialog):
         self.btn_centroids.setToolTip("Show the recorded centroid of each fiber.")
         self.btn_centroids.toggled.connect(self._centroids_toggled)
         map_controls.addWidget(self.btn_centroids)
+        self.chk_show_ties = QCheckBox("Show ties")
+        self.chk_show_ties.setChecked(True)
+        self.chk_show_ties.setToolTip("Show hoop centerlines and cross-ties. Concrete fiber colors show the recorded materials.")
+        self.chk_show_ties.toggled.connect(self._ties_toggled)
+        map_controls.addWidget(self.chk_show_ties)
         map_controls.addStretch()
         left.addLayout(map_controls)
+        self.lbl_geometry = QLabel()
+        self.lbl_geometry.setWordWrap(True)
+        self.lbl_geometry.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        left.addWidget(self.lbl_geometry)
         layout.addLayout(left, 4)
         right = QVBoxLayout()
         self.f_fig, self.f_canvas, self.f_ax = self._plot()
@@ -663,6 +785,14 @@ class OpenSeesHingeResultsDialog(QDialog):
         if markers is not None:
             markers.set_visible(checked)
             self.s_canvas.draw_idle()
+
+    def _ties_toggled(self, checked):
+        for artist in getattr(self, "_tie_artists", []):
+            artist.set_visible(checked)
+        label = getattr(self, "_tie_legend_label", None)
+        if label is not None:
+            label.set_text("Ties" if checked else "Ties (hidden)")
+        self.s_canvas.draw_idle()
 
     def _geometry(self):
         """Cached map geometry (positions, kinds, model outline/rebar) of the selected section."""
@@ -797,8 +927,15 @@ class OpenSeesHingeResultsDialog(QDialog):
         if section is None:
             self.lbl_section.setText("No recorded sections match the selected-frame filter.")
             self.lbl_warning.setText("")
+            self.lbl_limits.setText("")
+            self.section_details.hide()
+            self.warning_details.hide()
             self.lbl_response.setText("")
             self.lbl_fiber.setText("")
+            self.lbl_geometry.setText("")
+            self._tie_artists = []
+            self._tie_legend_label = None
+            self.chk_show_ties.setEnabled(False)
             for figure, axes, canvas in ((self.h_fig, self.h_ax, self.h_canvas),
                                          (self.f_fig, self.f_ax, self.f_canvas),
                                          (self.s_fig, self.s_ax, self.s_canvas)):
@@ -829,14 +966,19 @@ class OpenSeesHingeResultsDialog(QDialog):
         self._dirty["header"] = False
         position = _number(section.get("position_m"))
         length = _number(section.get("hinge_length_m"))
-        details = [f"Frame {section['element_id']}", str(section.get("integration", "Integration section"))]
+        details = [str(section.get("integration", "Integration section"))]
         if position is not None:
             details.append(f"Position from element {section.get('element_tag', '?')} i-end: {position * units['L']:.6g} {units['length']}")
         if length is not None and length > 0:
             details.append(f"Lp: {length * units['L']:.6g} {units['length']}")
         else:
             details.append("Distributed section: response shown as moment–curvature")
-        self.lbl_section.setText("  |  ".join(details))
+        self.lbl_section.setText(f"Frame {section['element_id']}")
+        self.lbl_limits.setText(material_limit_status(case.get("validity")))
+        self.lbl_limits.setToolTip((case.get("validity") or {}).get("reason", ""))
+        details.append("Recorded solver points. ABCDE hinge states are not defined for these OpenSees materials.")
+        self.section_details.setText("\n".join(details))
+        self.section_details.show()
         warnings = list(case["warnings"])
         geo = self._geometry()
         if geo is not None and geo["warning"]:
@@ -847,8 +989,11 @@ class OpenSeesHingeResultsDialog(QDialog):
             warnings.append(f"Fiber responses are missing or invalid at {history['missing_fiber']} saved state(s).")
         if not section.get("fibers"):
             warnings.append("No fiber geometry was recorded for this section.")
-        self.lbl_warning.setText("\n".join(warnings[:3]) + (f"\n{len(warnings) - 3} additional warning(s); hover to read." if len(warnings) > 3 else ""))
-        self.lbl_warning.setToolTip("\n".join(warnings))
+        self.lbl_warning.setText(f"Recorded data warnings: {len(warnings)}. Some geometry or responses may be unavailable." if warnings else "")
+        self.lbl_warning.setVisible(bool(warnings))
+        self.warning_details.button.setText(f"Warnings ({len(warnings)})")
+        self.warning_details.setText("\n".join(warnings))
+        self.warning_details.setVisible(bool(warnings))
 
     def _rebuild_section(self, section, history, units):
         length = _number(section.get("hinge_length_m"))
@@ -867,6 +1012,16 @@ class OpenSeesHingeResultsDialog(QDialog):
         self.h_ax.set_xlabel(x_label)
         self.h_ax.set_ylabel(f"{self.combo_dof.currentText()} ({units['moment']})")
         self.h_ax.set_title("Recorded section response", fontsize=9)
+        first = (self._case().get("validity") or {}).get("first_exceedance")
+        if first and first.get("section") == str(self.combo_section.currentData()):
+            d, force = first.get("section_deformation"), first.get("section_force")
+            if d and force:
+                vx = d[column] * sign * (length if rotation else 1 / units["L"])
+                vy = force[column] * sign * units["M"]
+                self.h_ax.plot([vx], [vy], marker="X", markersize=9, linestyle="none",
+                               color=COLORS.get("danger", "#c0392b"))
+                self.h_ax.annotate(f"Ultimate strain: step {first['step']}", (vx, vy),
+                                   xytext=(8, 8), textcoords="offset points", fontsize=8)
         self._relayout(self.h_fig)
         self._h_blit.reset(self._h_art.values())
 
@@ -890,6 +1045,10 @@ class OpenSeesHingeResultsDialog(QDialog):
             style_plot_axes(self.s_fig, self.s_ax)
             self._map_key = None
             self.lbl_fiber.setText("Fiber responses are unavailable for this section.")
+            self.lbl_geometry.setText("")
+            self._tie_artists = []
+            self._tie_legend_label = None
+            self.chk_show_ties.setEnabled(False)
             self.f_canvas.draw_idle()
             self.s_canvas.draw_idle()
             return
@@ -901,6 +1060,20 @@ class OpenSeesHingeResultsDialog(QDialog):
         self.f_ax.set_xlabel("Strain")
         self.f_ax.set_ylabel(f"Stress ({units['stress']})")
         self.f_ax.set_title(f"Fiber {fiber_index + 1}: recorded stress–strain", fontsize=9)
+        first = (case.get("validity") or {}).get("first_exceedance")
+        if first and first.get("section") == str(self.combo_section.currentData()) and first.get("fiber") == fiber_index + 1:
+            try:
+                saved_steps = np.asarray([step["step"] for step in case["steps"]], dtype=float)
+            except (ValueError, TypeError):
+                saved_steps = np.full(len(fy), np.nan)
+            finite = np.isfinite(fy) & np.isfinite(saved_steps)
+            if finite.any() and saved_steps[finite][0] <= first["step"] <= saved_steps[finite][-1]:
+                stress = np.interp(first["step"], saved_steps[finite], fy[finite])
+                self.f_ax.plot([first["strain"]], [stress], marker="X", markersize=9, linestyle="none",
+                               color=COLORS.get("danger", "#c0392b"))
+                self.f_ax.annotate(f"Ultimate strain: step {first['step']} (stress interpolated)",
+                                   (first["strain"], stress), xytext=(8, 8),
+                                   textcoords="offset points", fontsize=8)
         self._relayout(self.f_fig)
         self._f_blit.reset(self._f_art.values())
         self._rebuild_map(case, section, units, fiber_index)
@@ -933,9 +1106,21 @@ class OpenSeesHingeResultsDialog(QDialog):
                                  edgecolor=pal["outline"], lw=2, zorder=1))
             xs += list(outline[:, 0])
             ys += list(outline[:, 1])
-        if geo["tie"]:
-            ax.add_patch(Polygon(np.asarray(geo["tie"], float) * scale, closed=True, fill=False,
-                                 edgecolor="#00c853", lw=1.6, ls="--", zorder=3))
+        self._tie_artists = []
+        tie_paths = geo.get("ties") or ([geo["tie"]] if geo.get("tie") else [])
+        for tie_path in tie_paths:
+            artist = Polygon(np.asarray(tie_path, float) * scale, closed=True, fill=False,
+                             edgecolor="#00c853", lw=1.6, ls="--", zorder=3,
+                             visible=self.chk_show_ties.isChecked())
+            ax.add_patch(artist)
+            self._tie_artists.append(artist)
+        for segment in geo.get("segments", []):
+            coords = np.asarray(segment, float) * scale
+            artist, = ax.plot(coords[:, 0], coords[:, 1], color="#00c853", lw=1.6,
+                              ls="--", zorder=3, visible=self.chk_show_ties.isChecked())
+            self._tie_artists.append(artist)
+        self.chk_show_ties.setEnabled(bool(self._tie_artists))
+        self.lbl_geometry.setText(geo.get("geometry_note", ""))
         for rx, ry, dia in geo["rebars"]:
             # The recorded bar cell already draws this bar; avoid a second, red symbol.
             if not any(kind == "Rebar" and cell is not None
@@ -986,7 +1171,14 @@ class OpenSeesHingeResultsDialog(QDialog):
                 handles.append(Patch(facecolor=colors[meshed[0]], edgecolor=to_rgba(pal["text"], 0.6), label=name))
             else:
                 handles.append(Line2D([], [], marker="o", ls="", color=colors[members[0]], label=name))
-        style_legend(ax.legend(handles=handles, loc="upper right", fontsize=7))
+        if self._tie_artists:
+            handles.append(Line2D([], [], color="#00c853", lw=1.6, ls="--",
+                                  label="Ties" if self.chk_show_ties.isChecked() else "Ties (hidden)"))
+        legend = ax.legend(handles=handles, loc="lower center", bbox_to_anchor=(.5, 1.02),
+                           ncol=2, fontsize=7, borderaxespad=0, handlelength=1.7,
+                           columnspacing=.9)
+        style_legend(legend)
+        self._tie_legend_label = legend.get_texts()[-1] if self._tie_artists else None
         self._ring = ax.scatter([points[fiber_index, 0]], [points[fiber_index, 1]],
                                 s=sizes[fiber_index] * 3 + 60, facecolors="none",
                                 edgecolors=pal["ring"], linewidths=1.6, zorder=5)

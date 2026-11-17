@@ -55,6 +55,10 @@ class ShapeCard(QFrame):
         elif self.shape_id == "circ":
             p.drawEllipse(QPointF(cx, cy), 20, 20)
             
+        elif self.shape_id == "oct":
+            from core.octagonal_geometry import octagon_vertices
+            p.drawPolygon(QPolygonF([QPointF(cx+y, cy-z) for y,z in octagon_vertices(40.)]))
+
         elif self.shape_id == "pipe":
             path = QPainterPath()
             path.addEllipse(QPointF(cx, cy), 22, 22)
@@ -174,6 +178,7 @@ class AddFrameSectionPropertyDialog(QDialog):
             cards_to_show = [
                 ("rect", "Rectangular", 0),
                 ("circ", "Circular", 2),
+                ("oct", "Regular Octagonal", 7),
                 ("pipe", "Pipe", 3),
                 ("tube", "Tube", 4),
                 ("trap", "Trapezoidal", 5),

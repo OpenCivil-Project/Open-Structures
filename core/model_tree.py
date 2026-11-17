@@ -235,7 +235,11 @@ class ModelTreeDock(QDockWidget):
         sel_key = self._CATEGORY_TO_SELECTION_KEY.get(attr_name)
         if sel_key is None:
             return                                                               
-        self.selection_requested.emit({sel_key: [entity_id]})
+        # Keep the full Ctrl/Shift selection when the canvas is synchronized.
+        # Emitting only the clicked leaf loses mixed selections before Delete.
+        selected = self.selected_entity_ids()
+        self.selection_requested.emit({key: selected.get(category, [])
+                                       for category, key in self._CATEGORY_TO_SELECTION_KEY.items()})
 
     def _on_item_double_clicked(self, item, _col):
         payload = item.data(0, Qt.ItemDataRole.UserRole)

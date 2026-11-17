@@ -144,6 +144,13 @@ class DataManager:
         completely unaffected. See cable_elements.build_cable_elements for
         the actual logic.
         """
+        if not self.raw.get('cables', []):
+            # Match build_cable_elements' empty-model initialization while
+            # avoiding its optional catenary/SciPy imports for ordinary frames.
+            self.cable_segments = {}
+            self.cable_solve_results = {}
+            self.cable_meta = {}
+            return
         from cable_elements import build_cable_elements
         build_cable_elements(self)
 
@@ -153,6 +160,8 @@ class DataManager:
         above but for cables (nodal-lumped, not member_dist -- see that
         module's docstring for why). No-op if there are no cables.
         """
+        if not getattr(self, 'cable_meta', None):
+            return
         from cable_elements import generate_cable_self_weight_loads
         generate_cable_self_weight_loads(self)
 

@@ -38,6 +38,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app.ui.theme import apply_dialog_style, CurveStyleEditor
+from pathlib import Path
 from core.units import UNIT_SYSTEMS, MODEL_DISPLAY_UNITS, make_unit_converter
 
 PLOT_TYPES = [
@@ -80,7 +81,7 @@ def axis_unit_name(kind, conv):
 class PushoverParamEditDialog(QDialog):
     def __init__(self, parent, model, pset, existing_names, curve_names=()):
         super().__init__(parent)
-        self.setWindowTitle("Pushover Parameters - Force vs Displacement")
+        self.setWindowTitle("Plot preset")
         self.setModal(True)
         apply_dialog_style(self)
 
@@ -102,7 +103,7 @@ class PushoverParamEditDialog(QDialog):
     def _build_ui(self):
         outer = QVBoxLayout(self)
 
-        gen = QGroupBox("Parameters")
+        gen = QGroupBox("Plot")
         g = QGridLayout(gen)
 
         g.addWidget(QLabel("Name"), 0, 0)
@@ -122,12 +123,20 @@ class PushoverParamEditDialog(QDialog):
         g.setColumnStretch(1, 1)
         outer.addWidget(gen)
 
+        self.btn_appearance = QPushButton("Axes and appearance")
+        self.btn_appearance.setObjectName("secondary")
+        self.btn_appearance.setCheckable(True)
+        outer.addWidget(self.btn_appearance, alignment=Qt.AlignmentFlag.AlignLeft)
+
         ranges = QHBoxLayout()
         self.grp_x, self.chk_auto_x, self.edit_x_min, self.edit_x_max = self._range_group("Horizontal Range")
         self.grp_y, self.chk_auto_y, self.edit_y_min, self.edit_y_max = self._range_group("Vertical Range")
         ranges.addWidget(self.grp_x)
         ranges.addWidget(self.grp_y)
         outer.addLayout(ranges)
+        for group in (self.grp_x, self.grp_y):
+            group.hide()
+            self.btn_appearance.toggled.connect(group.setVisible)
 
         lab = QGroupBox("Axis Labels")
         lg = QGridLayout(lab)
@@ -141,21 +150,31 @@ class PushoverParamEditDialog(QDialog):
         lg.addWidget(self.edit_label_y, 1, 1)
         lg.setColumnStretch(1, 1)
         outer.addWidget(lab)
+        lab.hide()
+        self.btn_appearance.toggled.connect(lab.setVisible)
 
+        self.btn_notes = QPushButton("Notes")
+        self.btn_notes.setObjectName("secondary")
+        self.btn_notes.setCheckable(True)
+        outer.addWidget(self.btn_notes, alignment=Qt.AlignmentFlag.AlignLeft)
         notes = QGroupBox("Notes")
         nl = QVBoxLayout(notes)
         self.edit_notes = QPlainTextEdit()
         self.edit_notes.setFixedHeight(60)
         nl.addWidget(self.edit_notes)
         outer.addWidget(notes)
+        notes.hide()
+        self.btn_notes.toggled.connect(notes.setVisible)
 
         sty = QGroupBox("Analysis Curve Style")
         stl = QVBoxLayout(sty)
         self.style_curve = CurveStyleEditor(default_width=2.2, default_style="-")
         stl.addWidget(self.style_curve)
         outer.addWidget(sty)
+        sty.hide()
+        self.btn_appearance.toggled.connect(sty.setVisible)
 
-        ov = QGroupBox("Overlay Reference Curves")
+        ov = QGroupBox("Comparison curves")
         ovl = QVBoxLayout(ov)
         if self._curve_names:
             self.list_overlay = QListWidget()
@@ -168,8 +187,7 @@ class PushoverParamEditDialog(QDialog):
             ovl.addWidget(self.list_overlay)
         else:
             self.list_overlay = None
-            hint = QLabel('No reference curves defined. Use "Import Reference Curve..." '
-                          'in the Define Pushover Parameters list.')
+            hint = QLabel("No comparison curves imported.")
             hint.setWordWrap(True)
             hint.setStyleSheet("color: gray;")
             ovl.addWidget(hint)
@@ -287,10 +305,10 @@ class PushoverParamEditDialog(QDialog):
     def _on_accept(self):
         name = self.edit_name.text().strip()
         if not name:
-            QMessageBox.warning(self, "Name Required", "Please enter a name for this parameter set.")
+            QMessageBox.warning(self, "Name Required", "Enter a plot preset name.")
             return
         if name in self._existing:
-            QMessageBox.warning(self, "Duplicate Name", "A parameter set with that name already exists.")
+            QMessageBox.warning(self, "Duplicate Name", "A plot preset with that name already exists.")
             return
 
         self._commit_fields()
@@ -328,7 +346,7 @@ class PushoverParamEditDialog(QDialog):
 class PushoverParametersDialog(QDialog):
     def __init__(self, model, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Define Pushover Parameters - Force vs Displacement")
+        self.setWindowTitle("Plot presets and comparison curves")
         self.setModal(True)
         self.resize(560, 540)
         apply_dialog_style(self)
@@ -347,7 +365,7 @@ class PushoverParametersDialog(QDialog):
         outer = QVBoxLayout(self)
         row = QHBoxLayout()
 
-        left = QGroupBox("Pushover Parameters")
+        left = QGroupBox("Plot presets")
         ll = QVBoxLayout(left)
         self.list = QListWidget()
         self.list.currentRowChanged.connect(self._on_selection)
@@ -359,12 +377,12 @@ class PushoverParametersDialog(QDialog):
         ll.addWidget(self.lbl_summary)
         row.addWidget(left, 1)
 
-        right = QGroupBox("Click to:")
+        right = QGroupBox("Presets")
         rl = QVBoxLayout(right)
-        self.btn_add = QPushButton("Add New Parameters...")
-        self.btn_copy = QPushButton("Add Copy of Parameters...")
-        self.btn_modify = QPushButton("Modify/Show Parameters...")
-        self.btn_delete = QPushButton("Delete Parameters")
+        self.btn_add = QPushButton("Add...")
+        self.btn_copy = QPushButton("Duplicate...")
+        self.btn_modify = QPushButton("Edit...")
+        self.btn_delete = QPushButton("Delete")
         self.btn_delete.setObjectName("danger")
         self.btn_add.clicked.connect(self._on_add)
         self.btn_copy.clicked.connect(self._on_copy)
@@ -377,7 +395,7 @@ class PushoverParametersDialog(QDialog):
         row.addWidget(right)
         outer.addLayout(row, 1)
 
-        cgrp = QGroupBox("Reference Curves (experimental / literature, for overlay)")
+        cgrp = QGroupBox("Comparison curves")
         crow = QHBoxLayout(cgrp)
         self.list_curves = QListWidget()
         self.list_curves.setMinimumHeight(110)
@@ -385,9 +403,9 @@ class PushoverParametersDialog(QDialog):
         self.list_curves.itemDoubleClicked.connect(lambda *_: self._on_modify_curve())
         crow.addWidget(self.list_curves, 1)
         cbtns = QVBoxLayout()
-        self.btn_curve_import = QPushButton("Import Reference Curve...")
-        self.btn_curve_modify = QPushButton("Modify/Show Reference Curve...")
-        self.btn_curve_remove = QPushButton("Remove Reference Curve")
+        self.btn_curve_import = QPushButton("Import...")
+        self.btn_curve_modify = QPushButton("Edit...")
+        self.btn_curve_remove = QPushButton("Remove")
         self.btn_curve_remove.setObjectName("danger")
         self.btn_curve_import.clicked.connect(self._on_import_curve)
         self.btn_curve_modify.clicked.connect(self._on_modify_curve)
@@ -429,7 +447,7 @@ class PushoverParametersDialog(QDialog):
         self.btn_copy.setEnabled(have)
         self.btn_modify.setEnabled(have)
         self.btn_delete.setEnabled(have and len(self._sets) > 1)                                  
-        self.btn_delete.setToolTip("" if len(self._sets) > 1 else "At least one parameter set must exist.")
+        self.btn_delete.setToolTip("" if len(self._sets) > 1 else "Keep at least one plot preset.")
         if have:
             s = self._sets[row]
             self.lbl_summary.setText(f"{s.get('plot_type', '')}\nUnits: {s.get('units', '')}")
@@ -509,7 +527,8 @@ class PushoverParametersDialog(QDialog):
         if not (0 <= row < len(self._curves)):
             return
         old = self._curves[row]
-        dlg = ReferenceCurveImportDialog(self, [c["name"] for c in self._curves], curve=old)
+        dlg = ReferenceCurveImportDialog(self, [c["name"] for c in self._curves], curve=old,
+                                        reference_data_path=self._reference_data_path(old))
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         new = dlg.result_curve()
@@ -522,16 +541,38 @@ class PushoverParametersDialog(QDialog):
         self._curves[row] = new
         self._fill_curves(select=row)
 
+    def _reference_data_path(self, curve):
+        """Find an old curve's original data beside its project; verify its raw columns."""
+        from core.reference_curve import parse_numeric_table, curve_raw
+        model_path = getattr(self._model, "file_path", None)
+        source = curve.get("source")
+        if not model_path or not source:
+            return None
+        project_dir = Path(model_path).resolve().parent
+        for folder in (project_dir, project_dir.parent):
+            candidate = folder / Path(source).name
+            if not candidate.is_file():
+                continue
+            try:
+                table = parse_numeric_table(candidate)["data"]
+                rx, ry, *_ = curve_raw(curve)
+                if (len(table) == len(rx) and table[:, 0].tolist() == rx.tolist()
+                        and table[:, 1].tolist() == ry.tolist()):
+                    return str(candidate)
+            except (OSError, ValueError, KeyError):
+                continue
+        return None
+
     def _on_remove_curve(self):
         row = self.list_curves.currentRow()
         if not (0 <= row < len(self._curves)):
             return
         name = self._curves[row]["name"]
         used = [s["name"] for s in self._sets if name in (s.get("overlay_curves") or [])]
-        msg = f"Remove reference curve '{name}'?"
+        msg = f"Remove comparison curve '{name}'?"
         if used:
             msg += "\n\nIt is overlaid by: " + ", ".join(used) + "."
-        if QMessageBox.question(self, "Remove Reference Curve", msg) != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, "Remove Comparison Curve", msg) != QMessageBox.StandardButton.Yes:
             return
         del self._curves[row]
         for s in self._sets:

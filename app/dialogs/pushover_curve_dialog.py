@@ -29,14 +29,15 @@ the resultant is the force in the pushed direction, |Fz|.
 
 import json
 import os
+import copy
 
 import numpy as np
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QIntValidator, QPixmap
+from PyQt6.QtCore import Qt, QTimer, QEvent, pyqtSignal
+from PyQt6.QtGui import QColor, QIntValidator, QPixmap, QTextOption
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QComboBox, QPushButton,
     QLineEdit, QMenuBar, QSizePolicy, QFileDialog, QMenu,
-    QGroupBox, QCheckBox, QWidget
+    QGroupBox, QCheckBox, QWidget, QScrollArea, QFrame, QApplication, QPlainTextEdit
 )
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
@@ -45,9 +46,11 @@ from matplotlib.figure import Figure
 from app.ui.theme import apply_dialog_style, style_plot_axes, PlotNavigator, COLORS, RangeSlider
 from app.ui.metrics_panel import MetricsPanel
 from app.dialogs.pushover_parameters_dialog import (
-    PLOT_TYPES, PLOT_TYPE_AXES, axis_to_display, axis_unit_name
+    PLOT_TYPES, PLOT_TYPE_AXES, PushoverParamEditDialog, axis_to_display, axis_unit_name
 )
 from core.units import make_unit_converter, unit_registry, UNIT_SYSTEMS, MODEL_DISPLAY_UNITS
+from core.fiber_validity import loaded_validity
+from core.reference_curve import reference_curve_label
 
 DOF_INDEX = {"U1": 0, "U2": 1, "U3": 2, "R1": 3, "R2": 4, "R3": 5}
 
@@ -139,7 +142,8 @@ def _load_pushover_case(path, case_name):
     if info.get("engine") == "opensees" and dof_idx in (0, 1):
         _u, _v = os_hist.get("u_m"), os_hist.get("V_N")
         if _u and _v and len(_u) == len(_v) and len(_u) >= 2 and str(os_hist.get("control_node")) == str(node_id):
-            history = {"u": np.asarray(_u, dtype=float), "V": np.asarray(_v, dtype=float)}
+            history = {"u": np.asarray(_u, dtype=float), "V": np.asarray(_v, dtype=float),
+                       "steps": np.arange(1, len(_u) + 1, dtype=int)}
 
     return {
         "case_name": case_name,
@@ -147,6 +151,7 @@ def _load_pushover_case(path, case_name):
         "dof_name": dof_name,
         "steps": steps,
         "history": history,
+        "validity": loaded_validity(info.get("opensees_fiber_validity")),
                                                                                   
         "os_failed": (info.get("failed_steps") or None) if info.get("engine") == "opensees" else None,
     }
@@ -238,16 +243,10 @@ class PushoverCurveDialog(QDialog):
     """
     Analyze > Show Static Pushover Curve... display dialog.
 
-    "Pick a case, pick a parameter set, see the plot". The case is chosen
-    here (so it works for any case of a single or batch run); everything
-    about HOW the curve is drawn (plot type, units, axis range, labels,
-    notes) lives in the parameter sets defined under
-    Define > Pushover Parameter Sets > Force vs Displacement...
-    and saved with the model (model.pushover_param_sets). This dialog never
-    edits them (the model is locked once results exist anyway). The Units
-    box here only changes how THIS plot is shown, on the fly; it is not
-    written back to the set, and picking another set resets it to that
-    set's own units.
+    Cases and saved plot presets can be selected here. Plot settings edit
+    a local copy using the preset editor; model inputs, stored presets and
+    result files remain unchanged. Reloading saved presets clears local
+    edits. The Units box is also a temporary display choice.
 
     Read-only with respect to the model/results on disk -- it only plots
     what nonlinear_engine.py already wrote out for eligible cases.
@@ -259,11 +258,14 @@ class PushoverCurveDialog(QDialog):
     def __init__(self, parent, base_name, case_paths, model):
         super().__init__(parent)
         self.setWindowTitle("Pushover Curve")
-        self.resize(820, 870)
+        available = self.screen().availableGeometry()
+        self.resize(min(820, int(available.width() * .95)),
+                    min(870, int(available.height() * .9)))
         apply_dialog_style(self)
 
         self.base_name = base_name
         self.model = model
+        self._view_sets = {}
         self._overlay_override = {}                                                             
         self._ranges = {}                                                                    
         self._range_rows = []
@@ -303,12 +305,19 @@ class PushoverCurveDialog(QDialog):
         close_action.triggered.connect(self.reject)
         root.setMenuBar(self.menubar)
 
-        body = QHBoxLayout()
-        root.addLayout(body, 1)
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        content = QWidget()
+        body = QHBoxLayout(content)
+        body.setContentsMargins(0, 0, 0, 0)
+        self.scroll_area.setWidget(content)
+        root.addWidget(self.scroll_area, 1)
         outer = QVBoxLayout()                                                                     
         body.addLayout(outer, 1)
         self.metrics_panel = MetricsPanel(self)                                                 
         self.metrics_panel.hide()
+        self.metrics_panel.chk_valid_range.toggled.connect(self._on_valid_metrics_toggled)
         body.addWidget(self.metrics_panel)
         self._metrics_key = None
 
@@ -319,39 +328,52 @@ class PushoverCurveDialog(QDialog):
         self.combo_case.currentIndexChanged.connect(self._on_case_changed)
         top_row.addWidget(self.combo_case)
         top_row.addSpacing(16)
-        top_row.addWidget(QLabel("Pushover Parameters"))
+        top_row.addWidget(QLabel("Plot preset"))
         self.combo_sets = QComboBox()
         self.combo_sets.setMinimumWidth(180)
         self.combo_sets.currentIndexChanged.connect(self._on_set_changed)
         top_row.addWidget(self.combo_sets)
+        self.btn_plot_settings = QPushButton("Plot settings...")
+        self.btn_plot_settings.setObjectName("secondary")
+        self.btn_plot_settings.setToolTip("Adjust this view. Saved presets stay unchanged.")
+        self.btn_plot_settings.clicked.connect(self._on_plot_settings)
         top_row.addSpacing(16)
         top_row.addWidget(QLabel("Units"))
         self.combo_units = QComboBox()
         self.combo_units.addItems(UNIT_SYSTEMS)
         self.combo_units.currentIndexChanged.connect(self._redraw)
         top_row.addWidget(self.combo_units)
+        for combo in (self.combo_case, self.combo_sets, self.combo_units):
+            combo.installEventFilter(self)
         top_row.addSpacing(16)
-        self.btn_overlay = QPushButton("Reference Curves")
+        self.btn_overlay = QPushButton("Comparison curves")
         self.btn_overlay.setObjectName("secondary")
-        self.btn_overlay.setToolTip("Show/hide imported experimental curves on this plot.\nImport and edit them in Define > Pushover Parameter Sets.")
+        self.btn_overlay.setToolTip("Show or hide imported comparison curves.")
         self.menu_overlay = QMenu(self.btn_overlay)
         self.menu_overlay.aboutToShow.connect(self._rebuild_overlay_menu)
         self.btn_overlay.setMenu(self.menu_overlay)
-        top_row.addWidget(self.btn_overlay)
         self.btn_metrics = QPushButton("Metrics >>")
         self.btn_metrics.setObjectName("secondary")
         self.btn_metrics.setCheckable(True)
-        self.btn_metrics.setToolTip("Expand the dialog with the numbers of the analysis curve and of the\n"
-                                    "reference curves drawn here (peaks, dissipated energy, damping, stiffness)\n"
-                                    "and the comparison between them.")
+        self.btn_metrics.setToolTip("Show curve metrics and comparisons.")
         self.btn_metrics.toggled.connect(self._on_metrics_toggled)
-        top_row.addWidget(self.btn_metrics)
         top_row.addStretch(1)
         outer.addLayout(top_row)
+        actions_row = QHBoxLayout()
+        for button in (self.btn_plot_settings, self.btn_overlay, self.btn_metrics):
+            actions_row.addWidget(button)
+        actions_row.addStretch(1)
+        outer.addLayout(actions_row)
+        self.lbl_status = QLabel()
+        self.lbl_status.setWordWrap(True)
+        self.lbl_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.lbl_status.hide()
+        outer.addWidget(self.lbl_status)
 
         self.figure = Figure(figsize=(5, 4))
         self.canvas = FigureCanvas(self.figure)
         self.canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.canvas.setMinimumHeight(300)
         self.ax = self.figure.add_subplot(111)
         self.canvas.mpl_connect('motion_notify_event', self._on_mouse_move)
         self.canvas.mpl_connect('draw_event', self._on_draw_event)
@@ -360,7 +382,17 @@ class PushoverCurveDialog(QDialog):
         self.canvas.setToolTip("Mouse wheel: zoom   |   Drag: pan   |   Double-click: reset view")
         outer.addWidget(self.canvas, stretch=1)
 
-        self.grp_range = QGroupBox("Step Range  -  drag the handles, or drag the bar between them to slide the window")
+        self.btn_ranges = QPushButton("Select range")
+        self.btn_ranges.setObjectName("secondary")
+        self.btn_ranges.setCheckable(True)
+        outer.addWidget(self.btn_ranges, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.range_controls = QWidget()
+        range_layout = QVBoxLayout(self.range_controls)
+        range_layout.setContentsMargins(0, 0, 0, 0)
+        self.range_controls.hide()
+        self.btn_ranges.toggled.connect(self.range_controls.setVisible)
+        self.grp_range = QGroupBox("Analysis step range")
+        self.grp_range.setToolTip("Drag the handles to select a range, or drag between them to move it.")
         gl = QVBoxLayout(self.grp_range)
         gl.setContentsMargins(6, 4, 6, 4)
         gl.setSpacing(2)
@@ -383,31 +415,40 @@ class PushoverCurveDialog(QDialog):
             opts.addWidget(w)
         opts.addStretch(1)
         gl.addLayout(opts)
-        outer.addWidget(self.grp_range)
+        range_layout.addWidget(self.grp_range)
 
-        self.grp_ref = QGroupBox("Reference Curve Range")
+        self.grp_ref = QGroupBox("Comparison curve range")
         rl = QVBoxLayout(self.grp_ref)
         rl.setContentsMargins(6, 4, 6, 4)
         rl.setSpacing(2)
-        self.chk_sync = QCheckBox("Link to the analysis range (same % of the loading history)")
+        self.chk_sync = QCheckBox("Match loading-path progress")
         self.chk_sync.setChecked(True)
-        self.chk_sync.setToolTip("On: the reference follows the Step Range above, matched by loading-path progress\n"
-                                 "(cumulative displacement travelled), not by step count.\n"
-                                 "Only meaningful if both follow the same loading history.\n"
-                                 "Off: choose the point range of each reference curve yourself.")
+        self.chk_sync.setToolTip("Match cumulative displacement travelled. Use for curves with the same loading history.")
         self.chk_sync.toggled.connect(self._on_sync_toggled)
         rl.addWidget(self.chk_sync)
         self._ref_rows_layout = QVBoxLayout()
         self._ref_rows_layout.setSpacing(2)
         rl.addLayout(self._ref_rows_layout)
-        outer.addWidget(self.grp_ref)
+        range_layout.addWidget(self.grp_ref)
         self.grp_ref.hide()
+        outer.addWidget(self.range_controls)
 
-        self.lbl_notes = QLabel("")
-        self.lbl_notes.setWordWrap(True)
-        self.lbl_notes.setStyleSheet("color: gray;")
-        self.lbl_notes.hide()
-        outer.addWidget(self.lbl_notes)
+        self.btn_notes = QPushButton("Notes")
+        self.btn_notes.setObjectName("secondary")
+        self.btn_notes.setCheckable(True)
+        self.btn_notes.hide()
+        outer.addWidget(self.btn_notes, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.edit_notes = QPlainTextEdit()
+        self.edit_notes.setReadOnly(True)
+        self.edit_notes.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self.edit_notes.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self.edit_notes.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.edit_notes.setFixedHeight(80)
+        self.edit_notes.setStyleSheet("color: gray;")
+        self.edit_notes.setAccessibleName("Model notes")
+        self.edit_notes.hide()
+        self.btn_notes.toggled.connect(self.edit_notes.setVisible)
+        outer.addWidget(self.edit_notes)
 
         mouse_row = QHBoxLayout()
         mouse_row.addWidget(QLabel("Mouse Pointer Location"))
@@ -432,7 +473,21 @@ class PushoverCurveDialog(QDialog):
         self.btn_close.setDefault(True)
         self.btn_close.clicked.connect(self.accept)
         btn_row.addWidget(self.btn_close)
-        outer.addLayout(btn_row)
+        root.addLayout(btn_row)
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.Wheel:
+            popup = QApplication.activePopupWidget()
+            if popup is not None and (watched is popup or popup.isAncestorOf(watched)):
+                return super().eventFilter(watched, event)
+            bar = self.scroll_area.verticalScrollBar()
+            if event.pixelDelta().y():
+                bar.setValue(bar.value() - event.pixelDelta().y())
+            else:
+                QApplication.sendEvent(bar, event)
+            event.accept()
+            return True
+        return super().eventFilter(watched, event)
 
     def _reference_curves(self):
         return getattr(self.model, "reference_curves", None) or []
@@ -449,7 +504,7 @@ class PushoverCurveDialog(QDialog):
         pset = self._current_set()
         curves = self._reference_curves()
         if pset is None or not curves:
-            menu.addAction("(none defined - see Define > Pushover Parameter Sets)").setEnabled(False)
+            menu.addAction("No comparison curves imported").setEnabled(False)
             return
         active = self._active_overlay(pset)
         for c in curves:
@@ -481,6 +536,8 @@ class PushoverCurveDialog(QDialog):
 
     def reload_sets(self):
         """(Re)fills the picker from the model, keeping the current selection if it still exists."""
+        self._metrics_key = None
+        self._view_sets.clear()
         self._series_cache.clear()
         self._conv_cache.clear()
         prev = self.combo_sets.currentText()
@@ -522,7 +579,30 @@ class PushoverCurveDialog(QDialog):
     def _current_set(self):
         i = self.combo_sets.currentIndex()
         sets = self._sets()
-        return sets[i] if 0 <= i < len(sets) else None
+        if not 0 <= i < len(sets):
+            return None
+        saved = sets[i]
+        return self._view_sets.get(saved["name"], saved)
+
+    def _on_plot_settings(self):
+        """Use the existing editor for a local result view, without changing saved inputs."""
+        pset = self._current_set()
+        if pset is None:
+            return
+        dlg = PushoverParamEditDialog(self, self.model, copy.deepcopy(pset),
+                                     [s["name"] for s in self._sets()],
+                                     [c["name"] for c in self._reference_curves()])
+        dlg.setWindowTitle("Plot settings — this view")
+        dlg.edit_name.setReadOnly(True)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        values = dlg.result_values()
+        values["name"] = pset["name"]
+        self._view_sets[pset["name"]] = values
+        self._overlay_override.pop(pset["name"], None)
+        self._metrics_key = None
+        self._sync_units_combo()
+        self._redraw()
 
     def _current_case(self):
         name = self.combo_case.currentText()
@@ -955,11 +1035,13 @@ class PushoverCurveDialog(QDialog):
         self._bg = None
         self.ax.clear()
         style_plot_axes(self.figure, self.ax)
-        self.lbl_notes.hide()
+        self.edit_notes.hide()
+        self.btn_notes.hide()
+        self.lbl_status.hide()
 
         pset = self._current_set()
         if pset is None:
-            self._message_plot("No pushover parameter sets defined.\nSee Define > Pushover Parameter Sets.")
+            self._message_plot("No plot presets defined.")
             return
 
         case_name, case = self._current_case()
@@ -993,7 +1075,7 @@ class PushoverCurveDialog(QDialog):
             lines, dots = [], []
             for k, (xs, ys) in enumerate(r["segs"]):
                 (ln,) = self.ax.plot(xs, ys, color=color, linewidth=rlw, linestyle=rls, zorder=1,
-                                     label=rc["name"] if k == 0 else "_nolegend_")
+                                     label=reference_curve_label(rc) if k == 0 else "_nolegend_")
                 lines.append(_animated(ln))
                 dot = None
                 if not r["full"]:
@@ -1030,6 +1112,7 @@ class PushoverCurveDialog(QDialog):
             art["an_dots"].append(dot)
             art["legend_an"].append(n_ref_entries + k)
 
+        self._draw_validity_marker(st)
         self.ax.axhline(0, color=COLORS["text_secondary"], lw=0.8)
         self.ax.axvline(0, color=COLORS["text_secondary"], lw=0.8)
         self.ax.ticklabel_format(style="sci", axis="both", scilimits=(-2, 4), useMathText=True)
@@ -1046,14 +1129,23 @@ class PushoverCurveDialog(QDialog):
             art["leg"] = _animated(leg)
 
         notes = (pset.get("notes") or "").strip()
+        status = []
+        self.lbl_status.setToolTip("")
         if case.get("os_failed"):
             u_stop = conv.to_display_length(case["steps"][-1]["disp"])
-            fail_note = (f"Analysis stopped at u = {u_stop:.6g} {conv.length_unit_name} "
-                         f"(OpenSees did not converge); only the converged part of the curve is shown.")
-            notes = f"{notes}\n{fail_note}" if notes else fail_note
+            status.append(f"Stopped at {u_stop:.6g} {conv.length_unit_name}: OpenSees did not converge.")
+            self.lbl_status.setToolTip("Only converged states are shown.")
+        first = (case.get("validity") or {}).get("first_exceedance")
+        if first:
+            status.append(f"Material strain limit reached at step {first['step']}.")
+        self.lbl_status.setText("  ".join(status))
+        self.lbl_status.setVisible(bool(status))
         if notes:
-            self.lbl_notes.setText(notes)
-            self.lbl_notes.show()
+            # Redraws for units/ranges keep the reader's position in long notes.
+            if self.edit_notes.toPlainText() != notes:
+                self.edit_notes.setPlainText(notes)
+            self.btn_notes.show()
+            self.edit_notes.setVisible(self.btn_notes.isChecked())
 
         art["animated"].sort(key=lambda a: a.get_zorder())
         self.figure.tight_layout()
@@ -1065,23 +1157,58 @@ class PushoverCurveDialog(QDialog):
         self._art = art
         self.canvas.draw_idle()
 
+    def _draw_validity_marker(self, st):
+        """Always mark the first known material crossing, independent of metrics."""
+        case = st["case"]
+        first = (case.get("validity") or {}).get("first_exceedance")
+        if not first:
+            return
+        step = first["step"]
+        hist = case.get("history")
+        interpolated = False
+        if hist is not None and st["pset"].get("plot_type", PLOT_TYPES[0]) == PLOT_TYPES[0] and step > 0:
+            index = int(np.searchsorted(hist["steps"], step))
+            if index >= len(hist["u"]) or hist["steps"][index] != step:
+                return
+            x = st["conv"].to_display_length(hist["u"][index])
+            y = st["conv"].to_display_force(hist["V"][index])
+        else:
+            steps = self._case_steps(case)
+            if step < steps[0] or step > steps[-1]:
+                return
+            interpolated = not bool(np.any(steps == step))
+            x = np.interp(step, steps, st["x_vals"])
+            y = np.interp(step, steps, st["y_vals"])
+        self.ax.plot([x], [y], marker="X", markersize=9, linestyle="none",
+                     color=COLORS.get("danger", "#c0392b"), zorder=6)
+        suffix = " (interpolated on saved curve)" if interpolated else ""
+        prefix = "Material strain limit" if case["validity"]["available"] else "Known strain limit; other limits unavailable"
+        self.ax.annotate(f"{prefix}: step {step}{suffix}", (x, y), xytext=(8, 8),
+                         textcoords="offset points", fontsize=8, color=COLORS["text_primary"])
+
+    def _on_valid_metrics_toggled(self, _on):
+        self._metrics_key = None
+        self._refresh_metrics()
+
     def _on_metrics_toggled(self, on):
         """Show/hide the metrics panel and grow/shrink the dialog by the panel's width."""
         panel = self.metrics_panel
         w0 = self.width()                                                                                       
         if on:
+            self._width_without_metrics = w0
             self._refresh_metrics()
             w = max(panel.minimumWidth(), 520)
             panel.setFixedWidth(w)
             panel.show()
-            self.resize(w0 + w + 8, self.height())
+            available = self.screen().availableGeometry()
+            self.resize(min(w0 + w + 8, int(available.width() * .95)), self.height())
             self.btn_metrics.setText("<< Metrics")
         else:
             w = panel.width() + 8
             panel.hide()
             self.layout().invalidate()
             self.layout().activate()                                                                                         
-            self.resize(w0 - w, self.height())
+            self.resize(getattr(self, "_width_without_metrics", w0 - w), self.height())
             self.btn_metrics.setText("Metrics >>")
 
     def _metrics_xy(self, case, ptype, conv):
@@ -1105,31 +1232,48 @@ class PushoverCurveDialog(QDialog):
         case_name, case = self._current_case()
         if pset is None or case is None or not case["steps"]:
             self._metrics_key = None
+            panel.set_validity(None)
             panel.set_data(None)
             return
+        validity = loaded_validity(case.get("validity"))
+        panel.set_validity(validity)
         ptype = pset.get("plot_type")
         if ptype not in PLOT_TYPES:
             ptype = PLOT_TYPES[0]
         if PLOT_TYPE_AXES[ptype] != ("length", "force"):
             self._metrics_key = None
+            panel.chk_valid_range.setEnabled(False)
+            panel.chk_valid_range.setToolTip("Metrics require a force-versus-displacement plot.")
             panel.set_data(None)
-            panel.lbl_note.setText("Metrics need a force-vs-displacement plot type "
-                                   "(pick another Pushover Parameters set).")
+            panel._message("Metrics require force versus displacement. Change Plot settings.")
             return
         conv = self._conv()
         refs = self._active_ref_curves(pset)
+        valid_only = panel.chk_valid_range.isChecked() and panel.chk_valid_range.isEnabled()
         key = (case_name, ptype, conv.length_unit_name, conv.force_unit_name,
-               tuple((rc["name"], len(rc["x"])) for _, rc in refs))
+               valid_only, validity.get("valid_up_to_step"),
+               tuple((rc["name"], len(rc["x"]), rc.get("feff_to_fh", False),
+                      rc.get("p_delta_label"), rc.get("axial_load_N"), rc.get("Lmeas_m"),
+                      rc.get("x_unit"), rc.get("y_unit"), rc.get("flip_x"), rc.get("flip_y"),
+                      rc.get("scale_x"), rc.get("scale_y"), rc.get("ram_to_fh", False),
+                      rc.get("L_top"), rc.get("L_bottom"), rc.get("arm_unit"),
+                      rc.get("L_inflection_m")) for _, rc in refs))
         if key == self._metrics_key:
             return
         self._metrics_key = key
         x, y, note = self._metrics_xy(case, ptype, conv)
-        ref_data = [(rc["name"],
+        ref_data = [(reference_curve_label(rc),
                      conv.to_display_length(np.asarray(rc["x"], dtype=float)),
                      conv.to_display_force(np.asarray(rc["y"], dtype=float))) for _, rc in refs]
         notes = [note]
+        if valid_only:
+            hist = case.get("history")
+            steps = hist["steps"] if hist is not None and ptype == PLOT_TYPES[0] else self._case_steps(case)
+            count = int(np.searchsorted(steps, validity["valid_up_to_step"], side="right"))
+            x, y = x[:count], y[:count]
+            notes.append("Analysis metrics stop before the first material strain limit. Comparison metrics use the full history.")
         if not ref_data:
-            notes.append("Turn on a reference curve (Reference Curves button) to compare with it.")
+            notes.append("Add a comparison curve to compare metrics.")
         panel.set_data((x, y), ref_data, x_unit=conv.length_unit_name, y_unit=conv.force_unit_name,
                        primary_name=f"Analysis", notes=notes)
 

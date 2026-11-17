@@ -1,0 +1,140 @@
+{
+  "date": "2026-11-14",
+  "manual_source": "Documentation/performance_database_manual_1-0.pdf",
+  "manual_sha256": "071dc9d344ef3abdc971e3c66625d75deeebd6c2ad0c599f156ffb8b51fa732a",
+  "manifest_sha256": "a97085d0ac139538fb5e71c47880908c8eb970e9d6e747c97383fd07a7fedd01",
+  "manual_counts": {
+    "Rectangular": 274,
+    "Spiral": 160,
+    "total": 434
+  },
+  "matched_counts": {
+    "Rectangular": 252,
+    "Spiral": 160,
+    "total": 412
+  },
+  "manual_only_counts": {
+    "Rectangular": 22,
+    "Spiral": 0,
+    "total": 22
+  },
+  "online_only_counts": {
+    "Rectangular": 1,
+    "Spiral": 3,
+    "total": 4
+  },
+  "online_counts": {
+    "Rectangular": 253,
+    "Spiral": 163,
+    "total": 416
+  },
+  "alias_row_count": 120,
+  "logs": [
+    {
+      "file": "scrape_ids_001_208.jsonl",
+      "rows": 208,
+      "status_counts": {
+        "scraped": 208
+      }
+    },
+    {
+      "file": "scrape_ids_209_416.jsonl",
+      "rows": 27,
+      "status_counts": {
+        "scraped": 26,
+        "failed": 1
+      }
+    },
+    {
+      "file": "scrape_ids_235_416.jsonl",
+      "rows": 154,
+      "status_counts": {
+        "unavailable": 2,
+        "scraped": 151,
+        "failed": 1
+      }
+    },
+    {
+      "file": "scrape_ids_388_416.jsonl",
+      "rows": 29,
+      "status_counts": {
+        "scraped": 29
+      }
+    },
+    {
+      "file": "scrape_sample_log.jsonl",
+      "rows": 2,
+      "status_counts": {
+        "scraped": 1,
+        "failed": 1
+      }
+    },
+    {
+      "file": "scrape_sample_spiral_log.jsonl",
+      "rows": 1,
+      "status_counts": {
+        "scraped": 1
+      }
+    }
+  ],
+  "final_source_counts": {
+    "scraped": 414,
+    "unavailable": 2
+  },
+  "non_scraped_events": [
+    {
+      "file": "scrape_ids_209_416.jsonl",
+      "id": 235,
+      "folder": "Pujol 2002, No. 20-3-1.5N (Rectangular)",
+      "status": "failed",
+      "reason": "Metadata incomplete"
+    },
+    {
+      "file": "scrape_ids_235_416.jsonl",
+      "id": 235,
+      "folder": "Pujol 2002, No. 20-3-1.5N (Rectangular)",
+      "status": "unavailable",
+      "reason": "Source page has no Resources row or force-displacement link",
+      "source_comment": "Comments:\tMissing FD data, L, Lmeas, Ltop",
+      "source_url": "https://nisee.berkeley.edu/spd/servlet/display?format=html&id=235",
+      "metadata_bytes_http": 5447,
+      "numeric_rows": 0,
+      "sha256": "256d8115a7b8c5e38629d85e603d703a66c97a5501a715116eb0ee47035aeb6a"
+    },
+    {
+      "file": "scrape_ids_235_416.jsonl",
+      "id": 236,
+      "folder": "Pujol 2002, No. 20-3-1.5S (Rectangular)",
+      "status": "unavailable",
+      "reason": "Source page has no Resources row or force-displacement link",
+      "source_comment": "Comments:\tMissing FD data, L, Lmeas, Ltop",
+      "source_url": "https://nisee.berkeley.edu/spd/servlet/display?format=html&id=236",
+      "metadata_bytes_http": 5447,
+      "numeric_rows": 0,
+      "sha256": "c282b20e0bc7c5c328c4e092e3090e8f8b4799b31c77225402ba43733f1ae0bc"
+    },
+    {
+      "file": "scrape_sample_log.jsonl",
+      "id": 254,
+      "folder": "Davey 1975, No. 1 (Spiral)",
+      "status": "failed",
+      "reason": "Could not uniquely find Resources force-displacement link"
+    },
+    {
+      "file": "scrape_ids_235_416.jsonl",
+      "id": 388,
+      "folder": "Nelson and Price 2000, Col1 (Spiral)",
+      "status": "failed",
+      "reason": "Resource has no numeric force-displacement rows"
+    }
+  ],
+  "failed_then_recovered_ids": [
+    254,
+    388
+  ],
+  "unavailable_ids": [
+    235,
+    236
+  ],
+  "verification": "434unique manual rows;438union rows;412one-to-one matches;22manual-only;4online-only;all416metadata+FD paths present;235/236FD files explicitUNAVAILABLE placeholders;414numeric-source scrape records; no unresolved scraper failure. No structural analysis."
+}

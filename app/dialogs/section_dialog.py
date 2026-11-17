@@ -1,4 +1,5 @@
 import os
+import math
 import pandas as pd                                                                     
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, 
                              QListWidget, QPushButton, QFormLayout, QLineEdit, 
@@ -9,15 +10,17 @@ from PyQt6.QtCore import Qt, QRectF, QPointF
 from PyQt6.QtGui import QPainter, QColor, QPen, QBrush, QPainterPath, QPolygonF
 from core.units import unit_registry
 from core.properties import (RectangularSection, ISection, Material, 
-                             GeneralSection, CircularSection, 
+                             GeneralSection, CircularSection, OctagonalSection,
                              PipeSection, TubeSection, TrapezoidalSection,
                              ArbitrarySection)
 from app.section_designer.section_designer_dialog import SectionDesignerDialog
 from core.integrity_checks import check_section_in_use
 from app.dialogs.section_manager_dialog import ShapeCard, AddFrameSectionPropertyDialog
 from app.ui.theme import apply_dialog_style
+from app.ui.details_panel import DetailsPanel
 from app.dialogs.reinforcement_dialog import ReinforcementDialog
 from core.properties import ReinforcementData
+from core.reinforcement_geometry import section_tie_geometry
 
 LENGTH_SCALES = {
     "m":  1.0,
@@ -91,6 +94,11 @@ class SmartDoubleInput(QLineEdit):
         else:
             txt = f"{v:.4f}"
         self.setText(txt + self._get_suffix())
+
+class ExactLengthInput(SmartDoubleInput):
+    """Keep newly added shape dimensions exact through selected-unit changes."""
+    def _render_text(self):
+        self.setText(f"{self._value:.17g}" + self._get_suffix())
 
 class AISCSelectionDialog(QDialog):
     """Dialog to select a specific shape from the loaded AISC list."""
@@ -166,16 +174,16 @@ class SectionPreviewWidget(QFrame):
         for i in range(0, w, 20): painter.drawLine(i, 0, i, h)
         for i in range(0, h, 20): painter.drawLine(0, i, w, i)
         
-        origin_x = w - 15                                           
+        origin_x = w - 45
         origin_y = h - 10
-        axis_len = 35
+        axis_len = 25
 
         painter.setPen(QPen(Qt.GlobalColor.black, 2))
         
-        painter.drawLine(origin_x, origin_y, origin_x - axis_len, origin_y)
+        painter.drawLine(origin_x, origin_y, origin_x + axis_len, origin_y)
                          
-        painter.drawLine(origin_x - axis_len, origin_y, origin_x - axis_len + 5, origin_y - 3)
-        painter.drawLine(origin_x - axis_len, origin_y, origin_x - axis_len + 5, origin_y + 3)
+        painter.drawLine(origin_x + axis_len, origin_y, origin_x + axis_len - 5, origin_y - 3)
+        painter.drawLine(origin_x + axis_len, origin_y, origin_x + axis_len - 5, origin_y + 3)
         
         painter.drawLine(origin_x, origin_y, origin_x, origin_y - axis_len)
                          
@@ -187,9 +195,9 @@ class SectionPreviewWidget(QFrame):
         font.setPointSize(9)
         painter.setFont(font)
         
-        painter.drawText(origin_x - axis_len - 14, origin_y + 4, "3")
+        painter.drawText(origin_x + axis_len + 6, origin_y + 4, "2")
                                                       
-        painter.drawText(origin_x - 4, origin_y - axis_len - 8, "2")
+        painter.drawText(origin_x - 4, origin_y - axis_len - 8, "3")
         
         p = self.params
         if p["type"] == "general":
@@ -239,6 +247,15 @@ class SectionPreviewWidget(QFrame):
             draw_d = d * scale
             painter.drawEllipse(QRectF(cx - draw_d/2, cy - draw_d/2, draw_d, draw_d))
             
+        elif p["type"] == "oct":
+            from core.octagonal_geometry import octagon_vertices
+            d = p["oct_d"]
+            if d <= 0:
+                return
+            scale = 140.0 / d
+            painter.drawPolygon(QPolygonF([QPointF(cx+y*scale, cy-z*scale)
+                                            for y, z in octagon_vertices(d)]))
+
         elif p["type"] == "pipe":
             d = p["pipe_d"]
             t = p["pipe_t"]
@@ -319,6 +336,22 @@ class SectionPreviewWidget(QFrame):
                         for v in verts
                     ])
                     painter.drawPolygon(poly)
+
+        # Coordinates use the same local-2/local-3 frame as the section and bars.
+        # Draw transverse steel first so longitudinal bar centres stay visible.
+        tie_geometry = p.get("tie_geometry", {})
+        if p["type"] in ("rect", "circ", "oct"):
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor("#00c853"), 1.6, Qt.PenStyle.DashLine))
+            for path in tie_geometry.get("paths", []):
+                painter.drawPolyline(QPolygonF([
+                    QPointF(cx + y * scale, cy - z * scale) for y, z in path
+                ]))
+            for segment in tie_geometry.get("segments", []):
+                painter.drawLine(
+                    QPointF(cx + segment[0][0] * scale, cy - segment[0][1] * scale),
+                    QPointF(cx + segment[1][0] * scale, cy - segment[1][1] * scale),
+                )
 
         rebars = p.get("rebars", [])
         if rebars:
@@ -499,7 +532,8 @@ class AddSectionDialog(QDialog):
             "Pipe", 
             "Tube", 
             "Trapezoidal", 
-            "General / Custom"
+            "General / Custom",
+            "Regular Octagonal"
         ])               
         form.addRow("Shape:", self.type_combo)
 
@@ -610,6 +644,19 @@ class AddSectionDialog(QDialog):
         pg_gen.setLayout(fg)
         self.stack.addWidget(pg_gen)    
         
+        pg_oct = QWidget(); fo = QFormLayout()
+        self.oct_d_spin = ExactLengthInput(0.5 * self._l_scale, "length", self.combo_length.currentText())
+        self.all_inputs.append(self.oct_d_spin)
+        fo.addRow("Flat-to-flat depth (t3):", self.oct_d_spin)
+        self.btn_reinf_oct = QPushButton("Concrete Reinforcement...")
+        self.btn_reinf_oct.clicked.connect(lambda: self._open_reinforcement_dialog("circular"))
+        fo.addRow("", self.btn_reinf_oct)
+        self.lbl_oct_reason = QLabel("Regular octagon with circular hoop/spiral core and bars on a circle.")
+        self.lbl_oct_reason.setWordWrap(True)
+        fo.addRow("", self.lbl_oct_reason)
+        pg_oct.setLayout(fo)
+        self.stack.addWidget(pg_oct)
+
         in_layout.addWidget(self.stack)
         input_grp.setLayout(in_layout)
 
@@ -625,6 +672,19 @@ class AddSectionDialog(QDialog):
         
         prev_layout.addWidget(QLabel("Preview"), 0, Qt.AlignmentFlag.AlignCenter)
         prev_layout.addWidget(self.preview_widget, 0, Qt.AlignmentFlag.AlignCenter)
+        self.preview_reinforcement_legend = QLabel(
+            '<span style="color:#d32f2f">Red: bars</span> &nbsp; '
+            '<span style="color:#00c853">Green: ties</span>'
+        )
+        self.preview_reinforcement_legend.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        prev_layout.addWidget(self.preview_reinforcement_legend)
+        self.preview_tie_note = QLabel()
+        self.preview_tie_note.setWordWrap(True)
+        self.preview_tie_note.setFixedWidth(235)
+        prev_layout.addWidget(self.preview_tie_note, 0, Qt.AlignmentFlag.AlignCenter)
+        self.preview_tie_details = DetailsPanel("Drawing details")
+        self.preview_tie_details.setFixedWidth(235)
+        prev_layout.addWidget(self.preview_tie_details, 0, Qt.AlignmentFlag.AlignCenter)
         prev_layout.addStretch()
         prev_layout.addWidget(self.btn_props)
         prev_layout.addWidget(self.btn_mods)
@@ -706,7 +766,7 @@ class AddSectionDialog(QDialog):
                   self.i_ttop_spin, self.i_tw_spin, self.i_wbot_spin, self.i_tbot_spin,
                   self.circ_d_spin, self.pipe_d_spin, self.pipe_t_spin, 
                   self.tube_d_spin, self.tube_b_spin, self.tube_tf_spin, self.tube_tw_spin,
-                  self.trap_d_spin, self.trap_btop_spin, self.trap_bbot_spin]:
+                  self.trap_d_spin, self.trap_btop_spin, self.trap_bbot_spin, self.oct_d_spin]:
             s.editingFinished.connect(self.update_preview)
 
     def on_type_changed(self, idx):
@@ -724,20 +784,40 @@ class AddSectionDialog(QDialog):
         """Open the Concrete Reinforcement dialog for the active Rectangular/
         Circular/Trapezoidal page. config is 'rectangular' or 'circular' —
         it locks which field set is shown, matching the shape it was opened from."""
+        def current_tie_core():
+            if config != "rectangular" or self.type_combo.currentIndex() != 0:
+                return None
+            cover = float(dlg.col_cover.text() or 0.0)
+            diameter = next((bar["diameter"] for bar in self.model.rebar_sizes
+                             if bar["id"] == dlg.col_tie_size.currentText()), 0.0)
+            return (self.b_spin.value() / self._l_scale - 2.0 * cover - diameter,
+                    self.h_spin.value() / self._l_scale - 2.0 * cover - diameter)
+
+        material = self.model.materials.get(self.mat_combo.currentText())
+        nonlinear = getattr(material, "nonlinear", None)
         dlg = ReinforcementDialog(self.model, config=config,
-                                   reinforcement=self.pending_reinforcement, parent=self)
+                                   reinforcement=self.pending_reinforcement, parent=self,
+                                   core_dims=current_tie_core,
+                                   confinement_model=getattr(nonlinear, "os_confinement_model", "Mander"))
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.pending_reinforcement = dlg.result_data
             self.update_preview()
 
     def update_preview(self):
         idx = self.type_combo.currentIndex()
+        failed_depth = getattr(self, "_oct_unavailable_depth", None)
+        if failed_depth is not None and (idx != 7 or self._get_si(self.oct_d_spin) != failed_depth):
+            self._oct_unavailable_depth = None
+            self.btn_ok.setEnabled(True)
+            self.btn_props.setEnabled(True)
+            self.lbl_oct_reason.setText("Regular octagon with circular hoop/spiral core and bars on a circle.")
         if idx == 0: st = "rect"
         elif idx == 1: st = "i_sec"
         elif idx == 2: st = "circ"
         elif idx == 3: st = "pipe"
         elif idx == 4: st = "tube"
         elif idx == 5: st = "trap"
+        elif idx == 7: st = "oct"
         else: st = "general"                                              
         
         p = {
@@ -752,6 +832,7 @@ class AddSectionDialog(QDialog):
             "t_bot": self._get_si(self.i_tbot_spin),
                                 
             "circ_d": self._get_si(self.circ_d_spin),
+            "oct_d": self._get_si(self.oct_d_spin),
             "pipe_d": self._get_si(self.pipe_d_spin), 
             "pipe_t": self._get_si(self.pipe_t_spin),
             "tube_d": self._get_si(self.tube_d_spin), 
@@ -764,18 +845,30 @@ class AddSectionDialog(QDialog):
         }
 
         rebars = []
+        tie_geometry = {"paths": [], "segments": [], "layout": "", "note": ""}
         if self.pending_reinforcement:
             reinf = self.pending_reinforcement
             
             def get_dia(bar_id, fallback):
                 for r in getattr(self.model, "rebar_sizes", []):
-                    if r["id"] == bar_id: return r["diameter"]
+                    if r["id"] == bar_id: return r.get("diameter") if st == "oct" else r["diameter"]
                 return fallback
                 
-            long_dia = get_dia(reinf.long_bar_size, 0.02)
-            tie_dia = get_dia(reinf.tie_bar_size, 0.01)
+            long_dia = get_dia(reinf.long_bar_size, None if st == "oct" else 0.02)
+            tie_dia = get_dia(reinf.tie_bar_size, None if st == "oct" else 0.01)
+            oct_preview_available = (st != "oct" or all(
+                isinstance(value, (int, float)) and not isinstance(value, bool)
+                and math.isfinite(value) and value > 0 for value in (long_dia, tie_dia)))
+            if st == "oct":
+                cover, count = reinf.clear_cover, reinf.num_bars_circ
+                oct_preview_available = (oct_preview_available and all(
+                    isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+                    for value in (cover, count)) and cover >= 0 and count >= 2 and float(count).is_integer())
+            if not oct_preview_available:
+                tie_geometry["note"] = "Octagonal reinforcement preview requires explicit bar diameters, nonnegative cover and integer bar count."
+                long_dia = tie_dia = 0.
             
-            eff_cover = reinf.clear_cover + tie_dia + (long_dia / 2.0)
+            eff_cover = (reinf.clear_cover + tie_dia + (long_dia / 2.0)) if oct_preview_available else 0.
             
             if st == "rect" and reinf.config == "rectangular" and reinf.design_type == "column":
                 b = self._get_si(self.b_spin)
@@ -784,30 +877,73 @@ class AddSectionDialog(QDialog):
                 y_min, y_max = -b/2 + eff_cover, b/2 - eff_cover
                 z_min, z_max = -h/2 + eff_cover, h/2 - eff_cover
                 
-                n3, n2 = reinf.num_bars_3dir, reinf.num_bars_2dir
-                if n3 >= 2 and n2 >= 2 and b > 2*eff_cover and h > 2*eff_cover:
+                opensees = str(getattr(self.model, "analysis_engine", "native")).lower() == "opensees"
+                # OpenSees assigns 2dir along width and 3dir along depth. Keep
+                # the native generator's existing face-count interpretation.
+                n_width, n_depth = ((reinf.num_bars_2dir, reinf.num_bars_3dir)
+                                    if opensees else
+                                    (reinf.num_bars_3dir, reinf.num_bars_2dir))
+                if n_width >= 2 and n_depth >= 2 and b > 2*eff_cover and h > 2*eff_cover:
                                                  
-                    for i in range(n3):
-                        y = y_min + i * (y_max - y_min) / (n3 - 1)
+                    for i in range(n_width):
+                        y = y_min + i * (y_max - y_min) / (n_width - 1)
                         rebars.append((y, z_max, long_dia))
                         rebars.append((y, z_min, long_dia))
                                                             
-                    for i in range(1, n2 - 1):
-                        z = z_min + i * (z_max - z_min) / (n2 - 1)
+                    for i in range(1, n_depth - 1):
+                        z = z_min + i * (z_max - z_min) / (n_depth - 1)
                         rebars.append((y_min, z, long_dia))
                         rebars.append((y_max, z, long_dia))
                         
-            elif st == "circ" and reinf.config == "circular" and reinf.design_type == "column":
-                import math
-                d = self._get_si(self.circ_d_spin)
-                n = reinf.num_bars_circ
+            elif st in ("circ", "oct") and oct_preview_available and reinf.config == "circular" and reinf.design_type == "column":
+                d = self._get_si(self.oct_d_spin if st == "oct" else self.circ_d_spin)
+                n = int(reinf.num_bars_circ) if st == "oct" else reinf.num_bars_circ
                 if n >= 2 and d > 2*eff_cover:
                     r_reinf = d/2 - eff_cover
                     for i in range(n):
                         theta = 2.0 * math.pi * i / n
                         rebars.append((r_reinf * math.cos(theta), r_reinf * math.sin(theta), long_dia))
 
+            if ((st == "rect" and reinf.config == "rectangular") or
+                    (st in ("circ", "oct") and oct_preview_available and reinf.config == "circular")):
+                shape = ({"type": "rectangular", "b": p["b"], "h": p["h"]}
+                         if st == "rect" else {"type": "octagonal" if st == "oct" else "circular",
+                                                "d": p["oct_d"] if st == "oct" else p["circ_d"]})
+                tie_geometry = section_tie_geometry(
+                    shape, reinf,
+                    {bar["id"]: bar["diameter"] for bar in getattr(self.model, "rebar_sizes", [])},
+                    opensees=str(getattr(self.model, "analysis_engine", "native")).lower() == "opensees",
+                )
+
         p["rebars"] = rebars
+        p["tie_geometry"] = tie_geometry
+
+        has_reinforcement = bool(rebars or tie_geometry["paths"] or tie_geometry["segments"])
+        self.preview_reinforcement_legend.setVisible(has_reinforcement)
+        drawing_note = tie_geometry["note"]
+        self.preview_tie_details.setText(drawing_note)
+        self.preview_tie_details.setVisible(bool(drawing_note))
+        actionable = any(word in drawing_note.lower() for word in ("undefined", "invalid", "incomplete", "requires", "needs", "nonnegative"))
+        if actionable:
+            preview_note = drawing_note
+        elif "nearest-integer" in drawing_note:
+            preview_note = "Schematic ties; fractional leg counts."
+        elif tie_geometry["segments"]:
+            preview_note = "Schematic cross-ties."
+        elif tie_geometry.get("custom"):
+            preview_note = "Custom hoop centerlines."
+        else:
+            preview_note = ""
+        self.preview_tie_note.setText(preview_note)
+        self.preview_tie_note.setMinimumHeight(
+            max(0, self.preview_tie_note.heightForWidth(self.preview_tie_note.width()))
+            if preview_note else 0
+        )
+        self.preview_tie_note.setVisible(bool(preview_note))
+        self.preview_widget.setToolTip(
+            "Green lines show transverse reinforcement centerlines. " + tie_geometry["note"]
+            if has_reinforcement else ""
+        )
 
         self.preview_widget.update_params(p)
 
@@ -923,10 +1059,17 @@ class AddSectionDialog(QDialog):
             }
             sec = GeneralSection(name, mat, props)
             
+        elif idx == 7:
+            try:
+                sec = self._octagonal_section(name, mat)
+            except (TypeError, ValueError) as exc:
+                self._octagonal_unavailable(exc)
+                return
+
         sec.color = self.selected_color
         sec.modifiers = self.current_modifiers.copy()
 
-        if idx in (0, 2, 5):                                            
+        if idx in (0, 2, 5, 7):
             sec.reinforcement = self.pending_reinforcement
 
         self.model.add_section(sec)
@@ -981,6 +1124,13 @@ class AddSectionDialog(QDialog):
             }
             sec = GeneralSection(temp_name, dummy_mat, props)
             
+        elif idx == 7:
+            try:
+                sec = self._octagonal_section(temp_name, dummy_mat)
+            except (TypeError, ValueError) as exc:
+                self._octagonal_unavailable(exc)
+                return
+
         u_len = self.combo_length.currentText()
         props = {
             "A": sec.A, 
@@ -997,6 +1147,20 @@ class AddSectionDialog(QDialog):
             "r22": sec.r22                        
         }
         SectionPropertiesInfoDialog(props, length_unit=u_len, parent=self).exec()
+
+    def _octagonal_unavailable(self, exc):
+        self._oct_unavailable_depth = self._get_si(self.oct_d_spin)
+        self.lbl_oct_reason.setText(" ".join(str(exc).splitlines()))
+        self.btn_ok.setEnabled(False)
+        self.btn_props.setEnabled(False)
+
+    def _octagonal_section(self, name, material):
+        depth = self._get_si(self.oct_d_spin)
+        saved = self.section_data
+        props = None
+        if isinstance(saved, OctagonalSection) and depth == saved.d:
+            props = {"J": saved.J, "As2": saved.Asy, "As3": saved.Asz}
+        return OctagonalSection(name, material, depth, props=props)
 
     def load_section_data(self):
         self.name_edit.setText(self.section_data.name)
@@ -1026,6 +1190,10 @@ class AddSectionDialog(QDialog):
             self.type_combo.setCurrentIndex(2)
             self.circ_d_spin.setValue(self.section_data.d * scale)
             
+        elif isinstance(self.section_data, OctagonalSection):
+            self.type_combo.setCurrentIndex(7)
+            self.oct_d_spin.setValue(self.section_data.d * scale)
+
         elif isinstance(self.section_data, PipeSection):
             self.type_combo.setCurrentIndex(3)
             self.pipe_d_spin.setValue(self.section_data.d * scale)

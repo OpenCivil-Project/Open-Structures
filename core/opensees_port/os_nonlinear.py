@@ -20,14 +20,14 @@ WHAT IS CONVERTED (v1)
 ----------------------------------------------------------------------
   * Rectangular and circular sections carrying a `reinforcement` block,
     design_type "column" or (rectangular only) "beam".
-  * Column: cover concrete (unconfined Mander) + core concrete (Mander
-    confined, rebuilt PER SECTION from sec.reinforcement exactly like
+  * Column: cover concrete (unconfined Mander) + core concrete (selected
+    OpenSees confinement calculator, rebuilt PER SECTION from sec.reinforcement like
     ManderDataDialog._on_frame_sec_changed, NOT from the material's own
     single `mander` snapshot, which can only describe one section).
   * Beam: whole section unconfined concrete; top/bottom bars as saved.
   * Longitudinal bars as individual fibers, laid out with the same rule
     the section dialog preview uses.
-  * Concrete -> Concrete04, rebar -> ReinforcingSteel, hysteresis_type
+  * Concrete/rebar -> the selected OpenSees catalog law, hysteresis_type
     mapped where a real equivalent exists (see HYSTERESIS notes below).
   * Shear and torsion added elastically (G*As2, G*As3, G*J) with a
     Section Aggregator, since a bare 3D fiber section has neither.
@@ -48,10 +48,10 @@ KNOWN APPROXIMATIONS (by design, reported not hidden)
     your Park/Simple curves. Esh is FITTED (least squares over the
     hardening branch) and the max fit error is reported per material.
   * Displaced concrete under the bars is not subtracted (standard practice).
-  * The OpenSees material argument orders below are from the OpenSees
-    documentation as remembered, NOT executed against openseespy in the
-    environment this was written in. First run on a real install should
-    be treated as the verification step.
+  * The seven concrete laws consume calculated confinement properties with
+    their own envelopes; the opt-in ConfinementEnvelope is reversible.
+    All three calculators/laws/layouts are exercised by the actual-material
+    compatibility matrix. See CONFINEMENT.md for mapping and geometry limits.
 
 ----------------------------------------------------------------------
 AXES
@@ -66,13 +66,33 @@ only the swap matters there; beams (different top/bottom steel) need the
 sign too, and get it.
 """
 import math
+import copy
 
 from core import mander_model as mm
 from core.opensees_port import os_materials as osm
+from core.opensees_port import os_confinement as osc
 from core.properties import NonlinearMaterialData, ManderConfinementData, ReinforcementData
 
 class ConversionError(Exception):
     """A section/material cannot be converted; caller keeps it elastic."""
+
+
+class ConfinementError(ConversionError):
+    """Requested confinement cannot be built; analysis must stop visibly."""
+
+
+class MissingUltimateStrengthError(ConversionError):
+    """A requested steel effect needs the unreported ultimate strength."""
+
+
+MISSING_FU_CONVENTION = (
+    "Longitudinal fu is missing (fu=0 retained): emit ElasticPP with the measured "
+    "+/-fy plateau, Esh=0 and b=0; no positive stability hardening or invented "
+    "ultimate strength. Stored steel catalog selection is retained; active "
+    "incompatible catalog effects and bar slip are unavailable. Automatic "
+    "HingeRadau, when selected, uses the existing 0.08L convention without strain penetration; "
+    "a supplied hinge length and selected eps_su rupture cutoff remain explicit choices."
+)
 
 DEBUG_CORE_EPSCU = None
 
@@ -113,7 +133,8 @@ def rebar_tables(oc_data):
     return area, dia, ("model has no rebar_sizes catalog; using built-in CSA metric bars only "
                        "(imperial ids like '#9' will fail)")
 
-def build_mander_for_section(sec, r, dia_lookup, tie_mat, tie_nl, warnings):
+def build_mander_for_section(sec, r, dia_lookup, tie_mat, tie_nl, warnings,
+                             confinement_model="Mander"):
     """
     Same mapping ManderDataDialog._on_frame_sec_changed performs, as a pure
     function. Returns a ManderConfinementData for a column section.
@@ -140,7 +161,11 @@ def build_mander_for_section(sec, r, dia_lookup, tie_mat, tie_nl, warnings):
         m.num_long_y = r.num_bars_2dir
         m.long_bar_size_rect = r.long_bar_size
         m.tie_layout = getattr(r, "tie_layout", "rect") or "rect"
-        if m.tie_layout == "rect_octagonal" and (r.num_bars_3dir < 3 or r.num_bars_2dir < 3):
+        m.tie_paths = copy.deepcopy(getattr(r, "tie_paths", []))
+        m.tie_supported_x = list(getattr(r, "tie_supported_x", []))
+        m.tie_supported_y = list(getattr(r, "tie_supported_y", []))
+        if (confinement_model == "Mander" and m.tie_layout == "rect_octagonal"
+                and (r.num_bars_3dir < 3 or r.num_bars_2dir < 3)):
             warnings.append(f"section '{sec['name']}': octagonal ties need >= 3 longitudinal bars per face "
                             f"-> falling back to plain rectangular legs")
             m.tie_layout = "rect"
@@ -151,7 +176,8 @@ def build_mander_for_section(sec, r, dia_lookup, tie_mat, tie_nl, warnings):
         m.long_bar_size = r.long_bar_size
         m.long_bar_mode = "count"
 
-    m.rho_s_scale = float(getattr(r, "rho_s_scale", 1.0) or 1.0)
+    scale = getattr(r, "rho_s_scale", 1.0)
+    m.rho_s_scale = float(scale or 1.0) if confinement_model == "Mander" else scale
     m.confinement_fyh = float(tie_mat.get("fy", 0.0) or 0.0)
     m.confinement_fu = float(tie_mat.get("fu", 0.0) or 0.0)
     m.confinement_E = float(tie_mat.get("E", 0.0) or 0.0)
@@ -159,33 +185,60 @@ def build_mander_for_section(sec, r, dia_lookup, tie_mat, tie_nl, warnings):
         m.confinement_eps_sh = float(tie_nl.rebar_eps_sh or 0.0)
         m.confinement_eps_su = float(tie_nl.rebar_eps_su or 0.0)
         m.confinement_curve_model = tie_nl.rebar_parametric_model or "Park"
-    else:
+    elif confinement_model == "Mander":
         warnings.append(f"section '{sec['name']}': tie material '{r.tie_bar_material}' has no rebar "
                         f"nonlinear data -> confined eps_cu falls back to 2*eps_c0 (mander_model's own fallback)")
     return m
 
-def concrete04_params(mat, nl, mander, area_lookup):
+def concrete04_params(mat, nl, mander, area_lookup, dia_lookup=None):
     """
-    Concrete04 arguments from your exact control points (-C peak, -E ultimate,
-    B cracking, E tension end). Compression values negative, as OpenSees wants.
+    Shared concrete property context for preview and section emission.
+    Default Mander control points are preserved; independent confined cores
+    replace only compression properties. Compression values are negative.
     """
     fc = float(mat["fy"])                                              
     E = float(mat["E"])
     if fc <= 0 or E <= 0:
         raise ConversionError(f"concrete '{mat['name']}': need fy(=f'c) > 0 and E > 0")
+    confinement_model = str(getattr(nl, "os_confinement_model", "Mander") or "Mander")
+    concrete_model = str(getattr(nl, "os_concrete_model", "Concrete04") or "Concrete04")
+    if confinement_model not in osc.MODELS:
+        raise ConversionError(f"unknown OpenSees confinement model '{confinement_model}'")
+    independent_core = (mander is not None and
+                        getattr(mander, "mander_type", "Unconfined") != "Unconfined" and
+                        confinement_model != "Mander")
+    if independent_core and (not math.isfinite(fc) or not math.isfinite(E)):
+        raise ConversionError("confined concrete strength and elastic modulus must be finite")
     pts, res = mm.get_control_points(fc, nl.eps_c0, nl.eps_cu, nl.final_slope_mult, E,
-                                     mander=mander, area_lookup=area_lookup)
+                                     mander=None if independent_core else mander,
+                                     area_lookup=area_lookup, effective_legs=True)
     cp = {label: (s, f) for (s, f, label) in pts}
     eps_ult, _ = cp["-E"]
     eps_peak, f_peak = cp["-C"]
+    if independent_core:
+        try:
+            res = osc.calculate_confinement(confinement_model, fc, mander, area_lookup, dia_lookup)
+        except ValueError as exc:
+            raise ConversionError(f"concrete '{mat['name']}': {exc}") from exc
+        eps_peak, f_peak = -res["eps_peak"], -res["fcc"]
+        eps_ult = -res["epscu"]
+    mapped_eps20 = -res["eps20"] if independent_core else None
     if DEBUG_CORE_EPSCU is not None and mander is not None:                 
         print(f"[DEBUG_CORE_EPSCU] core epscu {eps_ult:.5f} -> {DEBUG_CORE_EPSCU:.5f}")
         eps_ult = float(DEBUG_CORE_EPSCU)
-    if mander is not None and getattr(nl, "core_eps_cu_mode", "Mander") == "User":              
+        if independent_core:
+            mapped_eps20 = eps_ult
+    if (mander is not None and getattr(nl, "core_eps_cu_mode", "Mander") == "User"
+            and (not independent_core or concrete_model in ("Concrete01", "Concrete02", "Concrete04"))):
         eps_ult = -abs(float(getattr(nl, "core_eps_cu_user", -0.035)))
+        if independent_core:
+            mapped_eps20 = eps_ult
+    if independent_core and (not math.isfinite(eps_ult) or eps_ult >= eps_peak
+                             or not math.isfinite(mapped_eps20) or mapped_eps20 >= eps_peak):
+        raise ConversionError("confined core endpoint strain must be finite and beyond peak compression")
     _, ft = cp["B"]
     eps_t_end, _ = cp["E"]
-    return {
+    result = {
         "fpc": f_peak,                           
         "epsc0": eps_peak,                       
         "epscu": eps_ult,                        
@@ -194,9 +247,26 @@ def concrete04_params(mat, nl, mander, area_lookup):
         "et": eps_t_end,
         "fcc_ratio": res.get("fcc_ratio", 1.0),
         "confinement": res,
-        "os_model": str(getattr(nl, "os_concrete_model", "Concrete04") or "Concrete04"),
+        "confinement_model": confinement_model if independent_core else "Mander",
+        "os_model": concrete_model,
         "user": _concrete_user_params(nl),
     }
+    if independent_core:
+        result["eps20"] = mapped_eps20
+        if result["os_model"] in ("ConcreteCM", "Concrete06", "Concrete07") and E <= f_peak / eps_peak:
+            raise ConversionError(f"{result['os_model']} needs Ec greater than the confined peak secant modulus fcc/eps_peak")
+    if result["os_model"] == "ConfinementEnvelope":
+        if independent_core:
+            points = osc.sampled_compression_envelope(res)
+            tension = [(0.0, 0.0), (ft / E, ft), (eps_t_end, 0.0)]
+            points = points[:-1] + tension
+        else:
+            points, _ = mm.generate_mander_curve(fc, nl.eps_c0, nl.eps_cu,
+                                                 nl.final_slope_mult, E, mander,
+                                                 n=512, area_lookup=area_lookup, effective_legs=True)
+        points.append((2.0 * eps_t_end, 0.0))
+        result["envelope_points"] = points
+    return result
 
 def _concrete_user_params(nl):
     """os_params overrides for the chosen concrete model; legacy cm_* fields still honoured for ConcreteCM."""
@@ -220,6 +290,21 @@ def rebar_params(mat, nl):
         esh, esu, model = nl.rebar_eps_sh, nl.rebar_eps_su, (nl.rebar_parametric_model or "Park")
     else:
         esh, esu, model = nl.steel_eps_sh, nl.steel_eps_su, "Simple"
+    if fu == 0:
+        if not all(math.isfinite(value) for value in (fy, E, esh, esu)) or fy <= 0 or E <= 0:
+            raise MissingUltimateStrengthError(f"rebar '{mat['name']}': need finite fy > 0 and E > 0")
+        if esu <= esh or esu <= fy / E:
+            raise MissingUltimateStrengthError(f"rebar '{mat['name']}': eps_su must exceed eps_sh and yield strain")
+        selected = str(getattr(nl, "os_steel_model", "ReinforcingSteel") or "ReinforcingSteel")
+        user = dict(getattr(nl, "os_params", None) or {})
+        reason = osm.missing_fu_option_reason(selected, user)
+        if reason:
+            raise MissingUltimateStrengthError(f"rebar '{mat['name']}': {reason}")
+        return {"fy": fy, "fu": 0.0, "Es": E, "Esh": 0.0,
+                "esh": esh, "eu": esu, "P": None, "fit_err_rel": 0.0,
+                "model": model, "note": MISSING_FU_CONVENTION,
+                "os_model": selected, "emitted_model": "ElasticPP", "fu_missing": True,
+                "user": user, "rupture": bool(getattr(nl, "os_rupture", False))}
     if fy <= 0 or E <= 0 or fu <= fy:
         raise ConversionError(f"rebar '{mat['name']}': need fy > 0, E > 0, fu > fy")
     if esu <= esh:
@@ -298,7 +383,12 @@ class NonlinearSectionBuilder:
         self.ops = ops
         self.materials = {m["name"]: m for m in oc_data.get("materials", [])}
         self.sections = {s["name"]: s for s in oc_data.get("sections", [])}
-        self.area, self.dia, w = rebar_tables(oc_data)
+        try:
+            self.area, self.dia, w = rebar_tables(oc_data)
+        except (KeyError, TypeError) as exc:
+            if any(section.get("type") == "octagonal" for section in self.sections.values()):
+                raise ConversionError("octagonal section requires an explicit bar catalog with areas and diameters") from exc
+            raise
         self.warnings = []
         if w:
             self.warnings.append(w)
@@ -335,13 +425,34 @@ class NonlinearSectionBuilder:
             raise ConversionError(f"material '{mat['name']}': 'User Defined' curve mode not converted in v1")
         return nl
 
+    def preflight_confinement(self):
+        """Validate requested calculators on used sections before solver mutation."""
+        names = {element.get("sec_name") for element in self.d.get("elements", []) if element.get("sec_name")}
+        for name in sorted(names):
+            sec = self.sections.get(name) or {}
+            material = self.materials.get(sec.get("mat_name")) or {}
+            nonlinear = material.get("nonlinear") or {}
+            if (sec.get("type") == "octagonal" or nonlinear.get("os_confinement_model", "Mander") != "Mander" or
+                    nonlinear.get("os_concrete_model") == "ConfinementEnvelope"):
+                self.plan_section(name)
+
     def plan_section(self, sec_name):
         """Pure-Python plan for one section, or None (reason in self.warnings)."""
         if sec_name in self._plans:
             return self._plans[sec_name]
         try:
             plan = self._plan(sec_name)
+        except MissingUltimateStrengthError:
+            raise
         except ConversionError as e:
+            sec = self.sections.get(sec_name) or {}
+            material = self.materials.get(sec.get("mat_name")) or {}
+            nonlinear = material.get("nonlinear") or {}
+            choice = nonlinear.get("os_confinement_model", "Mander")
+            if (sec.get("type") == "octagonal" or (choice != "Mander" and (sec.get("reinforcement") or {}).get("design_type", "column") == "column")
+                    or nonlinear.get("os_concrete_model") == "ConfinementEnvelope"):
+                raise ConfinementError(f"section '{sec_name}': {e}. Correct the section reinforcement "
+                                       "or select a compatible confinement calculator.") from e
             self._warn(f"section '{sec_name}': not converted to fiber ({e}); stays elastic")
             plan = None
         self._plans[sec_name] = plan
@@ -355,13 +466,49 @@ class NonlinearSectionBuilder:
         if r is None:
             raise ConversionError("no reinforcement data")
         stype = sec.get("type")
-        if stype not in ("rectangular", "circular"):
+        if stype not in ("rectangular", "circular", "octagonal"):
             raise ConversionError(f"section type '{stype}' with reinforcement is not supported yet")
-        if stype == "circular" and r.design_type != "column":
+        if stype in ("circular", "octagonal") and r.design_type != "column":
             raise ConversionError("circular section with 'beam' design type is not supported")
 
+        if stype == "octagonal":
+            raw = sec.get("reinforcement") or {}
+            required = ("design_type", "config", "confinement_type", "clear_cover", "tie_spacing",
+                        "num_bars_circ", "long_bar_size", "tie_bar_size", "long_bar_material", "tie_bar_material")
+            if any(key not in raw or raw[key] is None for key in required) or "d" not in sec:
+                raise ConversionError("octagonal section requires explicit depth, cover, pitch, bar count, sizes and materials")
+            if any(isinstance(value, bool) or not isinstance(value, (int, float))
+                   for value in (sec["d"], raw["clear_cover"], raw["tie_spacing"], raw["num_bars_circ"])):
+                raise ConversionError("octagonal depth, cover, pitch and bar count must be numeric")
+            try:
+                depth, cover, pitch, count = map(float, (sec["d"], raw["clear_cover"], raw["tie_spacing"], raw["num_bars_circ"]))
+            except (TypeError, ValueError):
+                raise ConversionError("octagonal section requires finite depth, cover, pitch and integer bar count")
+            if (not all(map(math.isfinite, (depth, cover, pitch, count))) or depth <= 0 or cover < 0
+                    or pitch <= 0 or not count.is_integer() or count < 2):
+                raise ConversionError("octagonal section requires positive depth/pitch, nonnegative cover and integer bar count >= 2")
+            if raw["design_type"] != "column" or not all(raw[key] for key in required[-4:]):
+                raise ConversionError("octagonal section requires a column cage with explicit sizes and materials")
+            if r.config != "circular" or r.confinement_type not in ("spiral", "hoops", "ties"):
+                raise ConversionError("octagonal section requires circular hoop/spiral reinforcement inputs")
+            props = sec.get("properties") or {}
+            if not all(key in props and not isinstance(props[key], bool)
+                       and isinstance(props[key], (int, float)) and math.isfinite(props[key]) and props[key] > 0
+                       for key in ("J", "As2", "As3")):
+                raise ConversionError("octagonal section requires stored FEM torsion and shear properties")
+            sizes = {item["id"]: item for item in self.d.get("rebar_sizes", [])}
+            for bar_id in (r.long_bar_size, r.tie_bar_size):
+                bar = sizes.get(bar_id) or {}
+                if not all(key in bar and not isinstance(bar[key], bool)
+                           and isinstance(bar[key], (int, float)) and math.isfinite(bar[key]) and bar[key] > 0
+                           for key in ("area", "diameter")):
+                    raise ConversionError("octagonal section requires explicit positive finite bar areas and diameters")
+            # Integer-valued JSON numbers may be stored as floats; keep the
+            # model dictionary unchanged while using a discrete bar-ring count.
+            r.num_bars_circ = int(count)
+
         plan = SectionPlan(sec_name)
-        plan.shape = "rect" if stype == "rectangular" else "circ"
+        plan.shape = "rect" if stype == "rectangular" else "oct" if stype == "octagonal" else "circ"
         plan.design = r.design_type
 
         conc_mat = self._material(sec["mat_name"], "concrete")
@@ -378,10 +525,14 @@ class NonlinearSectionBuilder:
         plan.As3 = props.get("As3", props["A"])
 
         rp = rebar_params(long_mat, long_nl)
-        plan.slip = {"db": self._bar(r.long_bar_size)[1], "fy": float(long_mat["fy"]),
-                     "fu": float(long_mat["fu"]), "fc": float(conc_mat["fy"])}
+        if rp.get("fu_missing"):
+            plan.slip = None
+            plan.notes.append(MISSING_FU_CONVENTION)
+        else:
+            plan.slip = {"db": self._bar(r.long_bar_size)[1], "fy": float(long_mat["fy"]),
+                         "fu": float(long_mat["fu"]), "fc": float(conc_mat["fy"])}
         wrap, hnote = _hyst_plan("rebar", long_nl.hysteresis_type)
-        if hnote and getattr(long_nl, "os_steel_model", "ReinforcingSteel") == "ReinforcingSteel":
+        if hnote and not rp.get("fu_missing") and getattr(long_nl, "os_steel_model", "ReinforcingSteel") == "ReinforcingSteel":
             self._warn(f"rebar '{long_mat['name']}': {hnote}")
         if rp["note"]:
             self._warn(rp["note"])
@@ -402,13 +553,19 @@ class NonlinearSectionBuilder:
             except ConversionError:
                 tie_nl = None
             warns = []
-            mander = build_mander_for_section(sec, r, self.dia, tie_mat, tie_nl, warns)
+            mander = build_mander_for_section(sec, r, self.dia, tie_mat, tie_nl, warns,
+                                             conc_nl.os_confinement_model)
             for w in warns:
                 self._warn(w)
-            core_params = concrete04_params(conc_mat, conc_nl, mander, self.area)
+            core_params = concrete04_params(conc_mat, conc_nl, mander, self.area, self.dia)
+            plan.notes.append(osc.compatibility_note(conc_nl.os_confinement_model, core_params["os_model"]))
+            if conc_nl.os_confinement_model == "Mander" and (mander.tie_paths or mander.tie_supported_x or mander.tie_supported_y):
+                plan.notes.append("Mander ignores explicit hoop paths and support stations; uses tie layout and counts.")
             if core_params["fcc_ratio"] <= 1.001:
+                suffix = ("; core uses unconfined properties" if conc_nl.os_confinement_model == "Mander"
+                          else "; retaining the selected calculator's core strain properties")
                 self._warn(f"section '{sec_name}': confinement gives no strength gain "
-                           f"(check tie legs/spacing); core uses unconfined properties")
+                           f"(check tie legs/spacing){suffix}")
             plan.concrete["core"] = {"key": ("conc-conf", sec_name), "kind": "Concrete04",
                                      "params": core_params, "wrap": cwrap}
             self._layout_column(plan, sec, r)
@@ -452,6 +609,9 @@ class NonlinearSectionBuilder:
                 raise ConversionError("cover + tie leave no core")
             plan.patches.append({"kind": "circ", "role": "core", "geom": (0.0, rc)})
             plan.patches.append({"kind": "circ", "role": "cover", "geom": (rc, d / 2)})
+            if plan.shape == "oct":
+                from core.octagonal_geometry import octagon_cap_cells
+                plan.cap_cells = octagon_cap_cells(d, d / self.fiber_size_ratio)
             n = r.num_bars_circ
             if n < 2:
                 raise ConversionError("need >= 2 longitudinal bars (num_bars_circ)")
@@ -486,11 +646,16 @@ class NonlinearSectionBuilder:
             c = plan.concrete.get(role)
             if c:
                 p = c["params"]
-                lines.append(f"  {role:5s} Concrete04  fpc={p['fpc']/1e6:.2f} MPa  ec0={p['epsc0']:.5f}  "
+                lines.append(f"  {role:5s} {p.get('os_model', 'Concrete04')} "
+                             f"[{p.get('confinement_model', 'Mander')}]  "
+                             f"fpc={p['fpc']/1e6:.2f} MPa  ec0={p['epsc0']:.5f}  "
                              f"ecu={p['epscu']:.5f}  ft={p['fct']/1e6:.2f} MPa  et={p['et']:.5f}"
                              + ("  [PathIndependent]" if c["wrap"] else ""))
         rp = plan.rebar["params"]
-        lines.append(f"  rebar {rp.get('os_model','ReinforcingSteel')} fy={rp['fy']/1e6:.0f} fu={rp['fu']/1e6:.0f} MPa "
+        if rp.get("fu_missing"):
+            lines.append(f"  rebar {rp['os_model']} -> ElasticPP: fu missing, exact +/-fy plateau; Esh=0, b=0")
+        else:
+            lines.append(f"  rebar {rp.get('os_model','ReinforcingSteel')} fy={rp['fy']/1e6:.0f} fu={rp['fu']/1e6:.0f} MPa "
                      f"Esh={rp['Esh']/1e9:.2f} GPa esh={rp['esh']:.4f} eu={rp['eu']:.4f}  "
                      f"(hardening fit err {rp['fit_err_rel']*100:.1f}% of fu-fy, {rp['model']})")
         lines += [f"  note: {n}" for n in plan.notes]
@@ -513,6 +678,10 @@ class NonlinearSectionBuilder:
         tag = self._new("mat")
         if spec["kind"] == "Concrete04":
             ctx = {k: p[k] for k in ("fpc", "epsc0", "epscu", "Ec", "fct", "et")}
+            if "eps20" in p:
+                ctx["eps20"] = p["eps20"]
+            if "envelope_points" in p:
+                ctx["envelope_points"] = p["envelope_points"]
             out = osm.emit_material(ops, "concrete", p.get("os_model", "Concrete04"), tag, ctx, p.get("user"))
         else:
             out = osm.emit_material(ops, "steel", p.get("os_model", "ReinforcingSteel"), tag, p, p.get("user"),
@@ -557,6 +726,9 @@ class NonlinearSectionBuilder:
                 r_in, r_out = p["geom"]
                 nrad = self._ndiv(r_out - r_in, size, 2 if p["role"] == "cover" else 4)
                 ops.patch("circ", role_tag, 32, nrad, 0.0, 0.0, r_in, r_out, 0.0, 360.0)
+        for cell in getattr(plan, "cap_cells", []):
+            y_os, z_os = self._to_os(cell["y"], cell["z"])
+            ops.fiber(y_os, z_os, cell["area"], mat_tag["cover"])
         for (y, z, a) in plan.bars:
             y_os, z_os = self._to_os(y, z)
             ops.fiber(y_os, z_os, a, steel_tag)
@@ -593,6 +765,10 @@ class NonlinearSectionBuilder:
         p = dict(spec["params"])
         for k in ("epsc0", "epscu", "et"):
             p[k] = float(p[k]) * lsp
+        if "eps20" in p:
+            p["eps20"] = float(p["eps20"]) * lsp
+        if "envelope_points" in p:
+            p["envelope_points"] = [(strain * lsp, stress) for strain, stress in p["envelope_points"]]
         p["Ec"] = float(p["Ec"]) / lsp
         user = dict(p.get("user") or {})
         for k in ("epsU", "et"):
@@ -613,6 +789,8 @@ class NonlinearSectionBuilder:
         tag, or None if the section isn't convertible / has no slip data.
         """
         plan = self.plan_section(sec_name)
+        if plan is not None and plan.rebar["params"].get("fu_missing"):
+            raise MissingUltimateStrengthError(f"section '{sec_name}': bar slip unavailable: longitudinal fu is missing")
         if plan is None or plan.slip is None:
             return None
         key = ("slip", sec_name)
@@ -652,6 +830,9 @@ class NonlinearSectionBuilder:
                 r_in, r_out = p["geom"]
                 nrad = self._ndiv(r_out - r_in, size, 2 if p["role"] == "cover" else 4)
                 ops.patch("circ", role_tag, 32, nrad, 0.0, 0.0, r_in, r_out, 0.0, 360.0)
+        for cell in getattr(plan, "cap_cells", []):
+            y_os, z_os = self._to_os(cell["y"], cell["z"])
+            ops.fiber(y_os, z_os, cell["area"], mat_tag["cover"])
         for (y, z, a) in plan.bars:
             y_os, z_os = self._to_os(y, z)
             ops.fiber(y_os, z_os, a, bond)

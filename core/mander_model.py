@@ -273,11 +273,45 @@ def circular_confinement(mander, fc: float, is_spiral: bool, area_lookup: dict |
     fl = 0.5 * ke * rho_s * fyh
     return fl, ke, rho_s, rho_cc
 
-def rectangular_confinement(mander, area_lookup: dict | None = None):
+def effective_leg_count(value, *, allow_incomplete=False):
+    """Directional equivalent steel legs; preserve integral storage and defaults.
+
+    Fractional values are finite and >= 2. Existing incomplete integer records
+    are accepted only by the compatibility path. Physical support counts use
+    round() (nearest integer, ties to even); native Mander keeps int() as before.
+    """
+    if isinstance(value, bool):
+        raise ValueError("Effective tie legs must be finite numbers >= 2")
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Effective tie legs must be finite numbers >= 2") from exc
+    if not math.isfinite(number) or (number < 2 and not (allow_incomplete and number.is_integer())):
+        raise ValueError("Effective tie legs must be finite numbers >= 2")
+    return int(number) if number.is_integer() else number
+
+
+EFFECTIVE_LEGS_HELP = (
+    "Effective legs may be real values for directional transverse steel quantity only. "
+    "Mander support-gap effectiveness and automatic SR supports use the nearest integer "
+    "(half values round to even); longitudinal bars and shear legs retain their existing conventions. "
+    "Explicit hoop paths and RO steel geometry remain authoritative. "
+    "Diagonal-tie 3.4 is an equivalent-steel convention, approximately 2 + sqrt(2), "
+    "not 3.4 physical support stations."
+)
+
+
+def rectangular_confinement(mander, area_lookup: dict | None = None, *, effective_legs=False):
     bc = float(getattr(mander, "x_leg_spacing", 0.0) or 0.0)
     dc = float(getattr(mander, "y_leg_spacing", 0.0) or 0.0)
-    nx = int(getattr(mander, "num_x_legs", 0) or 0)
-    ny = int(getattr(mander, "num_y_legs", 0) or 0)
+    if effective_legs:
+        nx_steel = effective_leg_count(getattr(mander, "num_x_legs", 0) or 0, allow_incomplete=True)
+        ny_steel = effective_leg_count(getattr(mander, "num_y_legs", 0) or 0, allow_incomplete=True)
+        nx, ny = round(nx_steel), round(ny_steel)
+    else:
+        nx = int(getattr(mander, "num_x_legs", 0) or 0)
+        ny = int(getattr(mander, "num_y_legs", 0) or 0)
+        nx_steel, ny_steel = nx, ny
     s = float(getattr(mander, "tie_spacing", 0.0) or 0.0)
     fyh = float(getattr(mander, "confinement_fyh", 0.0) or 0.0)
 
@@ -328,8 +362,8 @@ def rectangular_confinement(mander, area_lookup: dict | None = None):
                                                                                          
         rho_x, rho_y = octagonal_tie_rho(asp, s, bc, dc, n_lx, n_ly)
     else:
-        rho_x = (nx * asp) / (s * dc)
-        rho_y = (ny * asp) / (s * bc)
+        rho_x = (nx_steel * asp) / (s * dc)
+        rho_y = (ny_steel * asp) / (s * bc)
     k_rho = _rho_s_scale(mander)
     rho_x *= k_rho
     rho_y *= k_rho
@@ -339,10 +373,10 @@ def rectangular_confinement(mander, area_lookup: dict | None = None):
     fl_avg = 0.5 * (fl_x + fl_y)
     return fl_avg, fl_x, fl_y, ke, rho_s
 
-def solve_confinement(mander, fc: float, area_lookup: dict | None = None):
+def solve_confinement(mander, fc: float, area_lookup: dict | None = None, *, effective_legs=False):
     mtype = getattr(mander, "mander_type", "Unconfined")
     if mtype == "Confined_Rect":
-        fl_avg, fl_x, fl_y, ke, rho_s = rectangular_confinement(mander, area_lookup)
+        fl_avg, fl_x, fl_y, ke, rho_s = rectangular_confinement(mander, area_lookup, effective_legs=effective_legs)
         cap = CHART_LIMIT_FL_RATIO * fc
         fcc = multiaxial_failure_surface(fc, min(fl_x, cap), min(fl_y, cap))
         ratio = fcc / fc if fc > 0 else 1.0
@@ -651,8 +685,8 @@ def _popovics_branch(fpeak, eps_peak, eps_ult, final_slope_mult, E, is_confined,
                 
     return pts
 
-def generate_mander_curve(fc, eps_c0, eps_cu_user, final_slope_mult, E, mander=None, n=120, area_lookup=None, model_choice="Mander (Exact)"):
-    result = solve_confinement(mander, fc, area_lookup) if mander is not None else {"fcc_ratio": 1.0}
+def generate_mander_curve(fc, eps_c0, eps_cu_user, final_slope_mult, E, mander=None, n=120, area_lookup=None, model_choice="Mander (Exact)", *, effective_legs=False):
+    result = solve_confinement(mander, fc, area_lookup, effective_legs=effective_legs) if mander is not None else {"fcc_ratio": 1.0}
     ratio = result.get("fcc_ratio", 1.0)
     is_confined = ratio > 1.001
 
@@ -693,7 +727,7 @@ def generate_mander_curve(fc, eps_c0, eps_cu_user, final_slope_mult, E, mander=N
 
 UNCONFINED_TABLE_RATIOS = (0.1, 0.488, 0.784, 1.0, 1.512, 2.0)
 
-def unconfined_user_table(fc, eps_c0, eps_cu_user, E, mander=None, area_lookup=None):
+def unconfined_user_table(fc, eps_c0, eps_cu_user, E, mander=None, area_lookup=None, *, effective_legs=False):
     """
     Short tabulated version of the unconfined Mander curve, used when a
     parametric curve is converted to User Defined.
@@ -703,7 +737,7 @@ def unconfined_user_table(fc, eps_c0, eps_cu_user, E, mander=None, area_lookup=N
     Stresses are the same Popovics values generate_mander_curve uses; only
     the sampling differs. Same units as the inputs (SI).
     """
-    result = solve_confinement(mander, fc, area_lookup) if mander is not None else {"fcc_ratio": 1.0}
+    result = solve_confinement(mander, fc, area_lookup, effective_legs=effective_legs) if mander is not None else {"fcc_ratio": 1.0}
     if result.get("fcc_ratio", 1.0) > 1.001:
         return None
     if fc <= 0 or eps_c0 <= 0 or E <= 0:
@@ -734,7 +768,7 @@ def default_user_points(fc, eps_c0):
         (2.0 * eps_c0, fc, ""),
     ]
 
-def get_control_points(fc, eps_c0, eps_cu_user, final_slope_mult, E, mander=None, area_lookup=None):
+def get_control_points(fc, eps_c0, eps_cu_user, final_slope_mult, E, mander=None, area_lookup=None, *, effective_legs=False):
     """
     The handful of labeled "control points" on the curve -- the same ones
     the reference tool tags in its Point ID column (A, B, -C, -E, E) -- computed
@@ -755,7 +789,7 @@ def get_control_points(fc, eps_c0, eps_cu_user, final_slope_mult, E, mander=None
       B   tension cracking stress
       E   tension ultimate (crack fully open, zero residual stress)
     """
-    result = solve_confinement(mander, fc, area_lookup) if mander is not None else {"fcc_ratio": 1.0}
+    result = solve_confinement(mander, fc, area_lookup, effective_legs=effective_legs) if mander is not None else {"fcc_ratio": 1.0}
     ratio = result.get("fcc_ratio", 1.0)
     is_confined = ratio > 1.001
 

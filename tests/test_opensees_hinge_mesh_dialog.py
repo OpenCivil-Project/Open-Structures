@@ -14,7 +14,9 @@ import numpy as np
 from matplotlib.backend_bases import MouseEvent
 from matplotlib.collections import PolyCollection
 from matplotlib.colors import to_rgba
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtCore import QPoint, QPointF, Qt
+from PyQt6.QtGui import QWheelEvent
+from PyQt6.QtWidgets import QApplication, QPushButton
 
 from app.dialogs.opensees_hinge_results_dialog import OpenSeesHingeResultsDialog, _build_geometry
 from app.ui.theme import current_theme, set_theme
@@ -101,6 +103,108 @@ class OpenSeesHingeMeshDialogTests(unittest.TestCase):
         np.testing.assert_allclose(self.dialog._f_y,
                                    self.stresses[:, index] * self.dialog._units()["S"])
         self.assertIn(f"Fiber {index + 1}", self.dialog.lbl_fiber.text())
+
+    def test_section_details_and_warnings_are_clickable_with_visible_integrity_status(self):
+        dlg = self.dialog
+        self.assertEqual(dlg.tabs.tabText(0), "Section response")
+        self.assertFalse(dlg.section_details.button.isChecked())
+        self.assertTrue(dlg.section_details.label.isHidden())
+        self.assertIn("ABCDE", dlg.section_details.text())
+        self.assertIn("unavailable", dlg.lbl_limits.text())
+        case = dlg._case()
+        case["warnings"] = [f"Recorded warning {i}" for i in range(5)]
+        dlg._update_header(case, dlg._section(), dlg._history(), dlg._units())
+        self.assertFalse(dlg.lbl_warning.isHidden())
+        self.assertFalse(dlg.warning_details.button.isChecked())
+        self.assertIn("Recorded warning 4", dlg.warning_details.text())
+        dlg.warning_details.button.setChecked(True)
+        self.assertFalse(dlg.warning_details.label.isHidden())
+        dlg.warning_details.button.setChecked(False)
+        self.assertFalse(dlg.lbl_warning.isHidden())
+
+    def test_small_window_scrolls_expanded_results_without_squashing_or_resetting_plots(self):
+        dlg = self.dialog
+        dlg.resize(1440, 1000)
+        self.app.processEvents()
+        self.app.processEvents()
+        self.assertEqual(dlg.scroll_area.verticalScrollBar().maximum(), 0)
+        dlg.resize(640, 480)
+        case = dlg._case()
+        case["warnings"] = [f"Recorded warning {i}" for i in range(12)]
+        dlg._update_header(case, dlg._section(), dlg._history(), dlg._units())
+        dlg.section_details.button.setChecked(True)
+        dlg.warning_details.button.setChecked(True)
+        for tab, canvases in ((0, (dlg.h_canvas,)), (1, (dlg.f_canvas, dlg.s_canvas))):
+            dlg.tabs.setCurrentIndex(tab)
+            self.app.processEvents()
+            self.app.processEvents()
+            dlg._relayout_timer.stop()
+            self.assertEqual((dlg.width(), dlg.height()), (640, 480))
+            self.assertGreater(dlg.scroll_area.verticalScrollBar().maximum(), 0)
+            self.assertGreater(dlg.scroll_area.horizontalScrollBar().maximum(), 0)
+            for canvas in canvases:
+                self.assertGreaterEqual(canvas.height(), 240 if canvas is dlg.s_canvas else 300)
+            self.assertGreaterEqual(dlg.f_table.height(), 150)
+        dlg.f_table.selectRow(3)
+        self.app.processEvents()
+        dlg.s_canvas.draw()
+        dlg._relayout_timer.stop()
+        dlg.s_nav.user_zoomed = True
+        limits = (dlg.s_ax.get_xlim(), dlg.s_ax.get_ylim())
+        state = (dlg.combo_case.currentText(), dlg.combo_section.currentData(),
+                 dlg.combo_units.currentText(), dlg.spin_step.value())
+        map_key = dlg._map_key
+        for bar in (dlg.scroll_area.verticalScrollBar(), dlg.scroll_area.horizontalScrollBar()):
+            bar.setValue(bar.maximum())
+        self.app.processEvents()
+        self.assertEqual(state, (dlg.combo_case.currentText(), dlg.combo_section.currentData(),
+                                 dlg.combo_units.currentText(), dlg.spin_step.value()))
+        self._assert_selected_response(3)
+        self.assertEqual(dlg._map_key, map_key)
+        self.assertTrue(dlg.s_nav.user_zoomed)
+        np.testing.assert_allclose(dlg.s_ax.get_xlim(), limits[0])
+        np.testing.assert_allclose(dlg.s_ax.get_ylim(), limits[1])
+        close = next(button for button in dlg.findChildren(QPushButton) if button.text() == "Close")
+        self.assertFalse(dlg.scroll_area.isAncestorOf(close))
+        self.assertTrue(dlg.rect().contains(close.mapTo(dlg, close.rect().bottomRight())))
+
+    def test_wheel_scrolls_over_selectors_and_still_zooms_over_plot(self):
+        dlg = self.dialog
+        dlg.resize(640, 480)
+        dlg.tabs.setCurrentIndex(0)
+        self.app.processEvents()
+        self.app.processEvents()
+
+        def wheel(widget, point=None):
+            point = point or widget.rect().center()
+            event = QWheelEvent(QPointF(point), QPointF(widget.mapToGlobal(point)),
+                                QPoint(), QPoint(0, -120), Qt.MouseButton.NoButton,
+                                Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+            self.app.sendEvent(widget, event)
+
+        controls = (dlg.combo_case, dlg.combo_section, dlg.combo_units, dlg.combo_dof,
+                    dlg.spin_step, dlg.slider_step)
+        state = tuple(control.currentIndex() if hasattr(control, "currentIndex") else control.value()
+                      for control in controls)
+        bar = dlg.scroll_area.verticalScrollBar()
+        for control in controls:
+            bar.setValue(0)
+            wheel(control)
+            self.assertGreater(bar.value(), 0)
+            self.assertEqual(state, tuple(control.currentIndex() if hasattr(control, "currentIndex")
+                                         else control.value() for control in controls))
+        dlg.tabs.setCurrentIndex(1)
+        self.app.processEvents()
+        dlg.f_canvas.draw()
+        dlg._relayout_timer.stop()
+        center = dlg.f_ax.bbox.get_points().mean(axis=0)
+        point = QPoint(round(center[0]), round(dlg.f_canvas.height() - center[1]))
+        before = np.diff(dlg.f_ax.get_xlim())[0]
+        scroll_before = bar.value()
+        wheel(dlg.f_canvas, point)
+        self.assertTrue(dlg.f_nav.user_zoomed)
+        self.assertGreater(np.diff(dlg.f_ax.get_xlim())[0], before)
+        self.assertEqual(bar.value(), scroll_before)
 
     def test_concrete_and_bar_are_polygons_with_recorded_locations_and_areas(self):
         collections = [artist for artist in self.dialog.s_ax.collections

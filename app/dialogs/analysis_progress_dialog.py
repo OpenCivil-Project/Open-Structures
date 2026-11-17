@@ -1,4 +1,5 @@
 import os
+import time
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel,
     QProgressBar, QFrame, QPushButton, QTextEdit,
@@ -27,6 +28,7 @@ class AnalysisProgressDialog(QDialog):
         self.case_name  = case_name
         self._engine    = engine
         self._elapsed   = 0
+        self._start_time = time.monotonic()
         self._log_lines = []                             
         self._done      = False
         self._start_dt  = QDateTime.currentDateTime()
@@ -201,11 +203,19 @@ class AnalysisProgressDialog(QDialog):
         self._timer.start()
 
     def _tick(self):
-        self._elapsed += 1
+        self._elapsed = max(0, int(time.monotonic() - self._start_time))
         self.lbl_elapsed.setText(f"Elapsed: {self._elapsed}s")
+
+    def _stage_text(self, stage):
+        text = str(stage)
+        if (self.case_type == "Batch Run"
+                and "ANALYSISCOMPLETE" in "".join(text.upper().split())):
+            return "Batch continues after individual case: " + text
+        return text
 
     def update_stage(self, stage: str, percent: int):
         """Called from main thread when signal_progress fires."""
+        stage = self._stage_text(stage)
         self._detect_engine([stage])
         self._append(stage)
         self.lbl_stage.setText(stage[:40] + "…" if len(stage) > 40 else stage)
@@ -217,7 +227,7 @@ class AnalysisProgressDialog(QDialog):
         items = [(message, percent), ...]"""
         if not items:
             return
-        lines = [str(m) for m, _ in items]
+        lines = [self._stage_text(m) for m, _ in items]
         self._detect_engine(lines)
         self._log_lines.extend(lines)
 
@@ -228,12 +238,13 @@ class AnalysisProgressDialog(QDialog):
         self.log_view.moveCursor(QTextCursor.MoveOperation.End)
 
         last_msg, last_pct = items[-1]
-        last_msg = str(last_msg)
+        last_msg = self._stage_text(last_msg)
         self.lbl_stage.setText(last_msg[:40] + "…" if len(last_msg) > 40 else last_msg)
         self.progress_bar.setValue(int(last_pct))
         self.lbl_stages.setText(f"Stages: {len(self._log_lines)}")
 
     def finish(self, success: bool, failed_steps: list = None, case_failures: list = None):
+        self._tick()
         self._done = True
         self._timer.stop()
         self.btn_stop.setVisible(False)

@@ -33,13 +33,54 @@ def purge_old_project_files(input_path):
 current_dir = os.path.dirname(os.path.abspath(__file__))
 root_dir = os.path.dirname(current_dir)
 if root_dir not in sys.path: sys.path.append(root_dir)
-from core.solver.linear_static.main_engine import run_linear_static_analysis
-from core.solver.modal.modal_engine import run_modal_analysis
-from core.solver.RSA.rsa_engine import RSAEngine
-from core.solver.LTHA.ltha_engine import run_ltha_analysis
-from core.solver.buckling.buckling_engine import run_buckling_analysis
-from core.solver.linear_static.nonlinear_engine import run_nonlinear_analysis
+# Keep the legacy solver aliases available in their previous search order without
+# importing every engine. In particular, progress must resolve before a solve.
+solver_dir = os.path.join(root_dir, "core", "solver")
+for search_path in (
+    os.path.join(solver_dir, "linear_static"),
+    os.path.join(solver_dir, "modal"),
+    solver_dir,
+    os.path.join(solver_dir, "RSA"),
+    os.path.join(root_dir, "core"),
+    os.path.join(solver_dir, "LTHA"),
+    os.path.join(solver_dir, "buckling"),
+):
+    if search_path not in sys.path:
+        sys.path.append(search_path)
 from core.model import StructuralModel
+
+
+# Keep these public callables so existing callers and worker tests can replace
+# an engine. Local imports also remain visible to the frozen build collector.
+def run_linear_static_analysis(*args, **kwargs):
+    from core.solver.linear_static.main_engine import run_linear_static_analysis as run
+    return run(*args, **kwargs)
+
+
+def run_modal_analysis(*args, **kwargs):
+    from core.solver.modal.modal_engine import run_modal_analysis as run
+    return run(*args, **kwargs)
+
+
+def RSAEngine(*args, **kwargs):
+    from core.solver.RSA.rsa_engine import RSAEngine as engine
+    return engine(*args, **kwargs)
+
+
+def run_ltha_analysis(*args, **kwargs):
+    from core.solver.LTHA.ltha_engine import run_ltha_analysis as run
+    return run(*args, **kwargs)
+
+
+def run_buckling_analysis(*args, **kwargs):
+    from core.solver.buckling.buckling_engine import run_buckling_analysis as run
+    return run(*args, **kwargs)
+
+
+def run_nonlinear_analysis(*args, **kwargs):
+    from core.solver.linear_static.nonlinear_engine import run_nonlinear_analysis as run
+    return run(*args, **kwargs)
+
 
 def _order_for_chaining(run_sequence, load_cases):
     """
@@ -139,6 +180,7 @@ class SolverWorker(QThread):
 
     def run(self):
         try:
+            self.signal_progress.emit("Preparing analysis engine...", 1)
             print(f"Worker: Starting {self.case_type} Engine on {self.input_path} (Case: {self.case_name})...")
             success = False
                                                                             

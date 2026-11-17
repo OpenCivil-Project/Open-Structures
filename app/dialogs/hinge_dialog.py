@@ -36,7 +36,7 @@ from PyQt6.QtWidgets import QApplication
 from core.opensees_port.os_capabilities import is_opensees
 from app.ui.theme import COLORS, section_map_palette, on_theme_changed, off_theme_changed
 from core.properties import (
-    HingeProperty, compute_rebar_positions, RectangularSection,
+    HingeProperty, compute_rebar_positions, RectangularSection, OctagonalSection,
     is_confined_concrete, ensure_unconfined_twin
 )
 
@@ -518,6 +518,10 @@ class HingePropertyDialog(QDialog):
         default_row.addWidget(self.calculate_btn)
         default_row.addStretch()
         fiber_layout.addLayout(default_row)
+        self.default_unavailable_note = QLabel("")
+        self.default_unavailable_note.setWordWrap(True)
+        self.default_unavailable_note.setVisible(False)
+        fiber_layout.addWidget(self.default_unavailable_note)
 
         cover_row = QHBoxLayout()
         cover_row.addWidget(QLabel("Cover material:"))
@@ -625,6 +629,14 @@ class HingePropertyDialog(QDialog):
     def _on_section_changed(self, name):
         section = self.model.sections.get(name)
         self.preview_widget.set_section(section)
+        unavailable = isinstance(section, OctagonalSection)
+        self.default_radio.setEnabled(not unavailable)
+        self.calculate_btn.setEnabled(not unavailable)
+        self.cover_combo.setEnabled(not unavailable)
+        self.default_unavailable_note.setText(
+            "Automatic native fibers are unavailable for octagonal sections; use supplied custom fibers."
+            if unavailable else "")
+        self.default_unavailable_note.setVisible(unavailable)
 
     def _refresh_cover_combo(self):
         keep = self.cover_combo.currentData() if self.cover_combo.count() else None
