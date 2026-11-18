@@ -249,6 +249,10 @@ def _backtracking_line_search(trial_fn, reset_fn, norm0, c1=1e-4, alpha_min=1e-2
 
 _HINGE_MEMO_MAX = 8
 
+def _stage_relative(el, displacement):
+    reference = el.get('_stage_reference')
+    return displacement if reference is None else displacement - reference
+
 def _hinge_solve(hd, p_local, el):
     """compute_hinge_element(..., return_info=True) for hinge data `hd` on element
     `el`, memoized. Returns (f_local, K_local, N_axial, info)."""
@@ -355,7 +359,7 @@ def _hinge_event_signature(dm, elements_by_id, element_matrices, U_full_vec):
         i_i, i_j = el['node_indices']
         u_g = np.concatenate([U_full_vec[i_i*6:i_i*6+6], U_full_vec[i_j*6:i_j*6+6]])
         try:
-            _f, _K, _N, info = _hinge_solve(hd, t_total @ u_g, el)
+            _f, _K, _N, info = _hinge_solve(hd, t_total @ _stage_relative(el, u_g), el)
         except Exception:
             continue
         fs = hd['fiber_section']
@@ -576,7 +580,7 @@ def _snapshot_hinge_states(dm, elements_by_id, element_matrices, U_full_vec):
             U_full_vec[idx_i * 6: idx_i * 6 + 6],
             U_full_vec[idx_j * 6: idx_j * 6 + 6]
         ])
-        p_local = t_total @ u_global
+        p_local = t_total @ _stage_relative(el, u_global)
         try:
             _f, _K, _N, info = _hinge_solve(hinge_data, p_local, el)
         except Exception as e:
@@ -630,7 +634,7 @@ def _commit_hinge_fiber_failures(dm, elements_by_id, element_matrices, U_full_ve
         fs = hd['fiber_section']
         failed = hd.get('failed')
         try:
-            _f, _K, _N, info = _hinge_solve(hd, t_total @ u_g, el)
+            _f, _K, _N, info = _hinge_solve(hd, t_total @ _stage_relative(el, u_g), el)
         except Exception:
             continue
         _eps, _sig, tan = fs.fiber_tangents(*info['d'])
@@ -669,7 +673,7 @@ def _commit_hinge_hysteresis(dm, elements_by_id, element_matrices, U_full_vec):
         i_i, i_j = el['node_indices']
         u_g = np.concatenate([U_full_vec[i_i*6:i_i*6+6], U_full_vec[i_j*6:i_j*6+6]])
         try:
-            _f, _K, _N, info = _hinge_solve(hd, t_total @ u_g, el)
+            _f, _K, _N, info = _hinge_solve(hd, t_total @ _stage_relative(el, u_g), el)
         except Exception as e:
             print(f"      [!] WARNING: hysteresis commit skipped for element {eid_str} ({e}); "
                   f"its material history is NOT advanced this step.")
@@ -718,7 +722,7 @@ def _compute_pdelta_hinge_force_correction(dm, elements_by_id, element_matrices,
             U_full_vec[idx_i*6: idx_i*6+6],
             U_full_vec[idx_j*6: idx_j*6+6]
         ])
-        p_local = t_total @ u_global
+        p_local = t_total @ _stage_relative(el, u_global)
 
         f_elastic_local = k_local @ p_local                                              
         f_hinge_local, _K_hinge_unused, _N_unused, _info_unused = _hinge_solve(
@@ -757,7 +761,7 @@ def _compute_pdelta_hinge_force_correction(dm, elements_by_id, element_matrices,
     return F_hinge_corr_full
 
 def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, progress_callback=None,
-                            prior_case_state=None, case_states_out=None):
+                            prior_case_state=None, case_states_out=None, staged_context=None):
     """
     Step 1: The Engine Skeleton for Nonlinear Static (P-Delta) Analysis.
 
@@ -952,9 +956,35 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
         
         import json
         matrix_path = output_json_path.replace("_results.json", "_matrices.json")
-        assembler = GlobalAssembler(dm, export_path=matrix_path)
+        assembler = GlobalAssembler(dm, export_path=matrix_path, exact_releases=staged_context is not None)
         
         K_E_full, P_total_full = assembler.assemble_system(exact_diaphragm=True)
+
+        # Private staged adapter: retain physical total loads, installation
+        # references and affine restraints while reusing this Newton driver.
+        _stage_Q = np.zeros(dm.total_dofs)
+        _stage_Q_elastic = _stage_Q.copy()
+        _stage_offset = np.zeros(dm.total_dofs)
+        _stage_initial = np.zeros(dm.total_dofs)
+        _stage_prescribed = np.zeros(dm.total_dofs)
+        if staged_context is not None:
+            from staged_engine import _vector, _components, _indices
+            _stage_initial = _vector(dm, staged_context['state'].get('displacements', {}))
+            _stage_offset = _vector(dm, staged_context['state'].get('constraint_offsets', {}))
+            _stage_prescribed = _vector(dm, staged_context['prescribed'])
+            _stage_refs = staged_context['state']['references']
+            for _key, _idxs, _k, _local in _components(dm, assembler):
+                _ref = _stage_refs.get(_key, {})
+                _q = np.concatenate([_ref.get(str(dm.nodes[_i]['id']), [0.] * 6) for _i in _idxs])
+                _stage_Q[_indices(_idxs)] += _k @ _q
+            _stage_Q_elastic = _stage_Q.copy()
+            for _el in dm.elements:
+                _key = 'elements:' + str(_el['id'])
+                _ref = _stage_refs.get(_key, {})
+                _el['_stage_reference'] = np.concatenate([_ref.get(str(dm.nodes[_i]['id']), [0.] * 6) for _i in _el['node_indices']])
+
+        def _stage_expand(vector):
+            return (T @ vector if has_T else vector) + _stage_offset
 
         with open(matrix_path, 'r') as f:
             element_matrices = json.load(f)
@@ -966,7 +996,7 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
         }
 
         _elem_np = {}
-        _kgfast = None if _NO_SPEEDUPS else _KGFastPath()
+        _kgfast = None if (_NO_SPEEDUPS or staged_context is not None) else _KGFastPath()
 
         geom_nonlin_for_reproj = case_data.get("geom_nonlin", "None")
         large_disp_for_reproj = (geom_nonlin_for_reproj == "Large Displacements")
@@ -1010,6 +1040,10 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                 )
 
         P_static_full = P_total_full - P_global_baseline_full
+        if staged_context is not None:
+            _stage_baseline = _vector(dm, staged_context.get('applied_loads', {}))
+            P_total_full = P_total_full - _stage_baseline
+            P_static_full = P_static_full - _stage_baseline
 
         def _compute_dynamic_global_load_full():
             """
@@ -1149,6 +1183,17 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
 
         print("      Checking for Imposed Joint (Ground) Displacements...")
         U_imp_full, has_imposed = build_imposed_displacements(dm, is_free_full)
+        _stage_imp_base = np.zeros(dm.total_dofs)
+        if staged_context is not None:
+            _empty = np.asarray(abs(K_E_full.tocsr()).sum(axis=1)).ravel() == 0.
+            if np.any(_empty & is_free_full & (abs(P_total_full + _stage_baseline) > 1e-10)):
+                raise SolverException('E301', 'Staged load acts on a disconnected/released DOF')
+            is_free_full[_empty] = False
+            _stage_prescribed[_empty] = _stage_initial[_empty]
+            _stage_imp_base = _stage_initial.copy()
+            U_imp_full = _stage_prescribed - _stage_initial
+            U_imp_full[is_free_full] = 0.
+            has_imposed = bool(np.any(abs(U_imp_full) > 1e-14))
 
         has_T = hasattr(assembler, 'T') and assembler.T is not None
         T = None                                                               
@@ -1171,24 +1216,31 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
             P_static_sys = T.T @ P_static_full
             is_free_sys = is_free_full[kept_dofs]
             U_imp_sys = U_imp_full[kept_dofs]
+            _stage_imp_base_sys = _stage_imp_base[kept_dofs]
         else:
             K_E_sys = K_E_full
             P_total_sys = P_total_full
             P_static_sys = P_static_full
             is_free_sys = is_free_full
             U_imp_sys = U_imp_full
+            _stage_imp_base_sys = _stage_imp_base
 
         K_E_free = K_E_sys.tocsc()[is_free_sys, :][:, is_free_sys]
+        if staged_context is not None:
+            from solver_kernel import check_staged_stiffness
+            check_staged_stiffness(K_E_free)
         P_total_free = P_total_sys[is_free_sys]
                                                                     
         P_static_free = P_static_sys[is_free_sys]
 
         num_free_dofs = K_E_free.shape[0]
-        if num_free_dofs == 0:
+        if num_free_dofs == 0 and staged_context is None:
             raise SolverException("E301", "Structure is fully constrained. No free DOFs.")
 
         P_baseline_full = (prior_case_state.P_final_full.copy()
                           if prior_case_state is not None else np.zeros(dm.total_dofs))
+        if staged_context is not None:
+            P_baseline_full = _stage_baseline
         P_baseline_sys = T.T @ P_baseline_full if has_T else P_baseline_full
         P_baseline_free = P_baseline_sys[is_free_sys]
 
@@ -1259,6 +1311,36 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                   f"{len(getattr(prior_case_state, 'hinge_state', {}) or {})} fiber hinge(s) with carried material state.")
         else:
             U_free = np.zeros(num_free_dofs)
+        if staged_context is not None and prior_case_state is None:
+            U_free = (_stage_initial[kept_dofs] if has_T else _stage_initial)[is_free_sys].copy()
+        if staged_context is not None and large_disp:
+            from rotation_utils import rodrigues
+            _old_corot = staged_context.get('corot_references', {})
+            for _el in dm.elements:
+                _eid = str(_el['id'])
+                _st = corot_elements[_eid]
+                _old = _old_corot.get(_eid)
+                if _old is not None:
+                    for _field in ('L0', 'L_clear', 'L_tor', 'rigid_zone_total'):
+                        setattr(_st, _field, _old[_field])
+                    _st.R0 = np.asarray(_old['R0']).copy()
+                    _st._stage_rotation_i = np.asarray(_old['rotation_i']).copy()
+                    _st._stage_rotation_j = np.asarray(_old['rotation_j']).copy()
+                else:
+                    _i, _j = _el['node_indices']
+                    _ri = rodrigues(_stage_initial[_i*6+3:_i*6+6])
+                    _rj = rodrigues(_stage_initial[_j*6+3:_j*6+6])
+                    _qi, _qj = _el['_stage_reference'][:6], _el['_stage_reference'][6:]
+                    _p1 = dm.nodes[_i]['coords'] + np.array(_el['offsets'][0]) + _qi[:3]
+                    _p2 = dm.nodes[_j]['coords'] + np.array(_el['offsets'][1]) + _qj[:3]
+                    _installation = element_state_cls(_p1, _p2, _el.get('beta', 0.), _el['section'], _el['material'],
+                        L_clear=max(1e-12, np.linalg.norm(_p2 - _p1) - _st.rigid_zone_total), L_tor=np.linalg.norm(_p2 - _p1))
+                    _st.L0, _st.R0 = _installation.L0, _installation.R0
+                    _st.L_clear, _st.L_tor = _installation.L_clear, _installation.L_tor
+                    _st._stage_rotation_i, _st._stage_rotation_j = _ri, _rj
+                if prior_case_state is None:
+                    for _i in _el['node_indices']:
+                        node_rot[_i].R = rodrigues(_stage_initial[_i*6+3:_i*6+6])
         F_int_full_ld_last = None                                                                           
 
         dU_imp_sys = U_imp_sys / max_total_steps
@@ -1335,7 +1417,11 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
 
                 spring_force = np.zeros(6)
                 if node.get('spring_matrix') is not None:
-                    spring_force = -(node['spring_matrix'] @ disp)
+                    spring_disp = disp
+                    if staged_context is not None:
+                        spring_reference = _stage_refs.get('springs:' + n_id, {}).get(n_id, [0.] * 6)
+                        spring_disp = disp - np.asarray(spring_reference)
+                    spring_force = -(node['spring_matrix'] @ spring_disp)
 
                 output_reac = np.zeros(6)
                 for i in range(6):
@@ -1398,9 +1484,12 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                     "hinge_hist": {k: {kk: (None if v.get(kk) is None else _copy_state_value(v[kk]))
                                        for kk in PERSISTENT_HINGE_KEYS}
                                    for k, v in hinge_elements_ev.items()},
-                    "K_sys": K_total_sys, "K_free": K_total_free, "KG_full": KG_full}
+                    "K_sys": K_total_sys, "K_free": K_total_free, "KG_full": KG_full,
+                    "stage_Q": _stage_Q.copy()}
 
         def _restore_snapshot(sn):
+            nonlocal _stage_Q
+            _stage_Q = sn['stage_Q'].copy()
             _restore_corot_state(node_rot, corot_elements, sn["node"], sn["elem"])
             for k, v in hinge_elements_ev.items():
                 v['_dK_frozen'] = sn["dK"].get(k)
@@ -1412,7 +1501,7 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
         if event_on:
             _U0 = np.zeros(K_E_sys.shape[0]); _U0[is_free_sys] = U_free
             ctrl.sig_done = _hinge_event_signature(
-                dm, elements_by_id, element_matrices, T @ _U0 if has_T else _U0)
+                dm, elements_by_id, element_matrices, _stage_expand(_U0))
             print(f"      Event-to-event stepping ON: {len(hinge_elements_ev)} hinge(s), "
                   f"event tol = {ctrl.event_tol:.2e} of full load.")
 
@@ -1429,7 +1518,7 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
             step_converged = False
             action = None
             step_frac = s_try
-            U_imp_target_sys = U_imp_sys * s_try
+            U_imp_target_sys = _stage_imp_base_sys + U_imp_sys * s_try
 
             if disp_control:
                 u_free_at_step_start = U_free.copy()
@@ -1465,7 +1554,7 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                 if large_disp:
                     U_sys_now = U_imp_target_sys.copy()
                     U_sys_now[is_free_sys] = U_free
-                    U_full_now = T @ U_sys_now if has_T else U_sys_now
+                    U_full_now = _stage_expand(U_sys_now)
 
                     if global_coord_member_loads and not _MF_NO_REPROJ:
                                                                            
@@ -1492,9 +1581,13 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                                                                                       
                     U_sys_now = U_imp_target_sys.copy()
                     U_sys_now[is_free_sys] = U_free
-                    F_int_free = K_total_sys.dot(U_sys_now)[is_free_sys]
+                    if staged_context is not None:
+                        _internal = (K_E_full + (KG_full if KG_full is not None else 0)).dot(_stage_expand(U_sys_now)) - _stage_Q
+                        F_int_free = (T.T @ _internal if has_T else _internal)[is_free_sys]
+                    else:
+                        F_int_free = K_total_sys.dot(U_sys_now)[is_free_sys]
 
-                    U_full_now_pd = T @ U_sys_now if has_T else U_sys_now
+                    U_full_now_pd = _stage_expand(U_sys_now)
                     F_hinge_corr_full = _compute_pdelta_hinge_force_correction(
                         dm, elements_by_id, element_matrices, U_full_now_pd
                     )
@@ -1577,7 +1670,7 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                         U_free_trial = U_free + alpha_try * _dU
                         U_sys_trial = U_imp_target_sys.copy()
                         U_sys_trial[is_free_sys] = U_free_trial
-                        U_full_trial = T @ U_sys_trial if has_T else U_sys_trial
+                        U_full_trial = _stage_expand(U_sys_trial)
 
                         if large_disp:
                             dU_sys_trial = np.zeros(K_E_sys.shape[0])
@@ -1592,7 +1685,11 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                             )
                         else:
                                                                                  
-                            F_int_free_trial = K_total_sys.dot(U_sys_trial)[is_free_sys]
+                            if staged_context is not None:
+                                _ft = (K_E_full + (KG_full if KG_full is not None else 0)).dot(_stage_expand(U_sys_trial)) - _stage_Q
+                                F_int_free_trial = (T.T @ _ft if has_T else _ft)[is_free_sys]
+                            else:
+                                F_int_free_trial = K_total_sys.dot(U_sys_trial)[is_free_sys]
                             F_hc_trial = _compute_pdelta_hinge_force_correction(
                                 dm, elements_by_id, element_matrices, U_full_trial
                             )
@@ -1641,9 +1738,10 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                     
                     U_sys = U_imp_target_sys.copy()
                     U_sys[is_free_sys] = U_free
-                    U_full = T @ U_sys if has_T else U_sys
+                    U_full = _stage_expand(U_sys)
 
                     kg_row, kg_col, kg_data = [], [], []
+                    _stage_kg_components = {}
                     
                     for el in dm.elements:
                         eid_str = str(el['id'])
@@ -1666,7 +1764,7 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                             U_full[idx_j*6 : idx_j*6+6]
                         ])
                         
-                        f_local = k_local @ (t_total @ u_global) + fef_local
+                        f_local = k_local @ (t_total @ _stage_relative(el, u_global)) + fef_local
                         N_axial = (f_local[6] - f_local[0]) / 2.0
 
                         sec = el['section']
@@ -1677,7 +1775,7 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                         hinge_data = hinge_elements.get(eid_str)
                         dK_hinge_local = None
                         if hinge_data is not None:
-                            p_local_h = t_total @ u_global
+                            p_local_h = t_total @ _stage_relative(el, u_global)
                             f_hinge_local, K_hinge_local, N_hinge, _info_unused = _hinge_solve(
                                 hinge_data, p_local_h, el)
                             N_axial = N_hinge
@@ -1751,6 +1849,8 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                             kg_local_node[11, 11] += P_c * rj         
                             
                         kg_global = T_rot.T @ kg_local_node @ T_rot
+                        if staged_context is not None:
+                            _stage_kg_components[eid_str] = kg_global
                         
                         start_i = idx_i * 6
                         start_j = idx_j * 6
@@ -1767,6 +1867,14 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
 
                     from scipy.sparse import coo_matrix
                     KG_full = coo_matrix((kg_data, (kg_row, kg_col)), shape=(dm.total_dofs, dm.total_dofs)).tocsc()
+                    if staged_context is not None:
+                        _stage_Q = _stage_Q_elastic.copy()
+                        # Geometric/frozen hinge tangents act on deformation since
+                        # installation, rather than pre-installation displacement.
+                        for _eid, _block in _stage_kg_components.items():
+                            _el = elements_by_id[_eid]
+                            _dofs = _indices(_el['node_indices'])
+                            _stage_Q[_dofs] += _block @ _el.get('_stage_reference', np.zeros(12))
                     
                     if has_T:
                         KG_sys = T.T @ KG_full @ T
@@ -1806,7 +1914,7 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                     if event_on:
                         _U_ev = U_imp_target_sys.copy(); _U_ev[is_free_sys] = U_free
                         _sig_try = _hinge_event_signature(
-                            dm, elements_by_id, element_matrices, T @ _U_ev if has_T else _U_ev)
+                            dm, elements_by_id, element_matrices, _stage_expand(_U_ev))
                     action = ctrl.on_success(s_try, _sig_try, iter_count, _take_snapshot)
                 else:
                     ctrl.force_advance(s_try)
@@ -1821,7 +1929,7 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                 U_free, lam, K_total_sys, K_total_free, KG_full = _restore_snapshot(ctrl.finished_snap)
 
             step_frac = ctrl.s_done
-            U_imp_target_sys = U_imp_sys * step_frac
+            U_imp_target_sys = _stage_imp_base_sys + U_imp_sys * step_frac
             if hist_s is not None:
                 P_peak_hist = max(P_peak_hist, float(np.linalg.norm(P_baseline_free + lam * P_ref_free)))
             _is_event = action.startswith('commit_event')
@@ -1843,13 +1951,13 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                 else:
                     U_sys_step = U_imp_target_sys.copy()
                     U_sys_step[is_free_sys] = U_free
-                    U_full_step = T @ U_sys_step if has_T else U_sys_step
+                    U_full_step = _stage_expand(U_sys_step)
 
                     if geom_nonlin == "P-Delta" and KG_full is not None:
                         K_final_full_step = K_E_full + KG_full
                     else:
                         K_final_full_step = K_E_full
-                    Reactions_full_step = K_final_full_step.dot(U_full_step) - (P_baseline_full + P_total_full * (lam if disp_control else step_frac))
+                    Reactions_full_step = K_final_full_step.dot(U_full_step) - _stage_Q - (P_baseline_full + P_total_full * (lam if disp_control else step_frac))
                                                                                          
                     _F_hc_rx = _compute_pdelta_hinge_force_correction(
                         dm, elements_by_id, element_matrices, U_full_step)
@@ -1875,14 +1983,14 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
 
             if _hyst_on and step_converged and hinge_carry and geom_nonlin == "P-Delta":
                 _U_h = U_imp_target_sys.copy(); _U_h[is_free_sys] = U_free
-                _commit_hinge_hysteresis(dm, elements_by_id, element_matrices, T @ _U_h if has_T else _U_h)
+                _commit_hinge_hysteresis(dm, elements_by_id, element_matrices, _stage_expand(_U_h))
 
             _snap_on = bool(nl_params.get("hinge_snap", nl_params.get("sap_hinge_snap", True)))
             if (step_converged and hinge_carry and geom_nonlin == "P-Delta"
                     and (_snap_on or stop_on_fiber_failure)):
                 _U_c = U_imp_target_sys.copy(); _U_c[is_free_sys] = U_free
                 _newly = _commit_hinge_fiber_failures(
-                    dm, elements_by_id, element_matrices, T @ _U_c if has_T else _U_c,
+                    dm, elements_by_id, element_matrices, _stage_expand(_U_c),
                     scope=str(nl_params.get('hinge_snap_scope', nl_params.get('sap_hinge_snap_scope', 'tension'))),
                     commit=_snap_on)
                 for _eid, _fib in _newly:
@@ -1905,7 +2013,7 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                 f"after {max_attempts} solve attempts (raise nl_params['max_step_attempts'] "
                 f"or the minimum step size).")
                                                                       
-        U_imp_target_sys = U_imp_sys * min(ctrl.s_done, 1.0)
+        U_imp_target_sys = _stage_imp_base_sys + U_imp_sys * min(ctrl.s_done, 1.0)
         step_frac = ctrl.s_done if fiber_stop else 1.0
 
         _eig = _os.environ.get('MF_EIG', '')
@@ -2090,7 +2198,7 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
 
         U_sys = U_imp_target_sys.copy()
         U_sys[is_free_sys] = U_free
-        U_full = T @ U_sys if has_T else U_sys
+        U_full = _stage_expand(U_sys)
 
         if large_disp and F_int_full_ld_last is not None:
                                                                    
@@ -2110,7 +2218,7 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                 K_final_full = K_E_full
 
             P_applied_full_final = P_baseline_full + P_total_full * (lam if disp_control else 1.0)
-            Reactions_full = K_final_full.dot(U_full) - P_applied_full_final
+            Reactions_full = K_final_full.dot(U_full) - _stage_Q - P_applied_full_final
             _F_hc_fin = _compute_pdelta_hinge_force_correction(
                 dm, elements_by_id, element_matrices, U_full)
             if _F_hc_fin is not None:
@@ -2130,7 +2238,7 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                     fef_e = np.array(element_matrices[eid]['fef'])
                     i_i, i_j = el['node_indices']
                     u_g = np.concatenate([U_full[i_i*6:i_i*6+6], U_full[i_j*6:i_j*6+6]])
-                    f_lin = k_e @ (t_e @ u_g) + fef_e
+                    f_lin = k_e @ (t_e @ _stage_relative(el, u_g)) + fef_e
                     N_final_map[eid] = 0.5 * (f_lin[6] - f_lin[0])
 
                 kg_local_map = {}
@@ -2150,7 +2258,15 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                     u_g = np.concatenate([U_full[i_i*6:i_i*6+6], U_full[i_j*6:i_j*6+6]])
                     kg_e = kg_local_map.get(eid)
                     k_eff = (k_e + kg_e) if kg_e is not None else k_e
-                    f_local_final = k_eff @ (t_e @ u_g) + fef_e
+                    _rel = t_e @ _stage_relative(el, u_g)
+                    f_local_final = k_eff @ _rel + fef_e
+                    if staged_context is not None:
+                        _hd = getattr(dm, 'hinge_elements', {}).get(eid)
+                        if _hd is not None:
+                            _fh, _kh, _nh, _hi = _hinge_solve(_hd, _rel, el)
+                            f_local_final = _fh + ((kg_e @ _rel) if kg_e is not None else 0) + fef_e
+                            k_eff = _kh + (kg_e if kg_e is not None else 0)
+                        assembler.spy.data[el['id']]['stage_tangent'] = k_eff.copy()
                     assembler.spy.record_final_forces(el['id'], f_local_final)
                 assembler.spy.save_to_json()
 
@@ -2197,6 +2313,57 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                 case_name=target_case_name, converged=(len(failed_steps) == 0),
                 formulation=formulation
             )
+            if staged_context is not None:
+                _end = case_states_out[target_case_name]
+                _end.staged_corot_references = {
+                    _eid: {'L0': _st.L0, 'L_clear': _st.L_clear, 'L_tor': _st.L_tor,
+                           'rigid_zone_total': _st.rigid_zone_total, 'R0': _st.R0.copy(),
+                           'rotation_i': getattr(_st, '_stage_rotation_i', np.eye(3)).copy(),
+                           'rotation_j': getattr(_st, '_stage_rotation_j', np.eye(3)).copy()}
+                    for _eid, _st in corot_elements.items()}
+                _end.staged_tangent = (K_E_full + (KG_full if KG_full is not None else 0)).tocsc()
+                if geom_nonlin != 'Large Displacements':
+                    # Evaluate the constitutive tangent with the FINAL committed
+                    # history. Last iteration's lagged stiffness may predate the
+                    # hysteresis commit; a frozen-history stage requires this one.
+                    for _el in dm.elements:
+                        _eid = str(_el['id'])
+                        _local = assembler.spy.data[_el['id']].get('stage_tangent')
+                        _hd = getattr(dm, 'hinge_elements', {}).get(_eid)
+                        if _local is None or _hd is None:
+                            continue
+                        _m = element_matrices[_eid]
+                        _t = np.asarray(_m['t'])
+                        _dofs = _indices(_el['node_indices'])
+                        _p = _t @ _stage_relative(_el, U_full[_dofs])
+                        _f, _kh, _n, _info = _hinge_solve(_hd, _p, _el)
+                        _new_kl = _kh + np.asarray(kg_local_map.get(_eid, np.zeros((12,12))))
+                        assembler.spy.data[_el['id']]['stage_tangent'] = _new_kl
+                    # Assemble the frozen tangent from exact per-element blocks;
+                    # the nonlinear driver's KG also carries lagged hinge terms.
+                    _end.staged_tangent = K_E_full.tolil().copy()
+                    for _el in dm.elements:
+                        _m = element_matrices[str(_el['id'])]
+                        _local = assembler.spy.data[_el['id']]['stage_tangent']
+                        _t = np.asarray(_m['t'])
+                        _dofs = _indices(_el['node_indices'])
+                        _block = _t.T @ (_local - np.asarray(_m['k'])) @ _t
+                        _end.staged_tangent[np.ix_(_dofs, _dofs)] += _block
+                    _end.staged_tangent = _end.staged_tangent.tocsc()
+                    for _el in dm.elements:
+                        _eid = str(_el['id'])
+                        _dofs = _indices(_el['node_indices'])
+                        _t = np.asarray(element_matrices[_eid]['t'])
+                        _p = _t @ _stage_relative(_el, U_full[_dofs])
+                        _final = assembler.spy.data[_el['id']].get('f_final')
+                        if _final is not None:
+                            _end.axial_force[_eid] = float(.5 * (_final[6] - _final[0]))
+                _end.staged_internal = Reactions_full + P_applied_full_final
+                _end.staged_local_tangents = {str(_eid): _mat['stage_tangent'].copy()
+                    for _eid, _mat in assembler.spy.data.items() if _mat.get('stage_tangent') is not None}
+                _end.staged_node_ids = [str(_n['id']) for _n in dm.nodes]
+                _end.staged_kept_dofs = list(kept_dofs) if has_T else list(range(dm.total_dofs))
+                _end.staged_full_displacements = U_full.copy()
 
         saved_states_out = None
         if results_saved_multiple and step_states:
@@ -2259,6 +2426,10 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
         return _write_error(output_json_path, e.error_code, e.extra_info)
 
     except Exception as e:
+        if staged_context is not None:
+            from core.solver.staged_analysis import StageCancelled
+            if isinstance(e, StageCancelled):
+                raise
         print(f"FATAL ERROR: {e}")
         return _write_error(output_json_path, "E000", str(e))
 

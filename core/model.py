@@ -606,6 +606,9 @@ class StructuralModel:
                 "name": lc.name,
                 "type": lc.case_type,
                 "loads": lc.loads,                                                             
+                **({"staged_initial_active": copy.deepcopy(lc.staged_initial_active),
+                    "stages": copy.deepcopy(lc.stages)}
+                   if lc.case_type == "Staged Analysis" else {}),
                 "mass_source": lc.mass_source,
                 "geom_nonlin": getattr(lc, 'geom_nonlin', 'None'),
                 "nl_params": {
@@ -1472,6 +1475,8 @@ class StructuralModel:
 
                 raw_loads = lc_data.get("loads", [])
                 new_lc.loads = [tuple(item) for item in raw_loads]
+                new_lc.staged_initial_active = copy.deepcopy(lc_data.get("staged_initial_active", []))
+                new_lc.stages = copy.deepcopy(lc_data.get("stages", []))
 
                 new_lc.mass_source = lc_data.get("mass_source", "Default")
                 new_lc.geom_nonlin = lc_data.get("geom_nonlin", "None")
@@ -3816,6 +3821,8 @@ class LoadCase:
         self.case_type = case_type                                                            
         
         self.loads = [] 
+        self.staged_initial_active = []
+        self.stages = []
         
         self.mass_source = "Default"       
 

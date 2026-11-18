@@ -3,6 +3,31 @@ from scipy.sparse.linalg import spsolve
 from scipy.sparse import csc_matrix
 from error_definitions import SolverException
 
+
+def check_staged_stiffness(K_ff):
+    """Detect an unloaded mechanism before a zero residual can skip solving.
+
+    Diagonal scaling removes force/length unit differences before inspecting LU
+    pivots. This is a rank check only; it changes no stiffness or equilibrium.
+    Empty inactive DOFs must already have been removed by the stage partition.
+    """
+    from scipy.sparse import diags
+    from scipy.sparse.linalg import splu
+    if K_ff.shape[0] == 0:
+        return
+    diagonal = np.asarray(K_ff.diagonal(), dtype=float)
+    if np.any(diagonal <= 0.) or not np.all(np.isfinite(diagonal)):
+        raise SolverException('E301', 'Staged model has a mechanism or invalid stiffness')
+    D = diags(1. / np.sqrt(diagonal), format='csc')
+    scaled = (D @ K_ff @ D).tocsc()
+    try:
+        factor = splu(scaled)
+    except (RuntimeError, ValueError) as error:
+        raise SolverException('E301', f'Staged model has a mechanism: {error}')
+    pivots = np.abs(factor.U.diagonal())
+    if not np.all(np.isfinite(pivots)) or np.min(pivots) <= 1e-13 * max(1., float(np.max(pivots))):
+        raise SolverException('E301', 'Staged model has a singular mechanism')
+
 def build_imposed_displacements(dm, is_free):
     """
     Extracts Ground Displacements from the active load case, for a given
@@ -62,6 +87,75 @@ class LinearSolver:
         nonlinear engine can share this exact logic. Behavior unchanged.
         """
         return build_imposed_displacements(self.dm, is_free)
+
+    def solve_increment(self, initial, reference_force, prescribed, constraint_offset=None):
+        """Restore equilibrium about a carried state using this elastic stiffness.
+
+        Element installation references contribute ``reference_force = sum(K_e u_e0)``.
+        Thus the internal force is K u - reference_force; loads are total, not reapplied
+        increments. Affine constraint offsets permit installing a diaphragm at the
+        current position. Zero-stiffness, unloaded DOFs retain their prior position;
+        a loaded disconnected DOF or a genuine singular mechanism fails explicitly.
+        The ordinary absolute solve is deliberately unchanged.
+        """
+        import warnings
+        from scipy.sparse import eye
+        from scipy.sparse.linalg import MatrixRankWarning
+
+        n = self.dm.total_dofs
+        initial = np.asarray(initial, dtype=float)
+        reference_force = np.asarray(reference_force, dtype=float)
+        prescribed = np.asarray(prescribed, dtype=float)
+        free_full = np.ones(n, dtype=bool)
+        for node in self.dm.nodes:
+            start = node['idx'] * 6
+            free_full[start:start + 6] = np.logical_and(
+                np.logical_not(node['restraints']), self.dm.active_dofs)
+        T = self.T if self.T is not None else eye(n, format='csr')
+        kept = np.asarray(self.kept_dofs if self.T is not None else range(n), dtype=int)
+        if self.T is not None:
+            eliminated = sorted(set(range(n)) - set(kept))
+            bad = [d for d in eliminated if not free_full[d]]
+            if bad:
+                raise SolverException('E205', f'Restrained diaphragm slave DOFs: {bad}')
+        offset = np.zeros(n) if constraint_offset is None else np.asarray(constraint_offset)
+        # Correction to affine constraints before the free equilibrium increment.
+        correction = offset + T @ initial[kept] - initial
+        delta_sys = np.zeros(len(kept))
+        free = free_full[kept]
+        delta_sys[~free] = prescribed[kept][~free] - initial[kept][~free]
+        correction += T @ delta_sys
+        K = self.K.tocsr()
+        residual = self.P - (K @ initial - reference_force)
+        rhs = np.asarray(T.T @ (residual - K @ correction)).ravel()
+        reduced = (T.T @ K @ T).tocsc()
+        # Exact released or disconnected equations have no stiffness. They are
+        # omitted only when unloaded; this adds no stabilizing spring.
+        empty = np.asarray(abs(reduced).sum(axis=1)).ravel() == 0.0
+        tolerance = 1e-10 * max(1.0, float(np.linalg.norm(self.P)))
+        if np.any(free & empty & (abs(rhs) > tolerance)):
+            raise SolverException('E301', 'Load on an inactive/disconnected or fully released DOF')
+        solve_mask = free & ~empty
+        K_ff = reduced[solve_mask, :][:, solve_mask]
+        check_staged_stiffness(K_ff)
+        self.num_free_dofs, self.K_ff_nnz = K_ff.shape[0], K_ff.nnz
+        if self.num_free_dofs:
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter('error', MatrixRankWarning)
+                    du = spsolve(K_ff, rhs[solve_mask])
+            except (RuntimeError, ValueError, MatrixRankWarning) as exc:
+                raise SolverException('E301', f'Staged model has a mechanism: {exc}')
+            if not np.all(np.isfinite(du)):
+                raise SolverException('E301', 'Staged model has a singular mechanism')
+            delta_free = np.zeros(len(kept)); delta_free[solve_mask] = du
+            correction += T @ delta_free
+        self.U_full = initial + correction
+        self.Reactions = K @ self.U_full - reference_force - self.P
+        check = np.asarray(T.T @ self.Reactions).ravel()[free]
+        if np.linalg.norm(check) > 1e-7 * max(1.0, np.linalg.norm(self.P)):
+            raise SolverException('E301', 'Staged equilibrium residual exceeds tolerance')
+        return self.U_full, self.Reactions
 
     def solve(self):
         """

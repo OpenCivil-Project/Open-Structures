@@ -121,6 +121,14 @@ def compute_corotational_element(state: ElementCorotState,
     L_n = np.linalg.norm(chord)
     e1_new = chord / L_n
 
+    # Each installed element owns its nodal orientation reference; the shared
+    # node orientation itself remains the total committed orientation.
+    if hasattr(state, '_stage_rotation_i'):
+        _r1, _r2 = NodeRotationState(), NodeRotationState()
+        _r1.R = R_node1.R @ state._stage_rotation_i.T
+        _r2.R = R_node2.R @ state._stage_rotation_j.T
+        R_node1, R_node2 = _r1, _r2
+
     v_y_init = state.R0[:, 1]
 
     v_y_1 = R_node1.R @ v_y_init

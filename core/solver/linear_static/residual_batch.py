@@ -113,6 +113,9 @@ def compute_corot_residual_vectorized(dm, U_full_now, node_rot, corot_elements, 
             R1_arr = np.array([node_rot[i].R for i in idx_i])
             R2_arr = np.array([node_rot[j].R for j in idx_j])
             states = cache['states']
+            if states and hasattr(states[0], '_stage_rotation_i'):
+                R1_arr = R1_arr @ np.array([s._stage_rotation_i.T for s in states])
+                R2_arr = R2_arr @ np.array([s._stage_rotation_j.T for s in states])
             Rr_prev_arr = np.array([s.R_r for s in states])
 
             f_global, K_approx, N_axial, R_r_new = compute_corotational_elements_batch(

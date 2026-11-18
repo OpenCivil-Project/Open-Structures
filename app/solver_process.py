@@ -47,6 +47,11 @@ class _WorkerShim:
         self.batch_failed_steps = []
         self.batch_case_failures = []
 
+    def isInterruptionRequested(self):
+        # Desktop process cancellation terminates this child. Cooperative
+        # checks are used by the in-process worker and headless runner.
+        return False
+
 def _lower_priority():
     """
     Run the solver at BELOW-NORMAL CPU priority so the OS always gives the UI process the

@@ -466,9 +466,11 @@ class ModelAdapter:
 
             def dependencies(obj, obj_family):
                 if obj_family == "load_cases":
+                    if obj.case_type == "Staged Analysis" and source_file:
+                        raise ValueError("Staged cases target project object identities; cross-project case-only cloning is guarded. Clone within this project or load the complete project.")
                     if obj.case_type not in ("Linear Static", "Modal") and source.analysis_engine != model.analysis_engine:
                         raise ValueError("Advanced saved cases require the same analysis engine")
-                    if obj.mass_source == "Default" and (obj.case_type != "Linear Static"):
+                    if obj.mass_source == "Default" and obj.case_type not in ("Linear Static", "Staged Analysis"):
                         def effective_default(owner):
                             default = owner.mass_sources.get("Default")
                             if default is None:
@@ -478,7 +480,8 @@ class ModelAdapter:
                             raise ValueError("Saved Default mass source differs; define/select an explicit matching source before cloning")
                     for pattern, factor in obj.loads:
                         definition_dependency("load_patterns", pattern)
-                    definition_dependency("mass_sources", obj.mass_source)
+                    if obj.case_type != "Staged Analysis":
+                        definition_dependency("mass_sources", obj.mass_source)
                     for field in ("continue_from_case", "modal_case"):
                         definition_dependency("load_cases", getattr(obj, field, None))
                 elif obj_family == "load_combos":

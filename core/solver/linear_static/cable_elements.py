@@ -228,11 +228,11 @@ def build_cable_elements(dm):
                     'A_gross': 0.0,                                      
                                                                           
                     'A': area_eff,
-                    'J': max(j_eff, 1e-12),
+                    'J': j_eff if dm.raw.get('_staged_exact') else max(j_eff, 1e-12),
                     'I33': float(cs.get('I', 0.0) or 0.0),
                     'I22': float(cs.get('I', 0.0) or 0.0),
-                    'As2': max(as_eff, 1e-9),
-                    'As3': max(as_eff, 1e-9),
+                    'As2': as_eff if dm.raw.get('_staged_exact') else max(as_eff, 1e-9),
+                    'As3': as_eff if dm.raw.get('_staged_exact') else max(as_eff, 1e-9),
                     'theta_p': 0.0,
                     'mass_mod': mods.get('Mass', 1.0),
                     'weight_mod': mods.get('Weight', 1.0),
@@ -263,11 +263,12 @@ def build_cable_elements(dm):
             'chain_node_ids': chain_node_ids,
         }
 
-        GJ_per_seg = mat['G'] * float(cs.get('J', 0.0) or 0.0) / max(chord_len / n_segs, 1e-9)
-        k_drill = max(GJ_per_seg * 0.01, 1e-3)
-        if n1.get('spring_matrix') is None:
-            n1['spring_matrix'] = np.zeros((6, 6))
-        n1['spring_matrix'][3, 3] += k_drill
+        if not dm.raw.get('_staged_exact'):
+            GJ_per_seg = mat['G'] * float(cs.get('J', 0.0) or 0.0) / max(chord_len / n_segs, 1e-9)
+            k_drill = max(GJ_per_seg * 0.01, 1e-3)
+            if n1.get('spring_matrix') is None:
+                n1['spring_matrix'] = np.zeros((6, 6))
+            n1['spring_matrix'][3, 3] += k_drill
 
     if count_built:
         print(f"      Cables: built {count_built} truss segment(s) across {len(cables_raw)} cable(s).")

@@ -100,6 +100,15 @@ class SolverProcessRunner(QObject):
                 )
             self._proc.kill()
             self._proc.waitForFinished(300)
+        # Stage checkpoints are atomic. A killed child cannot mark its own
+        # last accepted checkpoint cancelled, so the parent records the stop.
+        from core.solver.staged_analysis import mark_staged_cancelled
+        mark_staged_cancelled(self.output_path)
+        if self.case_type == "Batch Run":
+            import glob
+            base_path = os.path.splitext(self.input_path)[0]
+            for path in glob.glob(f"{glob.escape(base_path)}_*_results.json"):
+                mark_staged_cancelled(path)
         self._cleanup()
 
     def _poll(self):

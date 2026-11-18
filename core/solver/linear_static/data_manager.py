@@ -414,6 +414,8 @@ class DataManager:
                 parent_node = {'coords': coords_by_idx[parent_idx]}
                 
                 phantom_id = f"{parent_id}~Link"
+                if self.raw.get('_staged_exact'):
+                    phantom_id = f"{parent_id}~Link{link_data['id']}"
                 phantom_idx = len(self.nodes)                       
                 
                 self.node_id_to_idx[phantom_id] = phantom_idx

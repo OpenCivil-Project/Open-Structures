@@ -218,8 +218,14 @@ class AnalysisResultsDialog(QDialog):
         path = self.case_combo.itemData(index)
         try:
             with open(path, 'r') as f:
-                self.full_results = json.load(f)
-                self.results = self.full_results
+                loaded = json.load(f)
+            if loaded.get("info", {}).get("type") == "Staged Analysis":
+                from app.dialogs.staged_results_dialog import StagedResultsDialog
+                viewer = StagedResultsDialog(self.model, loaded, self)
+                viewer.exec()
+                return
+            self.full_results = loaded
+            self.results = self.full_results
         except Exception as e:
             QMessageBox.warning(self, "Error", f"Could not load results: {e}")
             return

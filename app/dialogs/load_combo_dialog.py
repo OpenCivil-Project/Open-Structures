@@ -96,7 +96,7 @@ class LoadComboDetailDialog(QDialog):
         
         if self.model.load_cases:
             for name, lc in self.model.load_cases.items():
-                if lc.case_type not in ["Modal", "Buckling", "LTHA"]:
+                if lc.case_type not in ["Modal", "Buckling", "LTHA", "Staged Analysis"]:
                     valid_items.append(name)
                     
         if hasattr(self.model, 'load_combos') and self.model.load_combos:
@@ -112,6 +112,14 @@ class LoadComboDetailDialog(QDialog):
             
         if case_name and case_name in valid_items:
             cmb.setCurrentText(case_name)
+        elif case_name and case_name in self.model.load_cases and self.model.load_cases[case_name].case_type == "Staged Analysis":
+            # Preserve invalid saved input for explicit correction; never silently
+            # replace its case with the first ordinary case in the selector.
+            cmb.addItem(case_name)
+            cmb.setCurrentText(case_name)
+            item = cmb.model().item(cmb.currentIndex())
+            item.setEnabled(False)
+            item.setToolTip("Staged Analysis requires stage snapshot inspection and cannot enter an ordinary load combination.")
             
         self.table.setCellWidget(row, 0, cmb)
         self.table.setItem(row, 1, QTableWidgetItem(str(scale)))
@@ -136,7 +144,24 @@ class LoadComboDetailDialog(QDialog):
                if self.is_new or name != self.original_name):
             QMessageBox.warning(self, "Error", "Combo name already exists.")
             return
+        if self._contains_staged_case(self.get_data().cases):
+            QMessageBox.warning(self, "Staged Analysis combination unsupported",
+                "A load combination cannot contain a Staged Analysis case, directly or through another combination. "
+                "Inspect the selected stage's total results and model snapshot instead.")
+            return
         self.accept()
+
+    def _contains_staged_case(self, pairs, visited=None):
+        visited = set() if visited is None else visited
+        for name, _factor in pairs:
+            case = self.model.load_cases.get(name)
+            if case is not None and case.case_type == "Staged Analysis":
+                return True
+            if name in self.model.load_combos and name not in visited:
+                visited.add(name)
+                if self._contains_staged_case(self.model.load_combos[name].cases, visited):
+                    return True
+        return False
 
     def get_data(self):
         c = LoadCombination(self.input_name.text().strip(), self.combo_type.currentText())

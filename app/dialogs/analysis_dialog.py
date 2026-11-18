@@ -211,9 +211,13 @@ class AnalysisDialog(QDialog):
         dlg = LoadCaseDetailDialog(self.model, case_obj, self, is_new=False)
         if dlg.exec():
             new_case = dlg.get_data()
-            if new_case.name != case_name:
-                del self.model.load_cases[case_name]
-            self.model.load_cases[new_case.name] = new_case
+            if new_case.case_type == "Staged Analysis" or getattr(case_obj, 'case_type', '') == "Staged Analysis":
+                from app.dialogs.staged_analysis_dialog import commit_staged_case
+                commit_staged_case(self.model, new_case, case_name, self)
+            else:
+                if new_case.name != case_name:
+                    del self.model.load_cases[case_name]
+                self.model.load_cases[new_case.name] = new_case
             self.populate_table()
 
     def toggle_case_action(self):

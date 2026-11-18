@@ -102,7 +102,7 @@ def solve_model(model, case_name):
         raise ValueError(f"Error: Load case '{case_name}' not found. Define it first.")
         
     case = model.load_cases[case_name]
-    supported = case.case_type in ("Linear Static", "Modal", "Response Spectrum")
+    supported = case.case_type in ("Linear Static", "Modal", "Response Spectrum", "Staged Analysis")
     supported = supported or (case.case_type == "Buckling" and
                              getattr(model, "analysis_engine", "native") == "opensees")
     if not supported:
@@ -141,6 +141,16 @@ def solve_model(model, case_name):
             print("\u274C LINEAR STATIC FAILED. Check the output logs.")
         return bool(success)
         
+    elif case.case_type == "Staged Analysis":
+        from core.solver.staged_analysis import run_staged_analysis
+        success = run_staged_analysis(model.active_model_path, out_path, case_name)
+        if success:
+            model.active_results_path = out_path
+            print(f"SUCCESS! Staged results saved to:\n   {out_path}")
+        else:
+            print("STAGED ANALYSIS FAILED. Accepted earlier stages remain in the result file.")
+        return bool(success)
+
     elif case.case_type == "Modal":
                                                                         
         success = run_modal_analysis(model.active_model_path, out_path, target_case_name=case_name)

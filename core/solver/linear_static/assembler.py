@@ -8,8 +8,9 @@ from element_library import get_local_stiffness_matrix_batch, get_rotation_matri
 from core.solver.modal.mass_assembler import GlobalMassAssembler
 
 class GlobalAssembler:
-    def __init__(self, data_manager,export_path=None):
+    def __init__(self, data_manager,export_path=None, exact_releases=False):
         self.dm = data_manager
+        self.exact_releases = exact_releases
         self.spy = MatrixSpy(export_path)
 
         self.dm = data_manager
@@ -469,8 +470,17 @@ class GlobalAssembler:
         try:
             K_cc_inv = np.linalg.inv(K_cc)
         except np.linalg.LinAlgError:
-            print("Warning: Unstable release configuration detected.")
-            return k
+            if self.exact_releases:
+                # A singular released sub-block often contains an irrelevant
+                # rigid rotation (e.g. both torsional ends released). Condense
+                # its range exactly; never restore the unreleased stiffness.
+                K_cc_inv = np.linalg.pinv(K_cc, hermitian=True)
+                if not np.allclose(K_cc @ K_cc_inv @ K_cr, K_cr,
+                                   rtol=1e-9, atol=1e-12 * max(1., abs(k).max())):
+                    raise SolverException("E301", "Incompatible released stiffness subspace")
+            else:
+                print("Warning: Unstable release configuration detected.")
+                return k
 
         K_new_small = K_rr - K_rc @ K_cc_inv @ K_cr
         
@@ -478,6 +488,9 @@ class GlobalAssembler:
         for r_i, old_r in enumerate(idx_k):
             for c_i, old_c in enumerate(idx_k):
                 k_final[old_r, old_c] = K_new_small[r_i, c_i]
+
+        if self.exact_releases:
+            return k_final
 
         k_ref = np.max(np.abs(k))
         penalty = k_ref * 1e-12

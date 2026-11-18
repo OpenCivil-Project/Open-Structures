@@ -54,7 +54,7 @@ fields and private fields are distinguished by `inspect`.
 | Octagonal sections | Read/clone and creation from supplied saved FEM properties; geometry/material edits require the existing section workflow |
 | Nodes/frames | Creation through existing ID allocators, scalar/vector inputs, references, supports/releases, span validation |
 | Load patterns | Basic creation and input edits, preserving core case creation defaults |
-| Cases | Static load pairs; Modal mass source, mode count and fiber-hinge flag; advanced cases read/clone with dependency checks |
+| Cases | Static load pairs; Modal mass source, mode count and fiber-hinge flag; Staged Analysis initial active set, ordered stages, validation and solve; advanced cases read/clone with dependency checks |
 | Combinations/mass sources | Creation and declared inputs; reference, factor and cycle checks |
 
 Reviewed calls reuse `divide_frame_by_number`, `divide_frame_at_params`,
@@ -94,9 +94,12 @@ deletion, area/link/tendon/cable modeling and arbitrary solver options are not
 implemented. Solids and LLM functionality are excluded.
 
 Standalone `solve <case>` now dispatches through `solve_model(model, case)`:
-existing static, modal, RSA and OpenSees buckling routes are reused. Nonlinear,
+existing static, staged, modal, RSA and OpenSees buckling routes are reused. Nonlinear,
 LTHA and native buckling still require desktop orchestration. Existing RSA API
-limitations remain. No numerical solver code was changed.
+limitations remain. Staged cases have their own complete-sequence orchestration;
+see [Staged Analysis](../../docs/STAGED_ANALYSIS.md) for action semantics and backend
+guards. Same-project staged cloning preserves stable target identities;
+cross-project case-only cloning is guarded.
 
 Source-package imports and CLI/desktop integration are tested. Installed-wheel
 and frozen-executable behavior is unverified; no dependencies were installed and

@@ -6,6 +6,7 @@ and cloneable, with their saved numerical settings preserved.
 """
 import inspect
 import math
+import copy
 
 from core.model import LoadCase, LoadCombination, MassSource
 
@@ -20,6 +21,7 @@ alias_names = {"case": "LoadCase", "combo": "LoadCombination", "mass_source": "M
 _defaults = {cls: cls("Adapter schema") for cls in constructors.values()}
 _WRITABLE_CASES = {
     "Linear Static": {"loads"},
+    "Staged Analysis": {"loads", "staged_initial_active", "stages"},
     "Modal": {"mass_source", "num_modes", "modal_fiber_hinges"},
 }
 
@@ -73,6 +75,10 @@ def coerce_value(obj, field, value, model, family):
     if field not in writable_fields(family, obj):
         raise ValueError(f"{field} is not a supported writable input")
     label = f"{type(obj).__name__}.{field}"
+    if field in ("staged_initial_active", "stages"):
+        if not isinstance(value, (list, tuple)):
+            raise ValueError(f"{label} must be a list")
+        return copy.deepcopy(list(value))
     if field in ("loads", "load_patterns"):
         return _pairs(value, model.load_patterns, label, nonnegative=field == "load_patterns")
     if field == "cases":
@@ -136,6 +142,8 @@ def _combination_dependencies(model, name, visiting=None, done=None):
     for dependency, _factor in pairs:
         if dependency in model.load_cases and dependency in model.load_combos:
             raise ValueError(f"Ambiguous case/combination reference {dependency!r}")
+        if dependency in model.load_cases and model.load_cases[dependency].case_type == "Staged Analysis":
+            raise ValueError("Load combinations cannot reference Staged Analysis; select an accepted stage directly")
         if dependency in model.load_combos:
             _combination_dependencies(model, dependency, visiting, done)
     visiting.remove(name)
@@ -152,6 +160,9 @@ def finalize(family, model, key, changed_fields=()):
     if family == "load_cases":
         # Advanced controls are preserved; only references are checked on clones.
         _pairs(obj.loads, model.load_patterns, "loads")
+        if obj.case_type == "Staged Analysis":
+            from core.staged_analysis import model_to_raw, validate_staged_case
+            validate_staged_case(model_to_raw(model), obj, getattr(model, "analysis_engine", "native"))
         if obj.mass_source != "Default" and obj.mass_source not in model.mass_sources:
             raise ValueError(f"Missing mass source {obj.mass_source!r}")
         if obj.case_type == "Modal":
@@ -194,7 +205,7 @@ def create(family, model, type_name, kwargs):
             raise ValueError(f"Case/combination name {name!r} already exists")
     obj = cls(**bound.arguments)
     if cls is LoadCase and obj.case_type not in _WRITABLE_CASES:
-        raise ValueError("Create supports Linear Static and Modal cases; clone saved advanced cases")
+        raise ValueError("Create supports Linear Static, Modal and Staged Analysis cases; clone saved advanced cases")
     for field, value in kwargs.items():
         setattr(obj, field, coerce_value(obj, field, value, model, family))
     getattr(model, family)[name] = obj

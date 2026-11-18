@@ -1197,6 +1197,9 @@ class MainWindow(QMainWindow):
         self.res_action.setShortcut("Ctrl+T")
         self.res_action.triggered.connect(self.on_show_modal_results)
         self.menu_analyze.addAction(self.res_action)
+        self.action_staged_results = QAction("Staged Analysis Results…", self)
+        self.action_staged_results.triggered.connect(self.on_show_staged_results)
+        self.menu_analyze.addAction(self.action_staged_results)
         self._menu_header(self.menu_analyze, "Nonlinear & Diagnostics")
 
         self.action_pushover_curve = QAction(
@@ -4877,6 +4880,19 @@ class MainWindow(QMainWindow):
 
         self.last_run_mode = c_type
 
+        staged_run = c_type == "Staged Analysis" or (c_type == "Batch Run" and
+            any(case.case_type == "Staged Analysis" for case in self.model.load_cases.values()))
+
+        if c_type == "Batch Run" and staged_run:
+            from app.dialogs.staged_analysis_dialog import validate_staged_batch_preparation
+            try:
+                validate_staged_batch_preparation(self.model)
+            except ValueError as error:
+                self.set_interface_state(True)
+                self.status.showMessage("Mixed batch preparation is unsupported.")
+                QMessageBox.warning(self, "Run cases separately", str(error))
+                return
+
         base_name = os.path.splitext(self.solver_input_path)[0]
 
         if c_type == "Modal":
@@ -4906,7 +4922,7 @@ class MainWindow(QMainWindow):
             self._progress_dialog.repaint()
 
         try:
-            if hasattr(self.model, 'generate_tendon_loads'):
+            if not staged_run and hasattr(self.model, 'generate_tendon_loads'):
                 self.model.generate_tendon_loads()
             self._history_controller.before_save(self.solver_input_path)
             atomic_save_model(self.model, self.solver_input_path)
@@ -4920,7 +4936,10 @@ class MainWindow(QMainWindow):
         run_input_path = self.solver_input_path
         run_output_path = self.solver_output_path
         try:
-            ctx = self.model.write_solver_copy(self.solver_input_path)
+            # A staged sequence owns its topology and stable object identities.
+            # Its solver validates the unmeshed project rather than rewriting
+            # action targets through the ordinary analysis-time mesh copy.
+            ctx = None if staged_run else self.model.write_solver_copy(self.solver_input_path)
         except Exception as e:
             self.finish_analysis_sequence(False, f"Could not build the solver mesh: {e}")
             return
@@ -5009,6 +5028,15 @@ class MainWindow(QMainWindow):
                 self._progress_dialog.finish(False, failed_steps=failed_steps,
                                              case_failures=case_failures)
             self.set_interface_state(True) 
+            partial_path = getattr(self, 'solver_output_path', None)
+            if getattr(self, 'last_run_mode', '') == 'Staged Analysis' and partial_path and os.path.isfile(partial_path):
+                try:
+                    with open(partial_path, encoding="utf-8") as stream:
+                        partial = __import__('json').load(stream)
+                    if partial.get('info', {}).get('type') == 'Staged Analysis' and partial.get('stages'):
+                        self.on_show_staged_results(partial)
+                except (OSError, ValueError):
+                    pass
             QMessageBox.critical(self, "Analysis Failed", message)
 
     def _discard_solver_mesh_dir(self):
@@ -5229,6 +5257,23 @@ class MainWindow(QMainWindow):
 
         try:
             data = self._analysis_result_cache().load(res_path)
+            if (data.get("info") or {}).get("type") == "Staged Analysis":
+                self.model.results = data
+                self.model.has_results = bool(data.get("stages"))
+                self.canvas.view_deflected = False
+                self.canvas2.view_deflected = False
+                self.btn_deform.blockSignals(True)
+                self.btn_deform.setChecked(False)
+                self.btn_deform.blockSignals(False)
+                self.btn_deform.setEnabled(self.model.has_results)
+                self.action_display_forces.setEnabled(self.model.has_results)
+                self.action_display_reactions.setEnabled(self.model.has_results)
+                self._teardown_ltha_playback()
+                self.lock_model()
+                self.draw_both_canvases()
+                self.status.showMessage(f"Staged Analysis: {data.get('status')} • {len(data.get('stages', []))} accepted stages")
+                self.on_show_staged_results(data)
+                return data
             
             if data.get("status") == "FAILED":
                 err_info = data.get("error", {})
@@ -5376,6 +5421,9 @@ class MainWindow(QMainWindow):
         self.btn_lock.setToolTip("Analysis Results Active. Click to Unlock and Edit.")
 
     def on_display_frame_forces(self):
+        if self.model and (self.model.results or {}).get("info", {}).get("type") == "Staged Analysis":
+            self.on_show_staged_results()
+            return
         import glob
         from app.dialogs.display_forces_dialog import DisplayForcesDialog
 
@@ -5404,6 +5452,9 @@ class MainWindow(QMainWindow):
         self.forces_dialog.show()
 
     def on_display_joint_reactions(self):
+        if self.model and (self.model.results or {}).get("info", {}).get("type") == "Staged Analysis":
+            self.on_show_staged_results()
+            return
         from app.dialogs.display_reactions_dialog import DisplayReactionsDialog
         import glob
         import os
@@ -5464,6 +5515,10 @@ class MainWindow(QMainWindow):
 
         with open(res_path, 'r') as f:
             case_data = json.load(f)
+
+        if case_data.get("info", {}).get("type") == "Staged Analysis":
+            self.on_show_staged_results(case_data)
+            return
 
         if "reactions" not in case_data:
             target_key = f"reactions_{envelope}"
@@ -5559,6 +5614,9 @@ class MainWindow(QMainWindow):
                    self._force_result_request_token,
                    getattr(self.active_canvas, '_force_calc_token', 0))
         if case_data is not None:
+            if case_data.get("info", {}).get("type") == "Staged Analysis":
+                self.on_show_staged_results(case_data)
+                return
             self._apply_loaded_force_diagrams(request, case_data)
             return
         self.statusBar().showMessage(f"Loading force results for '{load_case}'…")
@@ -5598,6 +5656,9 @@ class MainWindow(QMainWindow):
 
     def _apply_loaded_force_diagrams(self, request, case_data):
         """Apply only the current request to the canvas which requested it."""
+        if case_data.get("info", {}).get("type") == "Staged Analysis":
+            self.on_show_staged_results(case_data)
+            return
         settings, canvas, model, syncing, token, canvas_token = request
         if (token != self._force_result_request_token or self.model is not model
                 or self.active_canvas is not canvas or canvas_token !=
@@ -6142,6 +6203,9 @@ class MainWindow(QMainWindow):
 
     def on_view_deformed_shape(self):
         """Opens the Deformed Shape Control Dialog."""
+        if self.model and (self.model.results or {}).get("info", {}).get("type") == "Staged Analysis":
+            self.on_show_staged_results()
+            return
         from app.dialogs.deformed_shape_dialog import DeformedShapeDialog
         if not self.model or not self.model.has_results:
             QMessageBox.warning(self, "No Results", "Please run the analysis first.")
@@ -6466,6 +6530,9 @@ class MainWindow(QMainWindow):
         self.status.showMessage("Virtual Measurements Updated.")
 
     def on_show_modal_results(self):
+        if self.model and (self.model.results or {}).get("info", {}).get("type") == "Staged Analysis":
+            self.on_show_staged_results()
+            return
         if not self.model or not self.model.results:
             QMessageBox.warning(self, "No Results", "Please run an Analysis first.")  
             return
@@ -6475,6 +6542,50 @@ class MainWindow(QMainWindow):
         from app.dialogs.analysis_results_dialog import AnalysisResultsDialog 
         dlg = AnalysisResultsDialog(self.model, self.model.results, self, selected_node_ids=filter_node_ids)
         dlg.exec()
+
+    def on_show_staged_results(self, data=None):
+        """Open immutable accepted snapshots, including a saved partial sequence."""
+        import glob
+        if not self.model:
+            return
+        if isinstance(data, bool):
+            data = None
+        if data is None:
+            current = self.model.results or {}
+            if current.get("info", {}).get("type") == "Staged Analysis":
+                data = current
+            else:
+                paths = list(getattr(self.model, "valid_result_paths", []) or [])
+                if getattr(self.model, "file_path", None):
+                    paths += glob.glob(os.path.splitext(self.model.file_path)[0] + "_*_results.json")
+                candidates = []
+                for path in dict.fromkeys(paths):
+                    try:
+                        with open(path, encoding="utf-8") as stream:
+                            result = json.load(stream)
+                        if result.get("info", {}).get("type") == "Staged Analysis":
+                            candidates.append((result.get("info", {}).get("case_name", os.path.basename(path)), result))
+                    except (OSError, ValueError):
+                        continue
+                if len(candidates) > 1:
+                    from PyQt6.QtWidgets import QInputDialog
+                    name, accepted = QInputDialog.getItem(self, "Staged Analysis Results", "Case",
+                                                        [entry[0] for entry in candidates], 0, False)
+                    if not accepted:
+                        return
+                    data = next(result for label, result in candidates if label == name)
+                elif candidates:
+                    data = candidates[0][1]
+        if not data:
+            QMessageBox.information(self, "Staged Analysis Results", "No staged analysis result file is available.")
+            return
+        previous = getattr(self, "_staged_results_dlg", None)
+        if previous is not None:
+            previous.close()
+            previous.deleteLater()
+        from app.dialogs.staged_results_dialog import StagedResultsDialog
+        self._staged_results_dlg = StagedResultsDialog(self.model, data, self)
+        self._staged_results_dlg.show()
 
     def _teardown_ltha_playback(self):
         """
@@ -7049,6 +7160,11 @@ class MainWindow(QMainWindow):
 
     def _on_cli_inputs_changed(self):
         """Dispose terminal edits' stale result views; normal Undo refresh draws."""
+        staged_view = getattr(self, '_staged_results_dlg', None)
+        if staged_view is not None:
+            staged_view.close()
+            staged_view.deleteLater()
+            self._staged_results_dlg = None
         cache = self.__dict__.get('_analysis_result_metadata_cache')
         if cache is not None:
             cache.clear()
@@ -7084,6 +7200,13 @@ class MainWindow(QMainWindow):
 
     def _toolbar_toggle_deform(self, checked):
         """Directly toggles the deformed shape on the active canvas without opening the dialog."""
+        if self.model and (self.model.results or {}).get("info", {}).get("type") == "Staged Analysis":
+            self.btn_deform.blockSignals(True)
+            self.btn_deform.setChecked(False)
+            self.btn_deform.blockSignals(False)
+            if checked:
+                self.on_show_staged_results()
+            return
         if not self.model or not self.model.has_results:
             return
 

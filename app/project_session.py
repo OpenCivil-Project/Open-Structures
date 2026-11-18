@@ -25,6 +25,7 @@ _PROJECT_DIALOG_NAMES = frozenset((
     '_pushover_dlg', '_os_diag_dlg', '_hinge_results_dlg', '_node_res_dlg',
     '_sec_viewer_dlg', '_solid_analysis_dialog', '_progress_dialog',
     '_view_options_dialog',
+    '_staged_results_dlg',
 ))
 
 _OPTIONAL_DIALOG_NAMES = frozenset((

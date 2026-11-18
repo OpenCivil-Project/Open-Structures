@@ -958,7 +958,7 @@ class LoadCaseDetailDialog(QDialog):
                 real_case.rsa_loads = [(u_dir, func, 9.81)]
             self.case = real_case
         else:
-            self.case = case
+            self.case = copy.deepcopy(case) if getattr(case, 'case_type', '') == "Staged Analysis" else case
 
         self.original_name = self.case.name
         self.is_new        = is_new
@@ -983,12 +983,23 @@ class LoadCaseDetailDialog(QDialog):
 
         h_top.addWidget(QLabel("Load Case Type:"))
         self.combo_type = QComboBox()
-        self.combo_type.addItems(["Linear Static", "Nonlinear Static", "Modal", "Response Spectrum", "LTHA", "Buckling"])
+        self.combo_type.addItems(["Linear Static", "Nonlinear Static", "Staged Analysis", "Modal", "Response Spectrum", "LTHA", "Buckling"])
         self.combo_type.setCurrentText(self.case.case_type)
         self.combo_type.currentTextChanged.connect(self.on_type_changed)
         h_top.addWidget(self.combo_type)
 
         layout.addWidget(grp_top)
+
+        self.group_staged = QGroupBox("Ordered stages")
+        staged_layout = QVBoxLayout(self.group_staged)
+        self.btn_stages = QPushButton("Edit stages…")
+        self.btn_stages.clicked.connect(self.open_stages)
+        staged_layout.addWidget(self.btn_stages)
+        from app.ui.details_panel import DetailsPanel
+        staged_layout.addWidget(DetailsPanel(text="Choose an explicit initial active set, then record "
+            "cumulative model changes and a static method for each stage. Loads below are initial "
+            "pattern factors. Each stage continues the accepted stressed and deformed state."))
+        layout.addWidget(self.group_staged)
 
         self.grp_stiffness = QGroupBox("Stiffness to Use")
         v_stiff = QVBoxLayout(self.grp_stiffness)
@@ -1429,6 +1440,7 @@ class LoadCaseDetailDialog(QDialog):
         self.combo_corot_formulation.setEnabled(is_large and is_corot)
 
     def on_type_changed(self, text):
+        is_staged    = (text == "Staged Analysis")
         is_modal     = (text == "Modal")
         is_nonlinear = (text == "Nonlinear Static")
         is_rsa       = (text == "Response Spectrum")
@@ -1436,11 +1448,15 @@ class LoadCaseDetailDialog(QDialog):
         is_buckling  = (text == "Buckling")
 
         self.group_loads.setVisible(not is_modal and not is_rsa and not is_ltha)
+        self.group_loads.setTitle("Initial load pattern factors" if is_staged else "Loads Applied")
+        self.group_staged.setVisible(is_staged)
         self.group_modal.setVisible(is_modal)
         self.group_rsa.setVisible(is_rsa)
         self.group_ltha.setVisible(is_ltha)
         self.group_buckling.setVisible(is_buckling)
         self.grp_stiffness.setVisible(True)
+        if is_staged:
+            self.grp_stiffness.setVisible(False)
         if self.opensees and is_buckling:
             self.grp_stiffness.setVisible(False)
         
@@ -1538,10 +1554,24 @@ class LoadCaseDetailDialog(QDialog):
         if self.combo_type.currentText() == "Response Spectrum":
             if not self.validate_rsa_loads():
                 return
+        if self.combo_type.currentText() == "Staged Analysis":
+            try:
+                from app.dialogs.staged_analysis_dialog import model_raw
+                from core.staged_analysis import validate_staged_case
+                staged_case = self.get_data()
+                validate_staged_case(model_raw(self.model), {
+                    "name": staged_case.name, "type": "Staged Analysis", "loads": staged_case.loads,
+                    "staged_initial_active": staged_case.staged_initial_active, "stages": staged_case.stages},
+                    "opensees" if self.opensees else "native")
+            except (ValueError, RuntimeError) as exc:
+                QMessageBox.warning(self, "Invalid staged analysis", str(exc))
+                return
         self.accept()
 
     def get_data(self):
         c = LoadCase(self.input_name.text().strip(), self.combo_type.currentText())
+        c.staged_initial_active = copy.deepcopy(getattr(self.case, 'staged_initial_active', []))
+        c.stages = copy.deepcopy(getattr(self.case, 'stages', []))
         
         if hasattr(self, 'radio_geom_large') and self.radio_geom_large.isChecked():
             c.geom_nonlin = "Large Displacements"
@@ -1661,6 +1691,16 @@ class LoadCaseDetailDialog(QDialog):
                 c.loads.append((cmb.currentText(), scale))
 
         return c
+
+    def open_stages(self):
+        from app.dialogs.staged_analysis_dialog import StagedAnalysisDialog
+        dialog = StagedAnalysisDialog(self.model, self.get_data(), self)
+        if dialog.exec():
+            staged = dialog.get_data()
+            self.case = copy.deepcopy(self.case)
+            self.case.staged_initial_active = staged.staged_initial_active
+            self.case.stages = staged.stages
+            self.btn_stages.setText(f"Edit stages… ({len(staged.stages)})")
     
     def validate_rsa_loads(self):
         warnings = []
@@ -1836,7 +1876,11 @@ class LoadCaseManagerDialog(QDialog):
         dlg = LoadCaseDetailDialog(self.model, temp_case, self, is_new=True)
         if dlg.exec():
             final_case = dlg.get_data()
-            self.model.load_cases[final_case.name] = final_case
+            if final_case.case_type == "Staged Analysis":
+                from app.dialogs.staged_analysis_dialog import commit_staged_case
+                commit_staged_case(self.model, final_case, owner=self)
+            else:
+                self.model.load_cases[final_case.name] = final_case
             self.refresh_list()
 
     def copy_case(self):
@@ -1862,7 +1906,11 @@ class LoadCaseManagerDialog(QDialog):
             dlg = LoadCaseDetailDialog(self.model, copied_case, self, is_new=True)
             if dlg.exec():
                 final_case = dlg.get_data()
-                self.model.load_cases[final_case.name] = final_case
+                if final_case.case_type == "Staged Analysis":
+                    from app.dialogs.staged_analysis_dialog import commit_staged_case
+                    commit_staged_case(self.model, final_case, owner=self)
+                else:
+                    self.model.load_cases[final_case.name] = final_case
                 self.refresh_list()
 
     def modify_case(self):
@@ -1874,9 +1922,13 @@ class LoadCaseManagerDialog(QDialog):
             dlg = LoadCaseDetailDialog(self.model, original_case, self, is_new=False)
             if dlg.exec():
                 new_case = dlg.get_data()
-                if new_case.name != old_name:
-                    del self.model.load_cases[old_name]
-                self.model.load_cases[new_case.name] = new_case
+                if new_case.case_type == "Staged Analysis" or getattr(original_case, 'case_type', '') == "Staged Analysis":
+                    from app.dialogs.staged_analysis_dialog import commit_staged_case
+                    commit_staged_case(self.model, new_case, old_name, self)
+                else:
+                    if new_case.name != old_name:
+                        del self.model.load_cases[old_name]
+                    self.model.load_cases[new_case.name] = new_case
                 self.refresh_list()
 
     def delete_case(self):
@@ -1886,5 +1938,9 @@ class LoadCaseManagerDialog(QDialog):
         if name == "DEAD":
             QMessageBox.warning(self, "Error", "Cannot delete default DEAD case.")
             return
-        del self.model.load_cases[name]
+        if getattr(self.model.load_cases[name], 'case_type', '') == "Staged Analysis":
+            from app.dialogs.staged_analysis_dialog import commit_staged_case
+            commit_staged_case(self.model, None, name, self)
+        else:
+            del self.model.load_cases[name]
         self.refresh_list()

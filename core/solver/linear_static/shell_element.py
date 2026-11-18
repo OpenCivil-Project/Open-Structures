@@ -127,12 +127,14 @@ def _mod(mods, key, default=1.0):
     return default
 
 class ShellElement:
-    def __init__(self, eid, node_indices, coords, E, nu, rho, sec, offset=0.0, _defer_build=False):
+    def __init__(self, eid, node_indices, coords, E, nu, rho, sec, offset=0.0, _defer_build=False,
+                 exact_inactive_dofs=False):
         """
         sec: dict(name, shell_type, tm, tb, angle, mods)
         offset: insertion offset along local 3 (length, + = toward local 3)
         """
         self.id = eid
+        self.exact_inactive_dofs = exact_inactive_dofs
         self.node_indices = list(node_indices)
         self.coords = np.asarray(coords, dtype=float)
         self.E, self.nu, self.rho = float(E), float(nu), float(rho)
@@ -419,6 +421,8 @@ class ShellElement:
         """Tiny stiffness on whatever DOFs the section type leaves empty so a
         plate-only / membrane-only region cannot make K singular."""
         k = np.zeros(24)
+        if self.exact_inactive_dofs:
+            return np.diag(k)
         A = self.area
         Em = self.E * self.tm
         Db = self.E * self.tb ** 3 / 12.0
@@ -734,7 +738,8 @@ def build_shell_elements(dm):
         P = np.array([coords_by_idx[i] for i in idxs])
         dm.shells.append(ShellElement(ae['id'], idxs, P, m['E'], m['nu'], m['rho'], sec,
                                       offset=ae.get('insertion_offset', 0.0),
-                                      _defer_build=BATCH_SHELL_BUILD))
+                                      _defer_build=BATCH_SHELL_BUILD,
+                                      exact_inactive_dofs=bool(dm.raw.get('_staged_exact'))))
     if BATCH_SHELL_BUILD:
         _build_all(dm.shells)
     if dm.shells:

@@ -82,6 +82,11 @@ def run_nonlinear_analysis(*args, **kwargs):
     return run(*args, **kwargs)
 
 
+def run_staged_analysis(*args, **kwargs):
+    from core.solver.staged_analysis import run_staged_analysis as run
+    return run(*args, **kwargs)
+
+
 def _order_for_chaining(run_sequence, load_cases):
     """
     Stable reorder of run_sequence so that any Nonlinear Static case with
@@ -202,6 +207,9 @@ class SolverWorker(QThread):
                 except Exception as e:
                     raise Exception(f"Failed to load model data: {e}")
 
+                from core.staged_analysis import validate_staged_combination_dependencies
+                validate_staged_combination_dependencies(temp_model.load_cases, temp_model.load_combos)
+
                 base_path = self.input_path.replace(".mf", "")
                 
                 static_cases = []
@@ -241,7 +249,15 @@ class SolverWorker(QThread):
                     
                     if c_type == "Linear Static":
                         run_linear_static_analysis(self.input_path, case_output_path, base_case_name, progress_callback=cb)
-                        
+                    elif c_type == "Staged Analysis":
+                        stage_success = run_staged_analysis(
+                            self.input_path, case_output_path, base_case_name, progress_callback=cb,
+                            cancel_check=self.isInterruptionRequested)
+                        if not stage_success:
+                            self.batch_case_failures.append({"case": base_case_name,
+                                                             "message": "Staged sequence stopped; accepted stages are retained."})
+                            raise RuntimeError(f"Staged sequence '{base_case_name}' stopped; later batch cases were not run.")
+
                     elif c_type == "Nonlinear Static":
                         try:
                             ancestors = _collect_chain_ancestors(base_case_name, temp_model.load_cases)
@@ -719,6 +735,13 @@ class SolverWorker(QThread):
                 from progress import make_callback
                 cb = make_callback(self.signal_progress.emit)
                 success = run_modal_analysis(self.input_path, self.output_path, progress_callback=cb)
+
+            elif self.case_type == "Staged Analysis":
+                from progress import make_callback
+                cb = make_callback(self.signal_progress.emit)
+                success = run_staged_analysis(
+                    self.input_path, self.output_path, self.case_name, progress_callback=cb,
+                    cancel_check=self.isInterruptionRequested)
 
             elif self.case_type == "Nonlinear Static":
                 from progress import make_callback
