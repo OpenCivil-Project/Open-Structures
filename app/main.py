@@ -6580,6 +6580,12 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Staged Analysis Results", "No staged analysis result file is available.")
             return
         previous = getattr(self, "_staged_results_dlg", None)
+        if (previous is not None and not getattr(previous, "_disposed", False)
+                and getattr(previous, "source_results", None) is data):
+            previous.show()
+            previous.raise_()
+            previous.activateWindow()
+            return
         if previous is not None:
             previous.close()
             previous.deleteLater()

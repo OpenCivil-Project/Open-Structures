@@ -5,11 +5,11 @@ import copy
 import math
 from uuid import uuid4
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QUndoCommand
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog,
     QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QListWidget, QMessageBox, QPushButton, QScrollArea, QStackedWidget,
+    QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSplitter, QStackedWidget,
     QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
     QWidget)
 
@@ -22,6 +22,10 @@ FAMILIES = {"elements": "Frames", "area_elements": "Areas / shells",
             "links": "Links / springs", "cables": "Cables", "tendons": "Tendons"}
 METHODS = ("Linear Static", "Nonlinear Static")
 DOFS = ("U1", "U2", "U3", "R1", "R2", "R3")
+LOAD_TYPES = (("nodal", "Joint force / moment"), ("ground_displacement", "Support movement"),
+              ("member_dist", "Distributed frame load"), ("member_point", "Point frame load"),
+              ("area_uniform", "Uniform area load"), ("area_gravity", "Area gravity load"),
+              ("cable_dist", "Distributed cable load"))
 
 
 class ScrollComboBox(QComboBox):
@@ -65,6 +69,8 @@ def _buttons(dialog, layout):
                               QDialogButtonBox.StandardButton.Cancel)
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
+    buttons.button(QDialogButtonBox.StandardButton.Ok).setObjectName("primary")
+    buttons.button(QDialogButtonBox.StandardButton.Cancel).setObjectName("secondary")
     layout.addWidget(buttons)
     return buttons
 
@@ -82,7 +88,13 @@ def _number(text, label):
 def describe_action(action):
     op = action.get("op", "?")
     if op in ("activate", "remove"):
-        return f"{op.title()} {len(action.get('targets', []))} object(s)"
+        targets = action.get("targets", [])
+        families = []
+        for family, title in FAMILIES.items():
+            count = sum(str(target).startswith(family + ":") for target in targets)
+            if count:
+                families.append(f"{count} {title.lower()}")
+        return f"{op.title()} " + (", ".join(families) or f"{len(targets)} objects")
     if op == "support":
         return f"Supports: {len(action.get('node_ids', []))} joint(s)"
     if op == "constraint":
@@ -90,7 +102,11 @@ def describe_action(action):
     if op == "property":
         return f"Properties: {len(action.get('targets', []))} object(s)"
     if op == "load":
-        return f"{'Remove' if action.get('remove') else 'Set'} load {action.get('id', '')}"
+        value = action.get("value", {})
+        if action.get("remove"):
+            return f"Remove load {action.get('id', '')}"
+        kind = dict(LOAD_TYPES).get(value.get("type"), "Load").lower()
+        return f"Set {kind} · {value.get('pattern', '')} · {action.get('id', '')}"
     if op == "pattern":
         return f"Pattern {action.get('name', '')}: factor {action.get('factor', 0):g}"
     return str(action)
@@ -107,7 +123,10 @@ class StageTargetDialog(QDialog):
         self.search = QLineEdit()
         self.search.setPlaceholderText("Find label, identity, or assigned definition")
         layout.addWidget(self.search)
+        self.summary = QLabel()
+        layout.addWidget(self.summary)
         self.tree = QTreeWidget()
+        self.tree.setAlternatingRowColors(True)
         self.tree.setHeaderLabels(["Object / group", "Identity"])
         self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -145,7 +164,7 @@ class StageTargetDialog(QDialog):
                 self.leaves.append(leaf)
             root.setExpanded(True)
         row = QHBoxLayout()
-        for text, checked in (("Select all", True), ("Clear", False)):
+        for text, checked in (("Select visible", True), ("Clear visible", False)):
             button = QPushButton(text)
             button.clicked.connect(lambda _=False, value=checked: self.select_all(value))
             row.addWidget(button)
@@ -153,6 +172,13 @@ class StageTargetDialog(QDialog):
         layout.addLayout(row)
         _buttons(self, layout)
         self.search.textChanged.connect(self.filter)
+        self.tree.itemChanged.connect(self.update_summary)
+        self.update_summary()
+
+    def update_summary(self, *_):
+        selected = len(self.selected())
+        visible = sum(not leaf.isHidden() for leaf in self.leaves)
+        self.summary.setText(f"{selected} selected · {visible} of {len(self.leaves)} shown")
 
     def select_all(self, checked):
         for leaf in self.leaves:
@@ -163,8 +189,22 @@ class StageTargetDialog(QDialog):
         text = text.strip().casefold()
         for leaf in self.leaves:
             group = leaf.parent()
-            words = f"{leaf.text(0)} {leaf.text(1)} {group.text(0)}".casefold()
+            ancestors = []
+            while group is not None:
+                ancestors.append(group.text(0))
+                group = group.parent()
+            words = f"{leaf.text(0)} {leaf.text(1)} {' '.join(ancestors)}".casefold()
             leaf.setHidden(bool(text and text not in words))
+        def filter_branch(item):
+            if item.childCount():
+                for index in range(item.childCount()):
+                    filter_branch(item.child(index))
+                item.setHidden(all(item.child(index).isHidden() for index in range(item.childCount())))
+                if text and not item.isHidden():
+                    item.setExpanded(True)
+        for index in range(self.tree.topLevelItemCount()):
+            filter_branch(self.tree.topLevelItem(index))
+        self.update_summary()
 
     def selected(self):
         return [leaf.data(0, Qt.ItemDataRole.UserRole) for leaf in self.leaves
@@ -271,6 +311,8 @@ class StageActionDialog(QDialog):
                 self.spring_table.setItem(r, c, QTableWidgetItem(str(matrix[r][c])))
         self.spring_table.setEnabled(self.change_springs.isChecked())
         self.change_springs.toggled.connect(self.spring_table.setEnabled)
+        self.spring_table.setVisible(self.change_springs.isChecked())
+        self.change_springs.toggled.connect(self.spring_table.setVisible)
         form.addRow(self.spring_table)
         self.change_imposed = QCheckBox("Impose additional movement")
         self.change_imposed.setChecked("imposed" in self.action)
@@ -282,6 +324,11 @@ class StageActionDialog(QDialog):
             self.change_imposed.toggled.connect(field.setEnabled)
             self.imposed.append(field)
             form.addRow(f"{dof} ({'m' if i < 3 else 'rad'})", field)
+            label = form.labelForField(field)
+            field.setVisible(self.change_imposed.isChecked())
+            label.setVisible(self.change_imposed.isChecked())
+            self.change_imposed.toggled.connect(field.setVisible)
+            self.change_imposed.toggled.connect(label.setVisible)
 
     def _build_constraint(self):
         self.constraint_panel, form = self._panel()
@@ -302,6 +349,7 @@ class StageActionDialog(QDialog):
 
     def _build_properties(self):
         self.property_panel, form = self._panel()
+        self.property_form = form
         form.addRow(QLabel("Fill only properties to change. Blank entries preserve the stage value."))
         self.property_fields = {}
         for group, key, text in self.PROPERTY_FIELDS:
@@ -319,6 +367,7 @@ class StageActionDialog(QDialog):
 
     def _build_load(self, known_loads):
         self.load_panel, form = self._panel()
+        self.load_form = form
         self.known_loads = {f"load:{i}": load for i, load in enumerate(self.raw.get("loads", []))}
         self.known_loads.update(known_loads or {})
         self.load_id = ScrollComboBox()
@@ -333,7 +382,8 @@ class StageActionDialog(QDialog):
         self.load_remove.setChecked(self.action.get("remove", False))
         form.addRow(self.load_remove)
         self.load_type = ScrollComboBox()
-        self.load_type.addItems(list(self.LOAD_FIELDS))
+        for key, label in LOAD_TYPES:
+            self.load_type.addItem(label, key)
         form.addRow("Load type", self.load_type)
         self.load_pattern = ScrollComboBox()
         self.load_pattern.addItems([p["name"] for p in self.raw.get("load_patterns", [])])
@@ -360,8 +410,22 @@ class StageActionDialog(QDialog):
         form.addRow(self.load_values)
         self.load_type.currentTextChanged.connect(self.update_load_type)
         self.load_id.currentTextChanged.connect(self.select_existing_load)
+        self.load_remove.toggled.connect(self.update_load_visibility)
         self.update_load_type()
         self.populate_load(self.action.get("value", self.known_loads.get(self.action.get("id"), {})))
+        self.update_load_visibility()
+
+    def update_load_visibility(self, *_):
+        removing = self.load_remove.isChecked()
+        for widget in (self.load_type, self.load_pattern, self.load_host, self.load_coord,
+                       self.load_direction, self.load_values, self.load_point_moment,
+                       self.load_relative, self.load_projected):
+            widget.setVisible(not removing)
+            label = self.load_form.labelForField(widget)
+            if label is not None:
+                label.setVisible(not removing)
+        if not removing:
+            self.update_load_type(reset_values=False)
 
     def _build_pattern(self):
         self.pattern_panel, form = self._panel()
@@ -373,26 +437,29 @@ class StageActionDialog(QDialog):
         form.addRow("Cumulative factor", self.pattern_factor)
         form.addRow(QLabel("Replaces this pattern's factor; it does not add it repeatedly at later stages."))
 
-    def update_load_type(self, _=None):
-        kind = self.load_type.currentText()
-        self.load_direction.clear()
-        self.load_direction.addItems(["Gravity", "Global X", "Global Y", "Global Z", "Local 1", "Local 2", "Local 3"]
-                                    if kind == "area_uniform" else ["X", "Y", "Z", "Gravity", "1", "2", "3"])
-        self.load_values.setRowCount(len(self.LOAD_FIELDS[kind]))
-        for row, (key, text) in enumerate(self.LOAD_FIELDS[kind]):
-            label = QTableWidgetItem(text)
-            label.setFlags(label.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            label.setData(Qt.ItemDataRole.UserRole, key)
-            self.load_values.setItem(row, 0, label)
-            self.load_values.setItem(row, 1, QTableWidgetItem("0"))
-        family = ("nodes" if kind in ("nodal", "ground_displacement") else
-                  "elements" if kind.startswith("member_") else
-                  "area_elements" if kind.startswith("area_") else "cables")
-        self.load_host.clear()
-        for host in self.raw.get(family, []):
-            self.load_host.addItem(str(host.get("label", host["id"])), host["id"])
-        self.load_coord.setEnabled(kind not in ("nodal", "ground_displacement"))
-        self.load_direction.setVisible(kind in ("member_point", "area_uniform", "cable_dist"))
+    def update_load_type(self, _=None, *, reset_values=True):
+        kind = self.load_type.currentData()
+        if reset_values:
+            self.load_direction.clear()
+            self.load_direction.addItems(["Gravity", "Global X", "Global Y", "Global Z", "Local 1", "Local 2", "Local 3"]
+                                        if kind == "area_uniform" else ["X", "Y", "Z", "Gravity", "1", "2", "3"])
+            self.load_values.setRowCount(len(self.LOAD_FIELDS[kind]))
+            for row, (key, text) in enumerate(self.LOAD_FIELDS[kind]):
+                label = QTableWidgetItem(text)
+                label.setFlags(label.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                label.setData(Qt.ItemDataRole.UserRole, key)
+                self.load_values.setItem(row, 0, label)
+                self.load_values.setItem(row, 1, QTableWidgetItem("0"))
+            family = ("nodes" if kind in ("nodal", "ground_displacement") else
+                      "elements" if kind.startswith("member_") else
+                      "area_elements" if kind.startswith("area_") else "cables")
+            self.load_host.clear()
+            for host in self.raw.get(family, []):
+                self.load_host.addItem(str(host.get("label", host["id"])), host["id"])
+        for field, visible in ((self.load_coord, kind not in ("nodal", "ground_displacement", "area_gravity")),
+                               (self.load_direction, kind in ("member_point", "area_uniform", "cable_dist"))):
+            field.setVisible(visible)
+            self.load_form.labelForField(field).setVisible(visible)
         self.load_relative.setVisible(kind == "member_point")
         self.load_point_moment.setVisible(kind == "member_point")
         self.load_projected.setVisible(kind == "member_dist")
@@ -403,7 +470,7 @@ class StageActionDialog(QDialog):
         kind = value.get("type", "nodal")
         if kind not in self.LOAD_FIELDS:
             return
-        self.load_type.setCurrentText(kind)
+        self.load_type.setCurrentIndex(self.load_type.findData(kind))
         self.load_pattern.setCurrentText(value.get("pattern", ""))
         host = value.get("node_id", value.get("element_id", value.get("area_id", value.get("cable_id"))))
         self.load_host.setCurrentIndex(self.load_host.findData(host))
@@ -431,6 +498,19 @@ class StageActionDialog(QDialog):
         self.target_button.setVisible(op in ("activate", "remove", "support", "constraint", "property"))
         count = len(self.node_ids if op in ("support", "constraint") else self.targets)
         self.target_button.setText(f"Select {'joints' if op in ('support', 'constraint') else 'objects'}… ({count})")
+        if op == "property":
+            families = {str(target).split(":", 1)[0] for target in self.targets}
+            relevant = {"material": bool(families & {"elements", "area_elements", "cables", "tendons"}),
+                        "section": "elements" in families, "area": "area_elements" in families,
+                        "link": "links" in families}
+            for (group, _key), field in self.property_fields.items():
+                visible = not families or relevant[group] or bool(field.text().strip())
+                field.setVisible(visible)
+                self.property_form.labelForField(field).setVisible(visible)
+            for field in self.link_stiffness:
+                visible = not families or relevant["link"] or bool(field.text().strip())
+                field.setVisible(visible)
+                self.property_form.labelForField(field).setVisible(visible)
 
     def choose_targets(self):
         nodes = self.kind.currentData() in ("support", "constraint")
@@ -485,7 +565,7 @@ class StageActionDialog(QDialog):
             if self.load_remove.isChecked():
                 result["remove"] = True
                 return result
-            kind = self.load_type.currentText()
+            kind = self.load_type.currentData()
             value = {"type": kind, "pattern": self.load_pattern.currentText()}
             host = self.load_host.currentData()
             if host is None:
@@ -521,15 +601,21 @@ class StageActionDialog(QDialog):
 
 
 class StageEditorDialog(QDialog):
-    def __init__(self, model, raw, stage=None, parent=None, *, known_loads=None):
+    def __init__(self, model, raw, stage=None, parent=None, *, known_loads=None, embedded=False,
+                 allow_frozen=True):
         super().__init__(parent)
         self.model, self.raw = model, raw
         self.stage = copy.deepcopy(stage or {"id": str(uuid4()), "name": "Stage 1",
                             "method": "Linear Static", "settings": {}, "actions": []})
         self.known_loads = known_loads or {}
-        self.setWindowTitle("Stage")
-        _fit(self)
+        self.setWindowTitle("Edit stage")
+        if embedded:
+            self.setWindowFlags(Qt.WindowType.Widget)
+        else:
+            _fit(self)
         layout = QVBoxLayout(self)
+        if embedded:
+            layout.setContentsMargins(0, 0, 0, 0)
         form = QFormLayout()
         self.name = QLineEdit(self.stage["name"])
         form.addRow("Name", self.name)
@@ -539,38 +625,67 @@ class StageEditorDialog(QDialog):
         form.addRow("Method", self.method)
         self.frozen_history = QCheckBox("Frozen-history linearization after a nonlinear stage")
         self.frozen_history.setChecked(bool(self.stage.get("settings", {}).get("frozen_history", False)))
-        self.frozen_history.setVisible(self.method.currentText() == "Linear Static")
-        self.method.currentTextChanged.connect(lambda method: self.frozen_history.setVisible(method == "Linear Static"))
+        self.frozen_history.setVisible(allow_frozen and self.method.currentText() == "Linear Static")
+        self.method.currentTextChanged.connect(lambda method: self.frozen_history.setVisible(allow_frozen and method == "Linear Static"))
         form.addRow(self.frozen_history)
         self.settings_button = QPushButton("Analysis settings…")
         self.settings_button.clicked.connect(self.edit_settings)
         form.addRow(self.settings_button)
         layout.addLayout(form)
-        layout.addWidget(QLabel("Model changes (applied once, in this order)"))
+        layout.addWidget(QLabel("Actions · applied once, from top to bottom"))
+        self.empty_actions = QLabel("No actions yet. Add an action to change the model or loading.\nThis stage can also solve the current model without changes.")
+        self.empty_actions.setWordWrap(True)
+        layout.addWidget(self.empty_actions)
         self.actions = QListWidget()
+        self.actions.setAlternatingRowColors(True)
         self.actions.itemDoubleClicked.connect(self.edit_action)
         layout.addWidget(self.actions, 1)
         row = QHBoxLayout()
-        for label, method in (("Add…", self.add_action), ("Edit…", self.edit_action),
+        self.action_buttons = []
+        for label, method in (("Add action…", self.add_action), ("Edit…", self.edit_action),
                               ("Copy", self.copy_action), ("Delete", self.delete_action),
-                              ("↑", lambda: self.move_action(-1)), ("↓", lambda: self.move_action(1))):
+                              ("Move up", lambda: self.move_action(-1)), ("Move down", lambda: self.move_action(1))):
             button = QPushButton(label)
+            if label == "Add action…":
+                button.setObjectName("primary")
+            if label == "Delete":
+                button.setObjectName("danger")
+            if label.startswith("Move"):
+                button.setMinimumWidth(0)
             button.clicked.connect(method)
             row.addWidget(button)
+            self.action_buttons.append(button)
         layout.addLayout(row)
         layout.addWidget(DetailsPanel(text="Stage settings control the equilibrium sub-analysis. "
             "Stage actions, nonlinear load steps, and equilibrium iterations are separate. "
             "Only an accepted converged state starts the next stage. Linear stages retain total "
             "deformation and do not enable P–Delta. Mixed methods require a supported declared linearization."))
-        _buttons(self, layout)
+        if not embedded:
+            _buttons(self, layout)
+        self.actions.currentRowChanged.connect(self.update_action_controls)
         self.refresh_actions()
+
+    def update_action_controls(self, *_):
+        index = self.actions.currentRow()
+        for button in self.action_buttons[1:4]:
+            button.setEnabled(index >= 0)
+        self.action_buttons[4].setEnabled(index > 0)
+        self.action_buttons[5].setEnabled(0 <= index < self.actions.count() - 1)
+        self.empty_actions.setVisible(self.actions.count() == 0)
 
     def refresh_actions(self, selected=0):
         self.actions.clear()
         for action in self.stage["actions"]:
-            self.actions.addItem(describe_action(action))
+            item = QListWidgetItem(describe_action(action))
+            item.setToolTip(describe_action(action))
+            item.setSizeHint(QSize(0, 32))
+            self.actions.addItem(item)
         if self.actions.count():
             self.actions.setCurrentRow(min(max(selected, 0), self.actions.count() - 1))
+        self.update_action_controls()
+        callback = getattr(self, "on_changed", None)
+        if callback:
+            callback()
 
     def add_action(self):
         dialog = StageActionDialog(self.raw, parent=self, known_loads=self.known_loads)
@@ -638,18 +753,21 @@ class StageEditorDialog(QDialog):
             new_settings["nl_params"]["continue_from_case"] = None
             self.stage["settings"] = new_settings
 
-    def _method_settings_valid(self):
-        if self.method.currentText() == "Linear Static":
-            self.stage.setdefault("settings", {})["geom_nonlin"] = "None"
-
-    def get_data(self):
-        self._method_settings_valid()
+    def draft_data(self):
+        """Keep incomplete inline edits when switching stages; validate on Save."""
         stage = copy.deepcopy(self.stage)
         stage.update(name=self.name.text().strip(), method=self.method.currentText())
+        if stage["method"] == "Linear Static" and (
+                self.stage["method"] != "Linear Static" or "geom_nonlin" in stage.get("settings", {})):
+            stage.setdefault("settings", {})["geom_nonlin"] = "None"
         if self.frozen_history.isChecked():
             stage.setdefault("settings", {})["frozen_history"] = True
         else:
             stage.setdefault("settings", {}).pop("frozen_history", None)
+        return stage
+
+    def get_data(self):
+        stage = self.draft_data()
         if not stage["name"]:
             raise ValueError("Enter a stage name.")
         return stage
@@ -664,29 +782,74 @@ class StageEditorDialog(QDialog):
 
 
 class StagedAnalysisDialog(QDialog):
-    def __init__(self, model, case, parent=None, *, raw=None):
+    def __init__(self, model, case, parent=None, *, raw=None, embedded=False):
         super().__init__(parent)
         self.model, self.case = model, copy.deepcopy(case)
         self.raw = raw if raw is not None else model_raw(model)
         self.initial_active = list(getattr(case, "staged_initial_active", []))
         self.stages = copy.deepcopy(getattr(case, "stages", []))
+        self.stage_editor = None
+        self._editing_index = None
         self.setWindowTitle("Staged Analysis")
-        _fit(self)
+        if embedded:
+            self.setWindowFlags(Qt.WindowType.Widget)
+        else:
+            _fit(self, 1080, 720)
         layout = QVBoxLayout(self)
+        if embedded:
+            layout.setContentsMargins(0, 0, 0, 0)
+        initial_row = QHBoxLayout()
+        self.initial_summary = QLabel()
+        self.initial_summary.setWordWrap(True)
+        initial_row.addWidget(self.initial_summary, 1)
         self.initial_button = QPushButton()
+        self.initial_button.setText("Choose objects…")
         self.initial_button.clicked.connect(self.edit_initial)
-        layout.addWidget(self.initial_button)
+        initial_row.addWidget(self.initial_button)
+        layout.addLayout(initial_row)
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        layout.addWidget(self.splitter, 1)
+        sequence = QWidget()
+        sequence_layout = QVBoxLayout(sequence)
+        sequence_layout.setContentsMargins(0, 0, 10, 0)
+        self.sequence_summary = QLabel()
+        sequence_layout.addWidget(self.sequence_summary)
         self.list = QListWidget()
-        self.list.itemDoubleClicked.connect(self.edit_stage)
-        layout.addWidget(self.list, 1)
+        self.list.setMinimumWidth(200)
+        self.list.setAlternatingRowColors(True)
+        self.list.currentRowChanged.connect(self.select_stage)
+        sequence_layout.addWidget(self.list, 1)
         row = QHBoxLayout()
-        for label, method in (("Add stage…", self.add_stage), ("Edit…", self.edit_stage),
-                              ("Copy", self.copy_stage), ("Delete", self.delete_stage),
-                              ("↑", lambda: self.move_stage(-1)), ("↓", lambda: self.move_stage(1))):
+        self.stage_buttons = []
+        for label, method in (("Add stage", self.add_stage), ("Copy", self.copy_stage), ("Delete", self.delete_stage)):
             button = QPushButton(label)
+            if label == "Add stage":
+                button.setObjectName("primary")
+            if label == "Delete":
+                button.setObjectName("danger")
+            button.setMinimumWidth(0)
             button.clicked.connect(method)
             row.addWidget(button)
-        layout.addLayout(row)
+            self.stage_buttons.append(button)
+        sequence_layout.addLayout(row)
+        row = QHBoxLayout()
+        for label, direction in (("Move up", -1), ("Move down", 1)):
+            button = QPushButton(label)
+            button.clicked.connect(lambda _checked=False, value=direction: self.move_stage(value))
+            row.addWidget(button)
+            self.stage_buttons.append(button)
+        sequence_layout.addLayout(row)
+        self.splitter.addWidget(sequence)
+        self.editor_host = QWidget()
+        self.editor_layout = QVBoxLayout(self.editor_host)
+        self.editor_layout.setContentsMargins(10, 0, 0, 0)
+        self.empty_stages = QLabel("Build your stage sequence\n\nAdd a stage, name it, and choose the actions to apply.\nThe stages run in the order shown on the left.")
+        self.empty_stages.setWordWrap(True)
+        self.empty_stages.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.editor_layout.addWidget(self.empty_stages, 1)
+        self.splitter.addWidget(self.editor_host)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setSizes([280, 720])
         layout.addWidget(DetailsPanel(text="Choose the initial active objects explicitly. Base supports "
             "and the case's initial pattern factors apply at the start. Objects absent from the active set "
             "remain available for later activation. Actions and loads persist cumulatively. No durations, "
@@ -706,8 +869,53 @@ class StagedAnalysisDialog(QDialog):
             "history persists; incompatible property/history transitions reject.\n\nThe complete "
             "stage sequence is validated against the selected backend before execution. Driver-specific "
             "unsupported controls are rejected rather than silently omitted."))
-        _buttons(self, layout)
+        if not embedded:
+            _buttons(self, layout)
         self.refresh()
+
+    def _save_inline(self):
+        if self.stage_editor is not None and self._editing_index is not None:
+            if 0 <= self._editing_index < len(self.stages):
+                self.stages[self._editing_index] = self.stage_editor.draft_data()
+
+    def update_stage_label(self):
+        if self.stage_editor is None or self._editing_index is None:
+            return
+        index = self._editing_index
+        item = self.list.item(index)
+        if item is not None:
+            stage = self.stage_editor.draft_data()
+            count = len(stage.get("actions", []))
+            item.setText(f"{index + 1}. {stage['name'] or 'Untitled stage'}\n{stage['method']} · {count} actions")
+            item.setToolTip("\n".join(describe_action(action) for action in stage.get("actions", [])) or "No model changes")
+
+    def select_stage(self, index):
+        self._save_inline()
+        if self.stage_editor is not None:
+            self.editor_layout.removeWidget(self.stage_editor)
+            self.stage_editor.hide()
+            self.stage_editor.deleteLater()
+            self.stage_editor = None
+        self._editing_index = index if 0 <= index < len(self.stages) else None
+        self.empty_stages.setVisible(self._editing_index is None)
+        if self._editing_index is not None:
+            editor = StageEditorDialog(self.model, self.raw, self.stages[index], self.editor_host,
+                                       known_loads=self.known_loads(), embedded=True,
+                                       allow_frozen=bool(self.stages[index].get("settings", {}).get("frozen_history")) or
+                                           any(stage["method"] == "Nonlinear Static" for stage in self.stages[:index]))
+            self.stage_editor = editor
+            self.editor_layout.addWidget(editor, 1)
+            editor.on_changed = self.update_stage_label
+            editor.name.textChanged.connect(self.update_stage_label)
+            editor.method.currentTextChanged.connect(self.update_stage_label)
+        self.update_stage_controls()
+
+    def update_stage_controls(self):
+        index = self.list.currentRow()
+        self.stage_buttons[1].setEnabled(index >= 0)
+        self.stage_buttons[2].setEnabled(index >= 0)
+        self.stage_buttons[3].setEnabled(index > 0)
+        self.stage_buttons[4].setEnabled(0 <= index < len(self.stages) - 1)
 
     def known_loads(self):
         loads = {}
@@ -718,37 +926,51 @@ class StagedAnalysisDialog(QDialog):
         return loads
 
     def refresh(self, selected=0):
-        self.initial_button.setText(f"Initial active objects… ({len(self.initial_active)})")
+        # Callers mutate the sequence after saving the previous editor.
+        self._editing_index = None
+        counts = []
+        for family, title in FAMILIES.items():
+            count = sum(str(identity).startswith(family + ":") for identity in self.initial_active)
+            if count:
+                counts.append(f"{count} {title.lower()}")
+        self.initial_summary.setText("Initially active · " + (", ".join(counts) or "No objects. Activate objects in a stage to add them."))
+        self.sequence_summary.setText(f"Stage sequence · {len(self.stages)} stages")
+        self.list.blockSignals(True)
         self.list.clear()
         for index, stage in enumerate(self.stages):
-            self.list.addItem(f"{index + 1}. {stage['name']}   •   {stage['method']}   •   {len(stage.get('actions', []))} changes")
+            item = QListWidgetItem(f"{index + 1}. {stage['name'] or 'Untitled stage'}\n{stage['method']} · {len(stage.get('actions', []))} actions")
+            item.setSizeHint(QSize(0, 58))
+            item.setToolTip("\n".join(describe_action(action) for action in stage.get("actions", [])) or "No model changes")
+            self.list.addItem(item)
         if self.list.count():
             self.list.setCurrentRow(min(max(selected, 0), self.list.count() - 1))
+        self.list.blockSignals(False)
+        self.select_stage(self.list.currentRow())
 
     def edit_initial(self):
+        self._save_inline()
         dialog = StageTargetDialog(self.raw, self.initial_active, self)
         if dialog.exec():
             self.initial_active = dialog.selected()
             self.refresh(self.list.currentRow())
 
     def add_stage(self):
+        self._save_inline()
         stage = {"id": str(uuid4()), "name": f"Stage {len(self.stages) + 1}",
                  "method": "Linear Static", "settings": {}, "actions": []}
-        dialog = StageEditorDialog(self.model, self.raw, stage, self, known_loads=self.known_loads())
-        if dialog.exec():
-            self.stages.append(dialog.stage)
-            self.refresh(len(self.stages) - 1)
+        self.stages.append(stage)
+        self.refresh(len(self.stages) - 1)
 
     def edit_stage(self, *_):
         index = self.list.currentRow()
         if index < 0:
             return
-        dialog = StageEditorDialog(self.model, self.raw, self.stages[index], self, known_loads=self.known_loads())
-        if dialog.exec():
-            self.stages[index] = dialog.stage
-            self.refresh(index)
+        if self.stage_editor is not None:
+            self.stage_editor.name.setFocus()
+            self.stage_editor.name.selectAll()
 
     def copy_stage(self):
+        self._save_inline()
         index = self.list.currentRow()
         if index >= 0:
             stage = copy.deepcopy(self.stages[index])
@@ -757,12 +979,14 @@ class StagedAnalysisDialog(QDialog):
             self.refresh(index + 1)
 
     def delete_stage(self):
+        self._save_inline()
         index = self.list.currentRow()
         if index >= 0:
             self.stages.pop(index)
             self.refresh(index)
 
     def move_stage(self, direction):
+        self._save_inline()
         index = self.list.currentRow()
         other = index + direction
         if index >= 0 and 0 <= other < len(self.stages):
@@ -770,6 +994,7 @@ class StagedAnalysisDialog(QDialog):
             self.refresh(other)
 
     def get_data(self):
+        self._save_inline()
         case = copy.deepcopy(self.case)
         case.case_type = "Staged Analysis"
         case.staged_initial_active = list(self.initial_active)

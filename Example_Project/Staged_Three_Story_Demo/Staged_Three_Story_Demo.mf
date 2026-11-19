@@ -1,0 +1,4415 @@
+{
+    "info": {
+        "name": "Staged_Three_Story_Demo",
+        "units": "kN, m, C",
+        "active_dofs": [
+            true,
+            true,
+            true,
+            true,
+            true,
+            true
+        ],
+        "analysis_engine": "native",
+        "last_run_case": "STAGED_DEMO",
+        "show_analysis_log": true
+    },
+    "graphics": {},
+    "rebar_sizes": [],
+    "load_cases": [
+        {
+            "name": "STAGED_DEMO",
+            "type": "Staged Analysis",
+            "loads": [
+                [
+                    "DEAD",
+                    1.0
+                ],
+                [
+                    "LIVE",
+                    0.0
+                ],
+                [
+                    "WIND",
+                    0.0
+                ],
+                [
+                    "EXTRA",
+                    1.0
+                ]
+            ],
+            "staged_initial_active": [
+                "elements:1",
+                "elements:2",
+                "elements:3",
+                "elements:4",
+                "elements:5",
+                "elements:6",
+                "elements:7",
+                "elements:8",
+                "elements:9",
+                "elements:10",
+                "elements:11",
+                "elements:12",
+                "elements:13",
+                "elements:14",
+                "elements:15",
+                "elements:16",
+                "elements:17",
+                "elements:18",
+                "elements:19",
+                "elements:20",
+                "elements:21",
+                "area_elements:1",
+                "area_elements:2",
+                "area_elements:3",
+                "area_elements:4"
+            ],
+            "stages": [
+                {
+                    "id": "d847043e-148a-4786-9ef1-ef3a88ad3049",
+                    "name": "01 - First story under DEAD",
+                    "method": "Linear Static",
+                    "settings": {},
+                    "actions": []
+                },
+                {
+                    "id": "24760d90-571b-459d-be0e-a364a195aeca",
+                    "name": "02 - Install second story",
+                    "method": "Linear Static",
+                    "settings": {},
+                    "actions": [
+                        {
+                            "op": "activate",
+                            "targets": [
+                                "elements:22",
+                                "elements:23",
+                                "elements:24",
+                                "elements:25",
+                                "elements:26",
+                                "elements:27",
+                                "elements:28",
+                                "elements:29",
+                                "elements:30",
+                                "elements:31",
+                                "elements:32",
+                                "elements:33",
+                                "elements:34",
+                                "elements:35",
+                                "elements:36",
+                                "elements:37",
+                                "elements:38",
+                                "elements:39",
+                                "elements:40",
+                                "elements:41",
+                                "elements:42",
+                                "area_elements:5",
+                                "area_elements:6",
+                                "area_elements:7",
+                                "area_elements:8"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "id": "1185d48b-fc6a-40b1-be03-acbbdb030ca1",
+                    "name": "03 - Install third story",
+                    "method": "Linear Static",
+                    "settings": {},
+                    "actions": [
+                        {
+                            "op": "activate",
+                            "targets": [
+                                "elements:43",
+                                "elements:44",
+                                "elements:45",
+                                "elements:46",
+                                "elements:47",
+                                "elements:48",
+                                "elements:49",
+                                "elements:50",
+                                "elements:51",
+                                "elements:52",
+                                "elements:53",
+                                "elements:54",
+                                "elements:55",
+                                "elements:56",
+                                "elements:57",
+                                "elements:58",
+                                "elements:59",
+                                "elements:60",
+                                "elements:61",
+                                "elements:62",
+                                "elements:63",
+                                "area_elements:9",
+                                "area_elements:10",
+                                "area_elements:11",
+                                "area_elements:12"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "id": "dd45adbb-2d66-49c4-b865-787fe50e95a9",
+                    "name": "04 - Apply LIVE and WIND",
+                    "method": "Linear Static",
+                    "settings": {},
+                    "actions": [
+                        {
+                            "op": "pattern",
+                            "name": "LIVE",
+                            "factor": 1.0
+                        },
+                        {
+                            "op": "pattern",
+                            "name": "WIND",
+                            "factor": 1.0
+                        }
+                    ]
+                },
+                {
+                    "id": "ab40d8e9-0e2f-4337-8877-90bc2fb859c5",
+                    "name": "05 - Install stress-free roof prop",
+                    "method": "Linear Static",
+                    "settings": {},
+                    "actions": [
+                        {
+                            "op": "activate",
+                            "targets": [
+                                "links:1"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "id": "7977d7a9-9632-4d27-8473-10be196c4410",
+                    "name": "06 - Add roof point load 30 kN",
+                    "method": "Linear Static",
+                    "settings": {},
+                    "actions": [
+                        {
+                            "op": "load",
+                            "id": "ROOF_POINT",
+                            "value": {
+                                "type": "nodal",
+                                "pattern": "EXTRA",
+                                "node_id": 32,
+                                "fz": -30000.0
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "43c40d7f-a76e-4db7-bad9-f446c1c0c94f",
+                    "name": "07 - Change load and prop stiffness",
+                    "method": "Linear Static",
+                    "settings": {},
+                    "actions": [
+                        {
+                            "op": "load",
+                            "id": "ROOF_POINT",
+                            "value": {
+                                "type": "nodal",
+                                "pattern": "EXTRA",
+                                "node_id": 32,
+                                "fz": -45000.0
+                            }
+                        },
+                        {
+                            "op": "property",
+                            "targets": [
+                                "links:1"
+                            ],
+                            "link": {
+                                "stiffness": [
+                                    0.0,
+                                    0.0,
+                                    20000000.0,
+                                    0.0,
+                                    0.0,
+                                    0.0
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "c7c34bc9-c912-4069-a931-70f7b64c73e2",
+                    "name": "08 - Remove loaded roof prop",
+                    "method": "Linear Static",
+                    "settings": {},
+                    "actions": [
+                        {
+                            "op": "remove",
+                            "targets": [
+                                "links:1"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "id": "1a3a74ca-230f-4a01-8be7-e99cbe3b19a5",
+                    "name": "09 - Reinstall roof prop",
+                    "method": "Linear Static",
+                    "settings": {},
+                    "actions": [
+                        {
+                            "op": "activate",
+                            "targets": [
+                                "links:1"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "id": "8d3ddd0a-b0ae-4f28-af18-101574d6db2e",
+                    "name": "10 - Install roof U3 restraint",
+                    "method": "Linear Static",
+                    "settings": {},
+                    "actions": [
+                        {
+                            "op": "support",
+                            "node_ids": [
+                                32
+                            ],
+                            "restraints": [
+                                false,
+                                false,
+                                true,
+                                false,
+                                false,
+                                false
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "id": "b99ca990-3f7d-4bb0-b42a-1218823ca58f",
+                    "name": "11 - Impose 2 mm settlement",
+                    "method": "Linear Static",
+                    "settings": {},
+                    "actions": [
+                        {
+                            "op": "support",
+                            "node_ids": [
+                                32
+                            ],
+                            "restraints": [
+                                false,
+                                false,
+                                true,
+                                false,
+                                false,
+                                false
+                            ],
+                            "imposed": [
+                                0.0,
+                                0.0,
+                                -0.002,
+                                0.0,
+                                0.0,
+                                0.0
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "id": "f1569094-e818-49f3-843a-50270cf5a51c",
+                    "name": "12 - Release support and add constraints",
+                    "method": "Linear Static",
+                    "settings": {},
+                    "actions": [
+                        {
+                            "op": "support",
+                            "node_ids": [
+                                32
+                            ],
+                            "restraints": [
+                                false,
+                                false,
+                                false,
+                                false,
+                                false,
+                                false
+                            ]
+                        },
+                        {
+                            "op": "constraint",
+                            "name": "FLOOR_1",
+                            "axis": "Z",
+                            "node_ids": [
+                                10,
+                                11,
+                                12,
+                                13,
+                                14,
+                                15,
+                                16,
+                                17,
+                                18
+                            ]
+                        },
+                        {
+                            "op": "constraint",
+                            "name": "FLOOR_2",
+                            "axis": "Z",
+                            "node_ids": [
+                                19,
+                                20,
+                                21,
+                                22,
+                                23,
+                                24,
+                                25,
+                                26,
+                                27
+                            ]
+                        },
+                        {
+                            "op": "constraint",
+                            "name": "FLOOR_3",
+                            "axis": "Z",
+                            "node_ids": [
+                                28,
+                                29,
+                                30,
+                                31,
+                                32,
+                                33,
+                                34,
+                                35,
+                                36
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "id": "cad3050f-2fa8-4af7-9f2a-4c257534fdec",
+                    "name": "13 - Change constraints and properties",
+                    "method": "Linear Static",
+                    "settings": {},
+                    "actions": [
+                        {
+                            "op": "constraint",
+                            "name": "FLOOR_3",
+                            "axis": "Z",
+                            "node_ids": [
+                                28,
+                                29,
+                                30,
+                                31,
+                                33,
+                                34,
+                                35,
+                                36
+                            ]
+                        },
+                        {
+                            "op": "property",
+                            "targets": [
+                                "elements:54"
+                            ],
+                            "material": {
+                                "E": 25000000000.0
+                            },
+                            "section": {
+                                "I22": 0.0046875,
+                                "I33": 0.0016874999999999998
+                            }
+                        },
+                        {
+                            "op": "property",
+                            "targets": [
+                                "area_elements:9",
+                                "area_elements:10",
+                                "area_elements:11",
+                                "area_elements:12"
+                            ],
+                            "area": {
+                                "membrane_thickness": 0.18,
+                                "bending_thickness": 0.18
+                            },
+                            "material": {
+                                "rho": 27000.0
+                            }
+                        }
+                    ]
+                },
+                {
+                    "id": "1eede412-e0e3-48bd-a2a7-013cce468979",
+                    "name": "14 - Remove constraints and install cable",
+                    "method": "Linear Static",
+                    "settings": {},
+                    "actions": [
+                        {
+                            "op": "constraint",
+                            "name": "FLOOR_1",
+                            "remove": true
+                        },
+                        {
+                            "op": "constraint",
+                            "name": "FLOOR_2",
+                            "remove": true
+                        },
+                        {
+                            "op": "constraint",
+                            "name": "FLOOR_3",
+                            "remove": true
+                        },
+                        {
+                            "op": "activate",
+                            "targets": [
+                                "cables:1"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "id": "b330dbc2-7bfd-4493-9b36-37cf6ef2377e",
+                    "name": "15 - Remove loaded beam and roof load",
+                    "method": "Linear Static",
+                    "settings": {},
+                    "actions": [
+                        {
+                            "op": "remove",
+                            "targets": [
+                                "elements:54"
+                            ]
+                        },
+                        {
+                            "op": "load",
+                            "id": "ROOF_POINT",
+                            "remove": true
+                        }
+                    ]
+                },
+                {
+                    "id": "075b2370-7835-4e93-a06f-aeaf890f8d2e",
+                    "name": "16 - Reinstall beam and reduce LIVE",
+                    "method": "Linear Static",
+                    "settings": {},
+                    "actions": [
+                        {
+                            "op": "activate",
+                            "targets": [
+                                "elements:54"
+                            ]
+                        },
+                        {
+                            "op": "pattern",
+                            "name": "LIVE",
+                            "factor": 0.5
+                        }
+                    ]
+                },
+                {
+                    "id": "9fa5fd24-6ebb-450e-a7af-107d63fbde77",
+                    "name": "17 - Nonlinear P-Delta WIND 1.5",
+                    "method": "Nonlinear Static",
+                    "settings": {
+                        "geom_nonlin": "P-Delta",
+                        "nl_params": {
+                            "max_total_steps": 5,
+                            "max_nr_iter": 40,
+                            "iter_conv_tol": 1e-07,
+                            "use_event_stepping": false,
+                            "use_line_search": true
+                        }
+                    },
+                    "actions": [
+                        {
+                            "op": "pattern",
+                            "name": "WIND",
+                            "factor": 1.5
+                        }
+                    ]
+                },
+                {
+                    "id": "dd22cb9c-c8f1-4f8d-9c32-59b159a4273d",
+                    "name": "18 - Continue P-Delta WIND 2.0",
+                    "method": "Nonlinear Static",
+                    "settings": {
+                        "geom_nonlin": "P-Delta",
+                        "nl_params": {
+                            "max_total_steps": 5,
+                            "max_nr_iter": 40,
+                            "iter_conv_tol": 1e-07,
+                            "use_event_stepping": false,
+                            "use_line_search": true
+                        }
+                    },
+                    "actions": [
+                        {
+                            "op": "pattern",
+                            "name": "WIND",
+                            "factor": 2.0
+                        }
+                    ]
+                },
+                {
+                    "id": "e4d9d192-6381-4ed9-9af3-0da631547ffb",
+                    "name": "19 - Frozen linear WIND 1.75",
+                    "method": "Linear Static",
+                    "settings": {
+                        "frozen_history": true
+                    },
+                    "actions": [
+                        {
+                            "op": "pattern",
+                            "name": "WIND",
+                            "factor": 1.75
+                        }
+                    ]
+                }
+            ],
+            "mass_source": "Default",
+            "geom_nonlin": "None",
+            "nl_params": {
+                "max_total_steps": 200,
+                "max_null_steps": 50,
+                "use_event_stepping": true,
+                "event_lumping_tol": 0.01,
+                "max_events_per_step": 24,
+                "use_iteration": true,
+                "max_const_stiff_iter": 10,
+                "max_nr_iter": 40,
+                "iter_conv_tol": 0.0001,
+                "use_line_search": false,
+                "tf_max_iter": 10,
+                "tf_conv_tol": 0.01,
+                "tf_accel_factor": 1.0,
+                "continue_if_no_converge": false,
+                "use_fd_tangent": false,
+                "formulation": "Corotational",
+                "corot_type": "Commercial Compatibility",
+                "results_saved": "Final State Only",
+                "min_saved_states": 1,
+                "max_saved_states": 100,
+                "save_positive_disp_only": false,
+                "continue_from_case": null,
+                "load_application": "Full Load",
+                "disp_control_node_id": null,
+                "disp_control_dof": "U1",
+                "disp_control_magnitude": 0.1,
+                "disp_control_tol": 1e-06,
+                "hinge_snap": true,
+                "hinge_snap_scope": "tension",
+                "stop_on_fiber_failure": false,
+                "residual_stiffness": 1e-08,
+                "min_step_frac": 0.0001,
+                "max_event_probes": 12,
+                "auto_cutback": true,
+                "max_step_attempts": 0
+            },
+            "opensees": {
+                "test_type": "NormDispIncr",
+                "tolerance": 1e-06,
+                "max_iter": 50,
+                "algorithm": "Newton",
+                "step_size": 0.001,
+                "path_mode": "Single Target",
+                "disp_history": [],
+                "load_steps": 10,
+                "load_path_mode": "Monotonic",
+                "load_history": [],
+                "n_int_pts": 5,
+                "fiber_size_ratio": 16,
+                "integration": "Lobatto",
+                "hinge_length": 0.0,
+                "bar_slip": false,
+                "safety_check": true,
+                "relax_on_fail": true,
+                "relax_ceiling": 1e-05,
+                "slip_R": 0.5,
+                "slip_b": 0.3,
+                "slip_sy_mult": 1.0,
+                "slip_su_mult": 35.0,
+                "slip_concrete": "stiff",
+                "shear_spring": null
+            },
+            "num_modes": 12,
+            "modal_fiber_hinges": false,
+            "rsa_loads": [],
+            "modal_comb": "SRSS",
+            "dir_comb": "SRSS",
+            "modal_damping": 0.05,
+            "ltha_damping": 0.05,
+            "ltha_loads": []
+        }
+    ],
+    "grid": {
+        "x_lines": [
+            {
+                "id": "1",
+                "ord": 0.0,
+                "visible": true,
+                "bubble": "Start"
+            },
+            {
+                "id": "2",
+                "ord": 3.0,
+                "visible": true,
+                "bubble": "Start"
+            },
+            {
+                "id": "3",
+                "ord": 6.0,
+                "visible": true,
+                "bubble": "Start"
+            }
+        ],
+        "y_lines": [
+            {
+                "id": "1",
+                "ord": 0.0,
+                "visible": true,
+                "bubble": "Start"
+            },
+            {
+                "id": "2",
+                "ord": 2.0,
+                "visible": true,
+                "bubble": "Start"
+            },
+            {
+                "id": "3",
+                "ord": 4.0,
+                "visible": true,
+                "bubble": "Start"
+            }
+        ],
+        "z_lines": [
+            {
+                "id": "Z1",
+                "ord": 0.0,
+                "visible": true,
+                "bubble": "Start"
+            },
+            {
+                "id": "Z2",
+                "ord": 3.0,
+                "visible": true,
+                "bubble": "Start"
+            },
+            {
+                "id": "Z3",
+                "ord": 6.0,
+                "visible": true,
+                "bubble": "Start"
+            },
+            {
+                "id": "Z4",
+                "ord": 9.0,
+                "visible": true,
+                "bubble": "Start"
+            }
+        ],
+        "bubble_size": 1.25,
+        "bubble_alpha": 1.0,
+        "bubble_line_width": 1.5,
+        "bubble_ext_line_width": null,
+        "bubble_extension": 3.125,
+        "style": {
+            "preset": "Auto",
+            "custom": {},
+            "show_floor": true,
+            "floor_spacing": 0.0,
+            "floor_major_every": 5,
+            "width_lines": 1.5,
+            "width_floor": 1.0
+        }
+    },
+    "materials": [
+        {
+            "name": "Elastic concrete - 30 GPa",
+            "E": 30000000000.0,
+            "nu": 0.2,
+            "G": 12500000000.0,
+            "rho": 25000.0,
+            "type": "Concrete",
+            "fy": 0.0,
+            "fu": 0.0,
+            "fye": 0.0,
+            "fue": 0.0,
+            "grade": "",
+            "derived_from": "",
+            "nonlinear": null,
+            "damping": null
+        },
+        {
+            "name": "Elastic cable steel - 200 GPa",
+            "E": 200000000000.0,
+            "nu": 0.3,
+            "G": 76923076923.07692,
+            "rho": 77000.0,
+            "type": "Steel",
+            "fy": 0.0,
+            "fu": 0.0,
+            "fye": 0.0,
+            "fue": 0.0,
+            "grade": "",
+            "derived_from": "",
+            "nonlinear": null,
+            "damping": null
+        }
+    ],
+    "sections": [
+        {
+            "name": "Columns - 400 x 400 mm",
+            "mat_name": "Elastic concrete - 30 GPa",
+            "color": [
+                0.75,
+                0.75,
+                0.75,
+                1.0
+            ],
+            "modifiers": {
+                "A": 1.0,
+                "As2": 1.0,
+                "As3": 1.0,
+                "J": 1.0,
+                "I2": 1.0,
+                "I3": 1.0,
+                "Mass": 1.0,
+                "Weight": 1.0
+            },
+            "properties": {
+                "A": 0.16000000000000003,
+                "J": 0.0036053333333333345,
+                "I33": 0.002133333333333334,
+                "I22": 0.002133333333333334,
+                "As2": 0.13333333333333336,
+                "As3": 0.13333333333333336,
+                "theta_p": 0.0
+            },
+            "type": "rectangular",
+            "b": 0.4,
+            "h": 0.4
+        },
+        {
+            "name": "Beams - 300 x 500 mm",
+            "mat_name": "Elastic concrete - 30 GPa",
+            "color": [
+                0.75,
+                0.75,
+                0.75,
+                1.0
+            ],
+            "modifiers": {
+                "A": 1.0,
+                "As2": 1.0,
+                "As3": 1.0,
+                "J": 1.0,
+                "I2": 1.0,
+                "I3": 1.0,
+                "Mass": 1.0,
+                "Weight": 1.0
+            },
+            "properties": {
+                "A": 0.15,
+                "J": 0.0028173707999999994,
+                "I33": 0.001125,
+                "I22": 0.0031249999999999997,
+                "As2": 0.125,
+                "As3": 0.125,
+                "theta_p": 0.0
+            },
+            "type": "rectangular",
+            "b": 0.3,
+            "h": 0.5
+        }
+    ],
+    "hinge_properties": [],
+    "frame_hinges": [],
+    "tendon_sections": [],
+    "cable_sections": [
+        {
+            "name": "Roof cable - elastic straight bridge",
+            "mat_name": "Elastic cable steel - 200 GPa",
+            "is_dia": false,
+            "dia": 0.0,
+            "area": 0.0004908738521234052,
+            "J": 3.8349519697141036e-08,
+            "I": 1.9174759848570518e-08,
+            "As": 0.0004417864669110647,
+            "color": [
+                1.0,
+                0.0,
+                0.0,
+                1.0
+            ],
+            "modifiers": {
+                "A": 1.0,
+                "Mass": 1.0,
+                "Weight": 1.0
+            }
+        }
+    ],
+    "tendons": [],
+    "cables": [
+        {
+            "id": 1,
+            "n1_id": 28,
+            "n2_id": 32,
+            "sec_name": "Roof cable - elastic straight bridge",
+            "model_as_straight_frame": true,
+            "number_of_segments": 2,
+            "undeformed_length": 3.605551275463989,
+            "is_active": true,
+            "target_type": "Cable - Undeformed Length",
+            "target_value": null,
+            "added_weight": 0.0,
+            "projected_load": 0.0
+        }
+    ],
+    "nodes": [
+        {
+            "id": 1,
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "restraints": [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 2,
+            "x": 3.0,
+            "y": 0.0,
+            "z": 0.0,
+            "restraints": [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 3,
+            "x": 6.0,
+            "y": 0.0,
+            "z": 0.0,
+            "restraints": [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 4,
+            "x": 0.0,
+            "y": 2.0,
+            "z": 0.0,
+            "restraints": [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 5,
+            "x": 3.0,
+            "y": 2.0,
+            "z": 0.0,
+            "restraints": [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 6,
+            "x": 6.0,
+            "y": 2.0,
+            "z": 0.0,
+            "restraints": [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 7,
+            "x": 0.0,
+            "y": 4.0,
+            "z": 0.0,
+            "restraints": [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 8,
+            "x": 3.0,
+            "y": 4.0,
+            "z": 0.0,
+            "restraints": [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 9,
+            "x": 6.0,
+            "y": 4.0,
+            "z": 0.0,
+            "restraints": [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 10,
+            "x": 0.0,
+            "y": 0.0,
+            "z": 3.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 11,
+            "x": 3.0,
+            "y": 0.0,
+            "z": 3.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 12,
+            "x": 6.0,
+            "y": 0.0,
+            "z": 3.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 13,
+            "x": 0.0,
+            "y": 2.0,
+            "z": 3.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 14,
+            "x": 3.0,
+            "y": 2.0,
+            "z": 3.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 15,
+            "x": 6.0,
+            "y": 2.0,
+            "z": 3.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 16,
+            "x": 0.0,
+            "y": 4.0,
+            "z": 3.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 17,
+            "x": 3.0,
+            "y": 4.0,
+            "z": 3.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 18,
+            "x": 6.0,
+            "y": 4.0,
+            "z": 3.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 19,
+            "x": 0.0,
+            "y": 0.0,
+            "z": 6.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 20,
+            "x": 3.0,
+            "y": 0.0,
+            "z": 6.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 21,
+            "x": 6.0,
+            "y": 0.0,
+            "z": 6.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 22,
+            "x": 0.0,
+            "y": 2.0,
+            "z": 6.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 23,
+            "x": 3.0,
+            "y": 2.0,
+            "z": 6.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 24,
+            "x": 6.0,
+            "y": 2.0,
+            "z": 6.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 25,
+            "x": 0.0,
+            "y": 4.0,
+            "z": 6.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 26,
+            "x": 3.0,
+            "y": 4.0,
+            "z": 6.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 27,
+            "x": 6.0,
+            "y": 4.0,
+            "z": 6.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 28,
+            "x": 0.0,
+            "y": 0.0,
+            "z": 9.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 29,
+            "x": 3.0,
+            "y": 0.0,
+            "z": 9.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 30,
+            "x": 6.0,
+            "y": 0.0,
+            "z": 9.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 31,
+            "x": 0.0,
+            "y": 2.0,
+            "z": 9.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 32,
+            "x": 3.0,
+            "y": 2.0,
+            "z": 9.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 33,
+            "x": 6.0,
+            "y": 2.0,
+            "z": 9.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 34,
+            "x": 0.0,
+            "y": 4.0,
+            "z": 9.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 35,
+            "x": 3.0,
+            "y": 4.0,
+            "z": 9.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 36,
+            "x": 6.0,
+            "y": 4.0,
+            "z": 9.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        }
+    ],
+    "elements": [
+        {
+            "id": 1,
+            "n1_id": 1,
+            "n2_id": 10,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 2,
+            "n1_id": 2,
+            "n2_id": 11,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 3,
+            "n1_id": 3,
+            "n2_id": 12,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 4,
+            "n1_id": 4,
+            "n2_id": 13,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 5,
+            "n1_id": 5,
+            "n2_id": 14,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 6,
+            "n1_id": 6,
+            "n2_id": 15,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 7,
+            "n1_id": 7,
+            "n2_id": 16,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 8,
+            "n1_id": 8,
+            "n2_id": 17,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 9,
+            "n1_id": 9,
+            "n2_id": 18,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 10,
+            "n1_id": 10,
+            "n2_id": 11,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 11,
+            "n1_id": 11,
+            "n2_id": 12,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 12,
+            "n1_id": 13,
+            "n2_id": 14,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 13,
+            "n1_id": 14,
+            "n2_id": 15,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 14,
+            "n1_id": 16,
+            "n2_id": 17,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 15,
+            "n1_id": 17,
+            "n2_id": 18,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 16,
+            "n1_id": 10,
+            "n2_id": 13,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 17,
+            "n1_id": 13,
+            "n2_id": 16,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 18,
+            "n1_id": 11,
+            "n2_id": 14,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 19,
+            "n1_id": 14,
+            "n2_id": 17,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 20,
+            "n1_id": 12,
+            "n2_id": 15,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 21,
+            "n1_id": 15,
+            "n2_id": 18,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 22,
+            "n1_id": 10,
+            "n2_id": 19,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 23,
+            "n1_id": 11,
+            "n2_id": 20,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 24,
+            "n1_id": 12,
+            "n2_id": 21,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 25,
+            "n1_id": 13,
+            "n2_id": 22,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 26,
+            "n1_id": 14,
+            "n2_id": 23,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 27,
+            "n1_id": 15,
+            "n2_id": 24,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 28,
+            "n1_id": 16,
+            "n2_id": 25,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 29,
+            "n1_id": 17,
+            "n2_id": 26,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 30,
+            "n1_id": 18,
+            "n2_id": 27,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 31,
+            "n1_id": 19,
+            "n2_id": 20,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 32,
+            "n1_id": 20,
+            "n2_id": 21,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 33,
+            "n1_id": 22,
+            "n2_id": 23,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 34,
+            "n1_id": 23,
+            "n2_id": 24,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 35,
+            "n1_id": 25,
+            "n2_id": 26,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 36,
+            "n1_id": 26,
+            "n2_id": 27,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 37,
+            "n1_id": 19,
+            "n2_id": 22,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 38,
+            "n1_id": 22,
+            "n2_id": 25,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 39,
+            "n1_id": 20,
+            "n2_id": 23,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 40,
+            "n1_id": 23,
+            "n2_id": 26,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 41,
+            "n1_id": 21,
+            "n2_id": 24,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 42,
+            "n1_id": 24,
+            "n2_id": 27,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 43,
+            "n1_id": 19,
+            "n2_id": 28,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 44,
+            "n1_id": 20,
+            "n2_id": 29,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 45,
+            "n1_id": 21,
+            "n2_id": 30,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 46,
+            "n1_id": 22,
+            "n2_id": 31,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 47,
+            "n1_id": 23,
+            "n2_id": 32,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 48,
+            "n1_id": 24,
+            "n2_id": 33,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 49,
+            "n1_id": 25,
+            "n2_id": 34,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 50,
+            "n1_id": 26,
+            "n2_id": 35,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 51,
+            "n1_id": 27,
+            "n2_id": 36,
+            "sec_name": "Columns - 400 x 400 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 52,
+            "n1_id": 28,
+            "n2_id": 29,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 53,
+            "n1_id": 29,
+            "n2_id": 30,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 54,
+            "n1_id": 31,
+            "n2_id": 32,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 55,
+            "n1_id": 32,
+            "n2_id": 33,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 56,
+            "n1_id": 34,
+            "n2_id": 35,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 57,
+            "n1_id": 35,
+            "n2_id": 36,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 58,
+            "n1_id": 28,
+            "n2_id": 31,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 59,
+            "n1_id": 31,
+            "n2_id": 34,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 60,
+            "n1_id": 29,
+            "n2_id": 32,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 61,
+            "n1_id": 32,
+            "n2_id": 35,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 62,
+            "n1_id": 30,
+            "n2_id": 33,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 63,
+            "n1_id": 33,
+            "n2_id": 36,
+            "sec_name": "Beams - 300 x 500 mm",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        }
+    ],
+    "slabs": [],
+    "area_elements": [
+        {
+            "id": 1,
+            "node_ids": [
+                10,
+                11,
+                14,
+                13
+            ],
+            "sec_name": "Floor shells - 150 mm",
+            "insertion_offset": 0.0,
+            "solver_mesh": null
+        },
+        {
+            "id": 2,
+            "node_ids": [
+                11,
+                12,
+                15,
+                14
+            ],
+            "sec_name": "Floor shells - 150 mm",
+            "insertion_offset": 0.0,
+            "solver_mesh": null
+        },
+        {
+            "id": 3,
+            "node_ids": [
+                13,
+                14,
+                17,
+                16
+            ],
+            "sec_name": "Floor shells - 150 mm",
+            "insertion_offset": 0.0,
+            "solver_mesh": null
+        },
+        {
+            "id": 4,
+            "node_ids": [
+                14,
+                15,
+                18,
+                17
+            ],
+            "sec_name": "Floor shells - 150 mm",
+            "insertion_offset": 0.0,
+            "solver_mesh": null
+        },
+        {
+            "id": 5,
+            "node_ids": [
+                19,
+                20,
+                23,
+                22
+            ],
+            "sec_name": "Floor shells - 150 mm",
+            "insertion_offset": 0.0,
+            "solver_mesh": null
+        },
+        {
+            "id": 6,
+            "node_ids": [
+                20,
+                21,
+                24,
+                23
+            ],
+            "sec_name": "Floor shells - 150 mm",
+            "insertion_offset": 0.0,
+            "solver_mesh": null
+        },
+        {
+            "id": 7,
+            "node_ids": [
+                22,
+                23,
+                26,
+                25
+            ],
+            "sec_name": "Floor shells - 150 mm",
+            "insertion_offset": 0.0,
+            "solver_mesh": null
+        },
+        {
+            "id": 8,
+            "node_ids": [
+                23,
+                24,
+                27,
+                26
+            ],
+            "sec_name": "Floor shells - 150 mm",
+            "insertion_offset": 0.0,
+            "solver_mesh": null
+        },
+        {
+            "id": 9,
+            "node_ids": [
+                28,
+                29,
+                32,
+                31
+            ],
+            "sec_name": "Floor shells - 150 mm",
+            "insertion_offset": 0.0,
+            "solver_mesh": null
+        },
+        {
+            "id": 10,
+            "node_ids": [
+                29,
+                30,
+                33,
+                32
+            ],
+            "sec_name": "Floor shells - 150 mm",
+            "insertion_offset": 0.0,
+            "solver_mesh": null
+        },
+        {
+            "id": 11,
+            "node_ids": [
+                31,
+                32,
+                35,
+                34
+            ],
+            "sec_name": "Floor shells - 150 mm",
+            "insertion_offset": 0.0,
+            "solver_mesh": null
+        },
+        {
+            "id": 12,
+            "node_ids": [
+                32,
+                33,
+                36,
+                35
+            ],
+            "sec_name": "Floor shells - 150 mm",
+            "insertion_offset": 0.0,
+            "solver_mesh": null
+        }
+    ],
+    "area_sections": [
+        {
+            "type": "ShellSection",
+            "name": "Floor shells - 150 mm",
+            "material": "Elastic concrete - 30 GPa",
+            "material_angle": 0.0,
+            "display_color": "#87AFC7",
+            "stiffness_modifiers": {
+                "f11": 1.0,
+                "f22": 1.0,
+                "f12": 1.0,
+                "m11": 1.0,
+                "m22": 1.0,
+                "m12": 1.0,
+                "v13": 1.0,
+                "v23": 1.0,
+                "mass": 1.0,
+                "weight": 1.0
+            },
+            "shell_type": "Shell - Thick",
+            "membrane_thickness": 0.15,
+            "bending_thickness": 0.15,
+            "thin_formulation": "DKQ",
+            "modeling_type": "True FEM (Shell)"
+        }
+    ],
+    "constraints": [],
+    "link_properties": [
+        {
+            "name": "Temporary roof prop - elastic spring",
+            "mass": 0.0,
+            "weight": 0.0,
+            "r1": 0.0,
+            "r2": 0.0,
+            "r3": 0.0,
+            "is_fixed": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "stiffness": [
+                [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                [
+                    0.0,
+                    0.0,
+                    10000000.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            ],
+            "damping": [
+                [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ]
+            ]
+        }
+    ],
+    "links": [
+        {
+            "id": 1,
+            "prop_name": "Temporary roof prop - elastic spring",
+            "nodes": [
+                32
+            ],
+            "beta": 0.0
+        }
+    ],
+    "load_patterns": [
+        {
+            "name": "DEAD",
+            "type": "DEAD",
+            "sw_mult": 1.0,
+            "auto_lateral": "None"
+        },
+        {
+            "name": "LIVE",
+            "type": "LIVE",
+            "sw_mult": 0.0,
+            "auto_lateral": "None"
+        },
+        {
+            "name": "WIND",
+            "type": "Other",
+            "sw_mult": 0.0,
+            "auto_lateral": "None"
+        },
+        {
+            "name": "EXTRA",
+            "type": "Other",
+            "sw_mult": 0.0,
+            "auto_lateral": "None"
+        }
+    ],
+    "loads": [
+        {
+            "pattern": "DEAD",
+            "type": "area_uniform",
+            "area_id": 1,
+            "load": -1000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "LIVE",
+            "type": "area_uniform",
+            "area_id": 1,
+            "load": -2000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "DEAD",
+            "type": "area_uniform",
+            "area_id": 2,
+            "load": -1000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "LIVE",
+            "type": "area_uniform",
+            "area_id": 2,
+            "load": -2000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "DEAD",
+            "type": "area_uniform",
+            "area_id": 3,
+            "load": -1000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "LIVE",
+            "type": "area_uniform",
+            "area_id": 3,
+            "load": -2000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "DEAD",
+            "type": "area_uniform",
+            "area_id": 4,
+            "load": -1000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "LIVE",
+            "type": "area_uniform",
+            "area_id": 4,
+            "load": -2000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "DEAD",
+            "type": "area_uniform",
+            "area_id": 5,
+            "load": -1000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "LIVE",
+            "type": "area_uniform",
+            "area_id": 5,
+            "load": -2000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "DEAD",
+            "type": "area_uniform",
+            "area_id": 6,
+            "load": -1000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "LIVE",
+            "type": "area_uniform",
+            "area_id": 6,
+            "load": -2000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "DEAD",
+            "type": "area_uniform",
+            "area_id": 7,
+            "load": -1000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "LIVE",
+            "type": "area_uniform",
+            "area_id": 7,
+            "load": -2000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "DEAD",
+            "type": "area_uniform",
+            "area_id": 8,
+            "load": -1000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "LIVE",
+            "type": "area_uniform",
+            "area_id": 8,
+            "load": -2000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "DEAD",
+            "type": "area_uniform",
+            "area_id": 9,
+            "load": -1000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "LIVE",
+            "type": "area_uniform",
+            "area_id": 9,
+            "load": -2000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "DEAD",
+            "type": "area_uniform",
+            "area_id": 10,
+            "load": -1000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "LIVE",
+            "type": "area_uniform",
+            "area_id": 10,
+            "load": -2000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "DEAD",
+            "type": "area_uniform",
+            "area_id": 11,
+            "load": -1000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "LIVE",
+            "type": "area_uniform",
+            "area_id": 11,
+            "load": -2000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "DEAD",
+            "type": "area_uniform",
+            "area_id": 12,
+            "load": -1000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "LIVE",
+            "type": "area_uniform",
+            "area_id": 12,
+            "load": -2000.0,
+            "direction": "Global Z",
+            "coord": "Global"
+        },
+        {
+            "pattern": "WIND",
+            "type": "nodal",
+            "node_id": 12,
+            "fx": 3000.0,
+            "fy": 0,
+            "fz": 0,
+            "mx": 0,
+            "my": 0,
+            "mz": 0
+        },
+        {
+            "pattern": "WIND",
+            "type": "nodal",
+            "node_id": 15,
+            "fx": 3000.0,
+            "fy": 0,
+            "fz": 0,
+            "mx": 0,
+            "my": 0,
+            "mz": 0
+        },
+        {
+            "pattern": "WIND",
+            "type": "nodal",
+            "node_id": 18,
+            "fx": 3000.0,
+            "fy": 0,
+            "fz": 0,
+            "mx": 0,
+            "my": 0,
+            "mz": 0
+        },
+        {
+            "pattern": "WIND",
+            "type": "nodal",
+            "node_id": 21,
+            "fx": 3000.0,
+            "fy": 0,
+            "fz": 0,
+            "mx": 0,
+            "my": 0,
+            "mz": 0
+        },
+        {
+            "pattern": "WIND",
+            "type": "nodal",
+            "node_id": 24,
+            "fx": 3000.0,
+            "fy": 0,
+            "fz": 0,
+            "mx": 0,
+            "my": 0,
+            "mz": 0
+        },
+        {
+            "pattern": "WIND",
+            "type": "nodal",
+            "node_id": 27,
+            "fx": 3000.0,
+            "fy": 0,
+            "fz": 0,
+            "mx": 0,
+            "my": 0,
+            "mz": 0
+        },
+        {
+            "pattern": "WIND",
+            "type": "nodal",
+            "node_id": 30,
+            "fx": 3000.0,
+            "fy": 0,
+            "fz": 0,
+            "mx": 0,
+            "my": 0,
+            "mz": 0
+        },
+        {
+            "pattern": "WIND",
+            "type": "nodal",
+            "node_id": 33,
+            "fx": 3000.0,
+            "fy": 0,
+            "fz": 0,
+            "mx": 0,
+            "my": 0,
+            "mz": 0
+        },
+        {
+            "pattern": "WIND",
+            "type": "nodal",
+            "node_id": 36,
+            "fx": 3000.0,
+            "fy": 0,
+            "fz": 0,
+            "mx": 0,
+            "my": 0,
+            "mz": 0
+        },
+        {
+            "pattern": "DEAD",
+            "type": "member_dist",
+            "element_id": 54,
+            "wx": 0.0,
+            "wy": 0.0,
+            "wz": -1000.0,
+            "projected": false,
+            "coord": "Global",
+            "is_tributary": false,
+            "distances": [
+                0.0,
+                0.25,
+                0.75,
+                1.0
+            ],
+            "magnitudes": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+            ],
+            "is_relative": true,
+            "load_direction": "Gravity",
+            "load_type": "Force"
+        }
+    ],
+    "mass_sources": [],
+    "functions": [],
+    "th_functions": [],
+    "plot_functions": [],
+    "virtual_measurements": {},
+    "pushover_param_sets": [
+        {
+            "name": "PO1",
+            "kind": "force_disp",
+            "plot_type": "Resultant Base Shear vs Monitored Displacement",
+            "units": "Model display units",
+            "auto_x": true,
+            "x_min": 0.0,
+            "x_max": 0.0,
+            "auto_y": true,
+            "y_min": 0.0,
+            "y_max": 0.0,
+            "label_x": "",
+            "label_y": "",
+            "notes": "",
+            "curve_color": "",
+            "curve_width": 2.2,
+            "curve_style": "-",
+            "overlay_curves": []
+        }
+    ],
+    "reference_curves": [],
+    "load_combos": []
+}

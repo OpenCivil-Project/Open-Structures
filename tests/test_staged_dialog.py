@@ -178,7 +178,8 @@ class StagedDialogTests(unittest.TestCase):
             viewer.stage_combo.setCurrentIndex(0)
         self.assertEqual(viewer.selected_model.nodes[1].spring_matrix[0][0], 1000.)
         self.assertIn("CANCELLED", viewer.status.text())
-        self.assertTrue(viewer.view.scene().items())
+        self.assertIs(viewer.viewer.canvas.current_model, viewer.selected_model)
+        self.assertTrue(viewer.viewer.canvas.view_deflected)
         self.assertEqual(data, untouched)
         self.assertEqual(self.model.nodes[1].spring_matrix[0][0], 1000.)
         with tempfile.TemporaryDirectory() as directory:

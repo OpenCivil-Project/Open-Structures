@@ -9,8 +9,9 @@ Solid Analysis remains separate and paused.
 ## Desktop workflow
 
 In **Define > Load Cases**, create a case with type **Staged Analysis**. Use
-**Edit Stages** to select the initial active objects and add, copy, edit, reorder
-or delete stages. The existing case load table defines initial pattern factors.
+the **Stage sequence** tab to select the initial active objects and add, copy,
+reorder or delete stages. Select a stage to edit its name, method and actions
+beside the sequence. **Starting loads** defines the initial pattern factors.
 Select targets by object identity, family or assigned section/property. Each
 stage has a Linear Static or Nonlinear Static method, its existing static solver
 settings, and typed activation, removal, support, diaphragm, property and load
@@ -20,12 +21,15 @@ copies and deletion participate in desktop Undo/Redo and invalidate results.
 Run through the ordinary analysis dialog. Progress separates stages from the
 solver's load increments and equilibrium iterations. A failed or cancelled stage
 stops the sequence. **Analyze > Staged Analysis Results** reopens accepted stages,
-including accepted checkpoints from a failed or cancelled run. Select a stage,
-then **Total** or **Change over stage**. The active model/property snapshot,
+including accepted checkpoints from a failed or cancelled run. Select a stage
+from the sequence or use **Previous / Next**. The active model/property snapshot,
 accumulated deformation, forces, stresses, reactions and available nonlinear
-observations belong to that stage. The separate 3D viewer reuses the ordinary
-canvas for total deformation, reactions and frame force diagrams without replacing
-the live editable model. Tables use the existing CSV/Excel export convention;
+observations belong to that stage. **Model & results** embeds the interactive
+canvas for total deformation, reactions and frame force diagrams. Drag to rotate,
+middle-drag to pan and scroll to zoom. Auto scale makes deformation visible;
+turn it off to enter a magnification. Camera buttons change or fit the view.
+The live editable model stays isolated from the snapshot. **Tables** offers
+**Total** or **Change over stage** and the existing CSV/Excel export convention;
 snapshot JSON can also be exported.
 
 Stages use explicit FEM objects. Analysis-time area mesh assignments are guarded:

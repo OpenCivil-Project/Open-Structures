@@ -3,7 +3,7 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QListWidget,
                              QTableWidgetItem, QGroupBox, QSpinBox, QCheckBox,
                              QMessageBox, QHeaderView, QLineEdit, QWidget,
                              QRadioButton, QButtonGroup, QFileDialog,
-                             QScrollArea, QFrame)
+                             QScrollArea, QFrame, QTabWidget)
 from PyQt6.QtCore import Qt
 from core.model import LoadCase, get_opensees_block, SHEAR_SPRING_UI_DEFAULTS
 from core.opensees_port.os_capabilities import is_opensees
@@ -990,15 +990,11 @@ class LoadCaseDetailDialog(QDialog):
 
         layout.addWidget(grp_top)
 
-        self.group_staged = QGroupBox("Ordered stages")
-        staged_layout = QVBoxLayout(self.group_staged)
-        self.btn_stages = QPushButton("Edit stages…")
-        self.btn_stages.clicked.connect(self.open_stages)
-        staged_layout.addWidget(self.btn_stages)
-        from app.ui.details_panel import DetailsPanel
-        staged_layout.addWidget(DetailsPanel(text="Choose an explicit initial active set, then record "
-            "cumulative model changes and a static method for each stage. Loads below are initial "
-            "pattern factors. Each stage continues the accepted stressed and deformed state."))
+        self.group_staged = QGroupBox("Staged analysis")
+        self.staged_layout = QVBoxLayout(self.group_staged)
+        self.staged_tabs = QTabWidget()
+        self.staged_layout.addWidget(self.staged_tabs, 1)
+        self.staged_editor = None
         layout.addWidget(self.group_staged)
 
         self.grp_stiffness = QGroupBox("Stiffness to Use")
@@ -1045,6 +1041,10 @@ class LoadCaseDetailDialog(QDialog):
 
         self.group_loads = QGroupBox("Loads Applied")
         v_loads = QVBoxLayout(self.group_loads)
+        self.staged_load_hint = QLabel("Starting pattern factors. Change these later with a Load pattern factor action in a stage.")
+        self.staged_load_hint.setWordWrap(True)
+        self.staged_load_hint.hide()
+        v_loads.addWidget(self.staged_load_hint)
 
         self.table = QTableWidget()
         self.table.setColumnCount(2)
@@ -1450,6 +1450,20 @@ class LoadCaseDetailDialog(QDialog):
         self.group_loads.setVisible(not is_modal and not is_rsa and not is_ltha)
         self.group_loads.setTitle("Initial load pattern factors" if is_staged else "Loads Applied")
         self.group_staged.setVisible(is_staged)
+        self.staged_load_hint.setVisible(is_staged)
+        self.table.setMaximumHeight(150 if is_staged else 16777215)
+        if is_staged:
+            self._ensure_staged_editor()
+            if self.staged_tabs.indexOf(self.group_loads) < 0:
+                self._loads_layout = self.group_loads.parentWidget().layout()
+                self._loads_layout_index = self._loads_layout.indexOf(self.group_loads)
+                self._loads_layout.removeWidget(self.group_loads)
+                self.staged_tabs.addTab(self.group_loads, "Starting loads")
+            _fit_to_screen(self, 1120, 850)
+        elif self.staged_tabs.indexOf(self.group_loads) >= 0:
+            self.staged_tabs.removeTab(self.staged_tabs.indexOf(self.group_loads))
+            self._loads_layout.insertWidget(self._loads_layout_index, self.group_loads)
+            self.group_loads.setVisible(not is_modal and not is_rsa and not is_ltha)
         self.group_modal.setVisible(is_modal)
         self.group_rsa.setVisible(is_rsa)
         self.group_ltha.setVisible(is_ltha)
@@ -1572,6 +1586,10 @@ class LoadCaseDetailDialog(QDialog):
         c = LoadCase(self.input_name.text().strip(), self.combo_type.currentText())
         c.staged_initial_active = copy.deepcopy(getattr(self.case, 'staged_initial_active', []))
         c.stages = copy.deepcopy(getattr(self.case, 'stages', []))
+        if c.case_type == "Staged Analysis" and self.staged_editor is not None:
+            staged = self.staged_editor.get_data()
+            c.staged_initial_active = staged.staged_initial_active
+            c.stages = staged.stages
         
         if hasattr(self, 'radio_geom_large') and self.radio_geom_large.isChecked():
             c.geom_nonlin = "Large Displacements"
@@ -1692,15 +1710,17 @@ class LoadCaseDetailDialog(QDialog):
 
         return c
 
-    def open_stages(self):
+    def _ensure_staged_editor(self):
+        if self.staged_editor is not None:
+            return
         from app.dialogs.staged_analysis_dialog import StagedAnalysisDialog
-        dialog = StagedAnalysisDialog(self.model, self.get_data(), self)
-        if dialog.exec():
-            staged = dialog.get_data()
-            self.case = copy.deepcopy(self.case)
-            self.case.staged_initial_active = staged.staged_initial_active
-            self.case.stages = staged.stages
-            self.btn_stages.setText(f"Edit stages… ({len(staged.stages)})")
+        self.staged_editor = StagedAnalysisDialog(self.model, self.case, self.group_staged, embedded=True)
+        self.staged_editor.setMinimumHeight(440)
+        self.staged_tabs.addTab(self.staged_editor, "Stage sequence")
+
+    def open_stages(self):
+        self._ensure_staged_editor()
+        self.staged_editor.edit_stage()
     
     def validate_rsa_loads(self):
         warnings = []

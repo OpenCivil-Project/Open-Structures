@@ -22,7 +22,7 @@ def build_model(backend):
             "fx": 100., "fy": 0., "fz": 0., "mx": 0., "my": 0., "mz": 0.}
     third["actions"] = [{"op": "load", "id": "load:0", "value": {**load, "fx": 150.}}]
     return {"info": {"name": "staged_springs", "analysis_engine": backend, "active_dofs": [True] * 6},
-        "grid": {"x_lines": [0.], "y_lines": [0.], "z_lines": [0.]},
+        "grid": {"x": [0.], "y": [0.], "z": [0.]},
         "nodes": [{"id": 1, "x": 0., "y": 0., "z": 0.,
                    "restraints": [False, True, True, True, True, True]}],
         "elements": [], "materials": [], "sections": [], "constraints": [],
