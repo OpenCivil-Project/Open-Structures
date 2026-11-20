@@ -5,15 +5,13 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
                              QLineEdit, QComboBox, QGroupBox, QTableWidget, 
                              QTableWidgetItem, QPushButton, QHeaderView, 
                              QFormLayout, QFrame, QMessageBox, QWidget,
-                             QFileDialog)
+                             QFileDialog, QTabWidget, QAbstractItemView)
 from PyQt6.QtCore import Qt
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
-from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
-from matplotlib.figure import Figure
 import numpy as np
                          
 from core.solver.RSA.tsc2018_generator import TSC2018SpectrumGenerator
-from app.ui.theme import (apply_dialog_style, style_plot_axes, COLORS, plot_color,
+from app.ui.function_plot import FunctionPlot
+from app.ui.theme import (apply_dialog_style, COLORS, plot_color,
                           on_theme_changed, off_theme_changed)
 
 class ResponseSpectrumDialog(QDialog):
@@ -21,13 +19,21 @@ class ResponseSpectrumDialog(QDialog):
         super().__init__(parent)
         apply_dialog_style(self)
         self.setWindowTitle("Response Spectrum TSC-2018 Function Definition")
-        self.resize(1100, 700)                              
+        self.resize(1180, 730)
+        self.setMinimumSize(900, 580)
         
         self.generator = TSC2018SpectrumGenerator()
-        self.main_layout = QHBoxLayout(self)
+        self.root_layout = QVBoxLayout(self)
+        self.main_layout = QHBoxLayout()
+        self.main_layout.setSpacing(18)
+        self.root_layout.addLayout(self.main_layout, stretch=1)
 
-        self.left_panel = QVBoxLayout()
-        self.main_layout.addLayout(self.left_panel, stretch=1)
+        settings = QWidget()
+        settings.setMinimumWidth(330)
+        settings.setMaximumWidth(390)
+        self.left_panel = QVBoxLayout(settings)
+        self.left_panel.setContentsMargins(0, 0, 0, 0)
+        self.main_layout.addWidget(settings)
 
         form_name = QFormLayout()
         self.input_name = QLineEdit("FUNC1")
@@ -82,13 +88,17 @@ class ResponseSpectrumDialog(QDialog):
 
         btn_box = QHBoxLayout()
         self.btn_ok = QPushButton("OK"); self.btn_ok.clicked.connect(self.accept)
+        self.btn_ok.setObjectName("primary")
         self.btn_cancel = QPushButton("Cancel"); self.btn_cancel.clicked.connect(self.reject)
-        btn_box.addWidget(self.btn_ok); btn_box.addWidget(self.btn_cancel)
-        self.left_panel.addLayout(btn_box)
+        self.btn_cancel.setObjectName("secondary")
 
         self.btn_export = QPushButton("Export to CSV")
+        self.btn_export.setObjectName("secondary")
         self.btn_export.clicked.connect(self.export_spectrum)
         btn_box.addWidget(self.btn_export)
+        btn_box.addStretch()
+        btn_box.addWidget(self.btn_ok); btn_box.addWidget(self.btn_cancel)
+        self.root_layout.addLayout(btn_box)
 
         self.right_panel = QVBoxLayout()
         self.main_layout.addLayout(self.right_panel, stretch=2)
@@ -101,46 +111,37 @@ class ResponseSpectrumDialog(QDialog):
         damp_layout.addWidget(self.in_damp)
         self.right_panel.addLayout(damp_layout)
 
-        graph_split = QHBoxLayout()
-        
+        self.tabs = QTabWidget()
+        self.plot = FunctionPlot(self)
+        self.plot.set_cursor_labels("T", "s", "Sa", "g")
+        self.tabs.addTab(self.plot, "Plot")
+
         self.table = QTableWidget()
         self.table.setColumnCount(2)
-        self.table.setHorizontalHeaderLabels(["Period", "Acceleration"])
-        self.table.setFixedWidth(200)
+        self.table.setHorizontalHeaderLabels(["Period (s)", "Spectral acceleration (g)"])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setVisible(False)
-        graph_split.addWidget(self.table)
+        self.table.setAlternatingRowColors(True)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tabs.addTab(self.table, "Values")
+        self.right_panel.addWidget(self.tabs, stretch=1)
 
-        graph_container = QWidget()
-        graph_layout = QVBoxLayout(graph_container)
-        graph_layout.setContentsMargins(0,0,0,0)
-
-        self.figure = Figure(figsize=(5, 4), dpi=100)
-        self.canvas = FigureCanvas(self.figure)
-        
-        self.toolbar = NavigationToolbar(self.canvas, self)
-        self.toolbar.setStyleSheet("border: none;")
-        
-        graph_layout.addWidget(self.toolbar)                     
-        graph_layout.addWidget(self.canvas)                    
-        
-        self.ax = self.figure.add_subplot(111)
-        
-        graph_split.addWidget(graph_container)
-        self.right_panel.addLayout(graph_split)
-
-        self.lbl_coords = QLabel("0.0, 0.0")
-        self.lbl_coords.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.right_panel.addWidget(self.lbl_coords)
+        self.figure = self.plot.figure
+        self.canvas = self.plot.canvas
+        self.ax = self.plot.ax
+        self.nav = self.plot.nav
+        self.lbl_coords = self.plot.lbl_cursor
+        self.input_name.textChanged.connect(self.plot.header_title.setText)
 
         self.update_graph()
         on_theme_changed(self._on_theme_changed)
 
     def _on_theme_changed(self, _name):
         apply_dialog_style(self)
-        self.update_graph()
 
     def done(self, r):
         off_theme_changed(self._on_theme_changed)
+        self.plot.dispose()
         super().done(r)
 
     def create_input(self, default_val):
@@ -228,20 +229,13 @@ class ResponseSpectrumDialog(QDialog):
         self.lbl_sds.setText(f"{params['SDS']:.3f}")
         self.lbl_sd1.setText(f"{params['SD1']:.3f}")
 
-        self.ax.clear()
-        style_plot_axes(self.figure, self.ax)
-        self.ax.set_xlabel("Period (sec)")
-        self.ax.set_ylabel("Spectral Accel (g)")
-        title = f"Response Spectrum TSC-2018 ({direction})"
-        self.ax.set_title(title, fontsize=9)
-        
-        color = COLORS["accent"] if direction == "Horizontal" else plot_color("vertical")
-        self.ax.plot(periods, accels, color=color, linewidth=2.2)
-        
-        self.ax.set_aspect('auto') 
-        self.figure.tight_layout()
-        
-        self.canvas.draw()
+        self.plot.prepare("Period (s)", "Spectral acceleration (g)")
+        color = lambda: COLORS["accent"] if direction == "Horizontal" else plot_color("vertical")
+        self.plot.finish(
+            periods, accels, title=self.input_name.text(),
+            subtitle=f"TSC-2018 · {direction}", color=color, linewidth=2.0,
+            stats=f"TA = {params['TA']:.3g} s    TB = {params['TB']:.3g} s",
+        )
 
         self.table.setRowCount(len(periods))
         

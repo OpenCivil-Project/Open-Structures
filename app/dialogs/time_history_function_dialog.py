@@ -2,11 +2,10 @@ import numpy as np
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
                              QLineEdit, QGroupBox, QPushButton, QFormLayout,
                              QMessageBox, QFileDialog, QSpinBox, QRadioButton,
-                             QButtonGroup, QWidget, QSizePolicy)
+                             QButtonGroup, QWidget)
 from PyQt6.QtCore import Qt
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
-from matplotlib.figure import Figure
-from app.ui.theme import (apply_dialog_style, style_plot_axes, PlotNavigator, COLORS,
+from app.ui.function_plot import FunctionPlot
+from app.ui.theme import (apply_dialog_style,
                           on_theme_changed, off_theme_changed)
 
 class TimeHistoryFunctionDialog(QDialog):
@@ -30,14 +29,24 @@ class TimeHistoryFunctionDialog(QDialog):
         super().__init__(parent)
         apply_dialog_style(self)
         self.setWindowTitle("Time History Function Definition")
-        self.resize(1300, 780)
+        self.resize(1200, 720)
+        self.setMinimumSize(900, 540)
 
         self._raw_values = []                                           
 
-        main_layout = QHBoxLayout(self)
+        main_layout = QVBoxLayout(self)
+        main_layout.setSpacing(12)
+        body = QHBoxLayout()
+        body.setSpacing(18)
+        main_layout.addLayout(body, stretch=1)
 
-        left = QVBoxLayout()
-        main_layout.addLayout(left, stretch=2)
+        settings = QWidget()
+        settings.setMinimumWidth(350)
+        settings.setMaximumWidth(420)
+        left = QVBoxLayout(settings)
+        left.setContentsMargins(0, 0, 0, 0)
+        left.setSpacing(12)
+        body.addWidget(settings)
 
         form_name = QFormLayout()
         self.input_name = QLineEdit("THFUNC1")
@@ -52,6 +61,7 @@ class TimeHistoryFunctionDialog(QDialog):
         self.input_path.setReadOnly(True)
         self.input_path.setPlaceholderText("No file specified or file not found.")
         self.btn_browse = QPushButton("Browse...")
+        self.btn_browse.setObjectName("secondary")
         self.btn_browse.setFixedWidth(80)
         self.btn_browse.clicked.connect(self._browse_file)
         h_browse.addWidget(self.input_path)
@@ -59,6 +69,8 @@ class TimeHistoryFunctionDialog(QDialog):
         f_file.addRow("File Name:", h_browse)
 
         self.lbl_loaded = QLabel("No file specified or file not found.")
+        self.lbl_loaded.setWordWrap(True)
+        self.lbl_loaded.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self._style_loaded(False)
         f_file.addRow("File Loaded From:", self.lbl_loaded)
 
@@ -101,62 +113,43 @@ class TimeHistoryFunctionDialog(QDialog):
         left.addWidget(grp_vals)
         left.addStretch()
 
+        self.plot = FunctionPlot(self)
+        self.plot.set_cursor_labels("t", "s", "a", "m/s²")
+        body.addWidget(self.plot, stretch=1)
+        # Keep the public attributes used by existing callers and probes.
+        self.figure = self.plot.figure
+        self.canvas_mpl = self.plot.canvas
+        self.ax = self.plot.ax
+        self.nav = self.plot.nav
+        self.lbl_cursor = self.plot.lbl_cursor
+        self.lbl_stats = self.plot.lbl_stats
+        self.btn_reset_view = self.plot.btn_fit
+        self._t = np.array([])
+        self._a = np.array([])
+        self.input_name.textChanged.connect(self._update_plot_title)
+        self._draw_empty()
+
         h_btns = QHBoxLayout()
-        self.btn_ok     = QPushButton("OK")
+        h_btns.addStretch(1)
+        self.btn_ok = QPushButton("OK")
+        self.btn_ok.setObjectName("primary")
+        self.btn_ok.setDefault(True)
         self.btn_cancel = QPushButton("Cancel")
+        self.btn_cancel.setObjectName("secondary")
         self.btn_ok.clicked.connect(self._on_ok)
         self.btn_cancel.clicked.connect(self.reject)
         h_btns.addWidget(self.btn_ok)
         h_btns.addWidget(self.btn_cancel)
-        left.addLayout(h_btns)
-
-        right = QVBoxLayout()
-        main_layout.addLayout(right, stretch=5)
-
-        self.figure = Figure(figsize=(5, 4), dpi=100)
-        self.canvas_mpl = FigureCanvas(self.figure)
-        self.canvas_mpl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.ax = self.figure.add_subplot(111)
-        self.nav = PlotNavigator(self.canvas_mpl, self.ax)
-        self.canvas_mpl.setToolTip("Mouse wheel: zoom   |   Drag: pan   |   Double-click: reset view")
-        self.canvas_mpl.mpl_connect("motion_notify_event", self._on_mouse_move)
-        self._t = np.array([])
-        self._a = np.array([])
-        self._draw_empty()
-
-        head = QHBoxLayout()
-        head.addWidget(QLabel("Function Graph"))
-        head.addStretch(1)
-        self.btn_reset_view = QPushButton("Reset View")
-        self.btn_reset_view.setObjectName("secondary")
-        self.btn_reset_view.setToolTip("Back to the full record (or double-click the plot)")
-        self.btn_reset_view.clicked.connect(self.nav.reset_view)
-        head.addWidget(self.btn_reset_view)
-        right.addLayout(head)
-
-        right.addWidget(self.canvas_mpl, stretch=1)
-
-        foot = QHBoxLayout()
-        self.lbl_cursor = QLabel("")
-        foot.addWidget(self.lbl_cursor)
-        foot.addStretch(1)
-        self.lbl_stats = QLabel("")
-        self.lbl_stats.setAlignment(Qt.AlignmentFlag.AlignRight)
-        foot.addWidget(self.lbl_stats)
-        right.addLayout(foot)
+        main_layout.addLayout(h_btns)
 
         on_theme_changed(self._on_theme_changed)
 
     def _on_theme_changed(self, _name):
         apply_dialog_style(self)
         self._style_loaded(bool(self.input_path.text().strip()))
-        zoom = (self.ax.get_xlim(), self.ax.get_ylim()) if self.nav.user_zoomed else None
-        self._update_graph()
-        if zoom is not None:
-            self.ax.set_xlim(*zoom[0])
-            self.ax.set_ylim(*zoom[1])
-            self.nav.user_zoomed = True
-            self.canvas_mpl.draw_idle()
+
+    def _update_plot_title(self, _text=None):
+        self.plot.header_title.setText(self.input_name.text().strip() or "Time history")
 
     def _on_mouse_move(self, ev):
         if ev.inaxes is not self.ax or ev.xdata is None or len(self._t) == 0:
@@ -169,25 +162,24 @@ class TimeHistoryFunctionDialog(QDialog):
 
     def done(self, r):
         off_theme_changed(self._on_theme_changed)
+        self.plot.dispose()
         super().done(r)
 
     def _style_loaded(self, has_file):
-        if has_file:
-            self.lbl_loaded.setStyleSheet(f"color: {COLORS['text_primary']}; font-style: normal;")
-        else:
-            self.lbl_loaded.setStyleSheet(f"color: {COLORS['text_secondary']}; font-style: italic;")
+        self.lbl_loaded.setObjectName("" if has_file else "hint")
+        font = self.lbl_loaded.font()
+        font.setItalic(not has_file)
+        self.lbl_loaded.setFont(font)
+        self.lbl_loaded.style().unpolish(self.lbl_loaded)
+        self.lbl_loaded.style().polish(self.lbl_loaded)
+        self.lbl_loaded.setToolTip(self.input_path.text())
+        self.input_path.setToolTip(self.input_path.text())
 
     def _draw_empty(self):
-        self.ax.clear()
-        style_plot_axes(self.figure, self.ax)
-        self.ax.set_xlabel("Time (s)")
-        self.ax.set_ylabel("Acceleration (m/s²)")
-        self.ax.set_title("No data loaded", fontsize=9)
+        self.plot.empty("Time (s)", "Acceleration (m/s²)", "No acceleration data loaded")
+        self._update_plot_title()
         self._t = np.array([])
         self._a = np.array([])
-        self.figure.tight_layout()
-        self.nav.mark_home()
-        self.canvas_mpl.draw_idle()
 
     def _browse_file(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -259,10 +251,7 @@ class TimeHistoryFunctionDialog(QDialog):
             self.lbl_stats.setText("")
             return
 
-        self.ax.clear()
-        style_plot_axes(self.figure, self.ax)
-        self.ax.set_xlabel("Time (s)")
-        self.ax.set_ylabel("Acceleration (m/s²)")
+        self.plot.prepare("Time (s)", "Acceleration (m/s²)")
 
         try:
             dt = float(self.input_dt.text())
@@ -272,20 +261,16 @@ class TimeHistoryFunctionDialog(QDialog):
         t = np.arange(len(vals)) * dt
         a = np.array(vals)
 
-        self.ax.plot(t, a, color=COLORS["accent"], linewidth=0.8)
-        self.ax.axhline(0, color=COLORS["text_secondary"], linewidth=0.8)
-        self.ax.set_title(f"{self.input_name.text()} — {len(vals)} points", fontsize=9)
-
         self._t, self._a = t, a
-        if len(t) > 1:
-            self.ax.set_xlim(t[0], t[-1])
         pga = float(np.max(np.abs(a)))
-        self.lbl_stats.setText(
-            f"Points: {len(vals)}    Duration: {t[-1]:.2f}s    PGA: {pga:.4f} m/s²"
+        self.plot.finish(
+            t, a,
+            title=self.input_name.text().strip() or "Time history",
+            subtitle="Acceleration record",
+            stats=f"{len(vals)} points    Duration: {t[-1]:.2f} s    PGA: {pga:.4f} m/s²",
+            linewidth=1.0,
+            zero_line=True,
         )
-        self.figure.tight_layout()
-        self.nav.mark_home()
-        self.canvas_mpl.draw_idle()
 
     def populate(self, data: dict):
         """Fill the dialog from a saved data dict (for Modify/Show)."""
