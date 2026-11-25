@@ -359,8 +359,10 @@ def rectangular_confinement(mander, area_lookup: dict | None = None, *, effectiv
     layout = str(getattr(mander, "tie_layout", "rect"))
                                                                                                              
     if layout == "rect_octagonal" and n_lx >= 3 and n_ly >= 3:
-                                                                                         
-        rho_x, rho_y = octagonal_tie_rho(asp, s, bc, dc, n_lx, n_ly)
+        # OpenSees stores num_long_y on the horizontal bc face and num_long_x
+        # on the vertical dc face. Keep the native layout/count convention.
+        horizontal, vertical = (n_ly, n_lx) if effective_legs else (n_lx, n_ly)
+        rho_x, rho_y = octagonal_tie_rho(asp, s, bc, dc, horizontal, vertical)
     else:
         rho_x = (nx_steel * asp) / (s * dc)
         rho_y = (ny_steel * asp) / (s * bc)

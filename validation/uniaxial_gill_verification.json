@@ -1,0 +1,48 @@
+{
+  "verified_utc": "2026-11-25T11:19:09.160700+00:00",
+  "versions": {
+    "python": "3.12.8",
+    "numpy": "1.26.4",
+    "openseespy": "3.8.0.0",
+    "opensees": "3.8.0"
+  },
+  "default_command_sha256": "ee604f344af5e82bae394b5b4e5283a58ecfa13bd01cdd86dfadb67b4e0c25b2",
+  "specimen": "Gill et al. 1979 No.3 source properties",
+  "model": "1.2 m equivalent cantilever for double-ended inflection length",
+  "axial_load_N": 2719000.0,
+  "transformation": "Corotational",
+  "repeats": 5,
+  "fiber_size_ratio": 16,
+  "normalized_max_base_shear_error": 2.5104558879908004e-13,
+  "planar": {
+    "grid": {
+      "fiber_count": 297,
+      "wall_s_median": 2.552700799999002,
+      "analyze_s_median": 1.5599074000001565,
+      "wall_s_trials": [
+        2.5065157000008185,
+        2.552700799999002,
+        2.449862600000415,
+        3.008173899999747,
+        3.612413999999262
+      ]
+    },
+    "uniaxial": {
+      "fiber_count": 55,
+      "wall_s_median": 1.5506430999994336,
+      "analyze_s_median": 1.0024672000181454,
+      "wall_s_trials": [
+        1.4708482999994885,
+        1.5506430999994336,
+        1.411334700000225,
+        1.7244539000002987,
+        2.093787699999666
+      ]
+    }
+  },
+  "3d_completed": true,
+  "3d_fiber_count": 98,
+  "fiber_reduction": 5.4,
+  "wall_speedup": 1.64622071964847,
+  "analyze_speedup": 1.556068268340272
+}

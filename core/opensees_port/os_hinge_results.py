@@ -12,6 +12,7 @@ work-conjugate deformations. All values are SI. Actual fiber stresses AND
 strains are recorded, including cyclic material history and centroids.
 """
 
+import copy
 import math
 
 from core.reinforcement_geometry import section_tie_geometry
@@ -53,6 +54,18 @@ class OpenSeesHingeRecorder:
     def _warn(self, message):
         if message not in self.warnings:
             self.warnings.append(message)
+
+    def _built_for_element(self, element_tag, section_name):
+        """Select the emitted mesh variant, retaining support for legacy builders."""
+        builder = getattr(self.converter, "_nl_builder", None)
+        if builder is None:
+            return {}
+        lookup = getattr(builder, "built_for_element", None)
+        if lookup is not None:
+            built = lookup(element_tag)
+            if built:
+                return built
+        return getattr(builder, "_built", {}).get(section_name) or {}
 
     def _reinforcement_snapshot(self, section_name):
         """Freeze the built section's drawing once, separate from step histories.
@@ -141,6 +154,10 @@ class OpenSeesHingeRecorder:
                     }
                     builder = getattr(conv, "_nl_builder", None)
                     meta["strain_limits"] = section_strain_limits(builder, element["sec_name"])
+                    built = self._built_for_element(tag, element["sec_name"])
+                    mesh = built.get("mesh") or {}
+                    if (mesh.get("policy") or {}).get("mode") == "uniaxial":
+                        meta["fiber_mesh"] = copy.deepcopy(mesh)
                     snapshot = self._reinforcement_snapshot(element["sec_name"])
                     if snapshot is not None:
                         meta["reinforcement_geometry"] = snapshot
@@ -177,14 +194,28 @@ class OpenSeesHingeRecorder:
                 geometry, stresses, strains = [], [], []
                 source_name = self.sections[key]["section_name"]
                 builder = getattr(self.converter, "_nl_builder", None)
-                built = (getattr(builder, "_built", {}).get(source_name) or {}) if builder else {}
+                built = self._built_for_element(tag, source_name)
                 plan = built.get("plan")
                 cap_cells = getattr(plan, "cap_cells", [])
-                for row in rows:
+                mesh = built.get("mesh") or {}
+                strip_cells = []
+                if (mesh.get("policy") or {}).get("mode") == "uniaxial":
+                    strip_cells = builder.fiber_cells_for_built(built)
+                for fiber_index, row in enumerate(rows):
                     if row[2] <= 0:
                         raise ValueError("nonpositive fiber area")
                     geometry.append({"y": row[0], "z": row[1], "area": row[2],
                                      "material_tag": int(row[3]) if width == 6 else None})
+                    if fiber_index < len(strip_cells):
+                        cell = strip_cells[fiber_index]
+                        if (math.isclose(row[0], cell["y"], abs_tol=1e-13)
+                                and math.isclose(row[1], cell["z"], abs_tol=1e-13)
+                                and math.isclose(row[2], cell["area"], rel_tol=1e-12)):
+                            geometry[-1]["polygon"] = copy.deepcopy(cell["polygon"])
+                            geometry[-1]["role"] = cell["role"]
+                        else:
+                            self._warn(f"Section {key}: recorded fiber {fiber_index + 1} does not "
+                                       "match the emitted strip cell; its boundaries are unavailable.")
                     for cell in cap_cells:
                         cy, cz = builder._to_os(cell["y"], cell["z"])
                         if (math.isclose(row[0], cy, abs_tol=1e-13)

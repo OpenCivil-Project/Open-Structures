@@ -322,6 +322,125 @@ def _build_geometry(model, section):
             "name": str(section.get("section_name") or getattr(sec, "name", "") or ""),
             "warning": warning}
 
+def draw_fiber_map(figure, ax, geo, fibers, scale=1.0, show_ties=True):
+    """Draw shared section geometry and mesh without result/history controls.
+
+    Planned meshes and recorded meshes use the same cells, colors, ties and
+    local-coordinate display. Return artists needed by interactive controls.
+    """
+    points = geo["xy"] * scale
+    sizes = 10 + 70 * (geo["area"] / max(float(geo["area"].max()), 1e-30))
+    ax.clear()
+    style_plot_axes(figure, ax)
+    pal = section_map_palette()
+    ax.set_facecolor(pal["bg"])
+    ax.grid(False)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    xs, ys = list(points[:, 0]), list(points[:, 1])
+    if geo["outline"]:
+        outline = np.asarray(geo["outline"], float) * scale
+        ax.add_patch(Polygon(outline, closed=True, facecolor=pal["fill"],
+                             edgecolor=pal["outline"], lw=2, zorder=1))
+        xs += list(outline[:, 0])
+        ys += list(outline[:, 1])
+    tie_artists = []
+    tie_paths = geo.get("ties") or ([geo["tie"]] if geo.get("tie") else [])
+    for tie_path in tie_paths:
+        artist = Polygon(np.asarray(tie_path, float) * scale, closed=True, fill=False,
+                         edgecolor="#00c853", lw=1.6, ls="--", zorder=3,
+                         visible=show_ties)
+        ax.add_patch(artist)
+        tie_artists.append(artist)
+    for segment in geo.get("segments", []):
+        coords = np.asarray(segment, float) * scale
+        artist, = ax.plot(coords[:, 0], coords[:, 1], color="#00c853", lw=1.6,
+                          ls="--", zorder=3, visible=show_ties)
+        tie_artists.append(artist)
+    for rx, ry, dia in geo["rebars"]:
+        # The recorded bar cell already draws this bar; avoid a second, red symbol.
+        if not any(kind == "Rebar" and cell is not None
+                   and np.linalg.norm(point - (rx, ry)) <= max(dia * 0.1, 1e-8)
+                   for kind, cell, point in zip(geo["kind"], geo["cells"], geo["xy"])):
+            ax.add_patch(Circle((rx * scale, ry * scale), max(dia / 2.0, 1e-4) * scale,
+                                facecolor="#d81f1f", edgecolor="#000000", lw=0.8, zorder=3))
+        xs.append(rx * scale)
+        ys.append(ry * scale)
+    ax.axhline(0, color=pal["axis"], alpha=0.14, lw=1, zorder=0)
+    ax.axvline(0, color=pal["axis"], alpha=0.14, lw=1, zorder=0)
+    tags = geo["tags"]
+    order = {tag: n for n, tag in enumerate(dict.fromkeys(tags))}
+    base = np.asarray(to_rgba(pal["bg"])[:3])
+    if geo["outline"]:
+        fill = to_rgba(pal["fill"])
+        base = fill[3] * np.asarray(fill[:3]) + (1 - fill[3]) * base
+    colors = []
+    for i, tag in enumerate(tags):
+        color = to_rgba(TAG_COLORS[order[tag] % len(TAG_COLORS)])
+        # Bake the soft concrete tint into an opaque color so the legend matches it.
+        colors.append(tuple(0.20 * np.asarray(color[:3]) + 0.80 * base)
+                      if geo["kind"][i] != "Rebar" and geo["cells"][i] is not None else color)
+    for rebar in (False, True):
+        members = [i for i, cell in enumerate(geo["cells"])
+                   if cell is not None and (geo["kind"][i] == "Rebar") == rebar]
+        if members:
+            polygons = [geo["cells"][i] * scale for i in members]
+            ax.add_collection(PolyCollection(
+                polygons, facecolors=[colors[i] for i in members],
+                edgecolors=to_rgba(pal["text"], 0.8 if rebar else 0.6),
+                linewidths=0.8 if rebar else 0.6, zorder=4 if rebar else 2))
+            for polygon in polygons:
+                xs.extend(polygon[:, 0])
+                ys.extend(polygon[:, 1])
+    fallback = [i for i, cell in enumerate(geo["cells"]) if cell is None]
+    if fallback:
+        ax.scatter(points[fallback, 0], points[fallback, 1], s=sizes[fallback],
+                   c=[colors[i] for i in fallback], edgecolors="none", zorder=4)
+    handles = []
+    for tag, n in order.items():
+        members = [i for i, t in enumerate(tags) if t == tag]
+        name = str(fibers[members[0]].get("material_name") or f"Tag {tag}")
+        if all(geo["kind"][i] == "Rebar" for i in members):
+            name += " (rebar)"
+        meshed = [i for i in members if geo["cells"][i] is not None and geo["kind"][i] != "Rebar"]
+        if meshed:
+            handles.append(Patch(facecolor=colors[meshed[0]], edgecolor=to_rgba(pal["text"], 0.6), label=name))
+        else:
+            handles.append(Line2D([], [], marker="o", ls="", color=colors[members[0]], label=name))
+    if tie_artists:
+        handles.append(Line2D([], [], color="#00c853", lw=1.6, ls="--",
+                              label="Ties" if show_ties else "Ties (hidden)"))
+    legend = ax.legend(handles=handles, loc="lower center", bbox_to_anchor=(.5, 1.02),
+                       ncol=2, fontsize=7, borderaxespad=0, handlelength=1.7,
+                       columnspacing=.9)
+    style_legend(legend)
+    tie_legend_label = legend.get_texts()[-1] if tie_artists else None
+
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    pad = 0.12 * max(x1 - x0, y1 - y0, 1e-6)
+    ax.set_xlim(x0 - pad, x1 + pad)
+    ax.set_ylim(y0 - pad, y1 + pad)
+    ax.set_aspect("equal", adjustable="datalim")
+    parts = [geo["name"]]
+    if geo["rebars"]:
+        parts.append(f"{len(geo['rebars'])} bar(s)")
+    parts.append(f"{len(fibers)} fiber(s)")
+    ax.text(0.02, 0.02, "  --  ".join(p for p in parts if p), transform=ax.transAxes,
+            fontsize=7, color=pal["text"], ha="left", va="bottom")
+    ox, oy, length = 0.90, 0.10, 0.10
+    arrow = dict(arrowstyle="->", color=pal["text"], lw=1.4)
+    ax.annotate("", xy=(ox, oy + length), xytext=(ox, oy), xycoords="axes fraction",
+                textcoords="axes fraction", arrowprops=arrow, annotation_clip=False)
+    ax.annotate("", xy=(ox - length, oy), xytext=(ox, oy), xycoords="axes fraction",
+                textcoords="axes fraction", arrowprops=arrow, annotation_clip=False)
+    ax.text(ox, oy + length + 0.02, "2", transform=ax.transAxes, fontsize=8, color=pal["text"],
+            ha="center", va="bottom")
+    ax.text(ox - length - 0.02, oy, "3", transform=ax.transAxes, fontsize=8, color=pal["text"],
+            ha="right", va="center")
+    return {"points": points, "sizes": sizes, "tie_artists": tie_artists,
+            "tie_legend_label": tie_legend_label, "palette": pal}
+
+
 def _load_opensees_case(path, case_name):
     """Load an engine-tagged case with section metadata, preserving saved order."""
     try:
@@ -1092,93 +1211,12 @@ class OpenSeesHingeResultsDialog(QDialog):
             return
         self._map_key = key
         ax = self.s_ax
-        ax.clear()
-        style_plot_axes(self.s_fig, ax)
-        pal = section_map_palette()
-        ax.set_facecolor(pal["bg"])
-        ax.grid(False)
-        ax.set_xticks([])
-        ax.set_yticks([])
-        xs, ys = list(points[:, 0]), list(points[:, 1])
-        if geo["outline"]:
-            outline = np.asarray(geo["outline"], float) * scale
-            ax.add_patch(Polygon(outline, closed=True, facecolor=pal["fill"],
-                                 edgecolor=pal["outline"], lw=2, zorder=1))
-            xs += list(outline[:, 0])
-            ys += list(outline[:, 1])
-        self._tie_artists = []
-        tie_paths = geo.get("ties") or ([geo["tie"]] if geo.get("tie") else [])
-        for tie_path in tie_paths:
-            artist = Polygon(np.asarray(tie_path, float) * scale, closed=True, fill=False,
-                             edgecolor="#00c853", lw=1.6, ls="--", zorder=3,
-                             visible=self.chk_show_ties.isChecked())
-            ax.add_patch(artist)
-            self._tie_artists.append(artist)
-        for segment in geo.get("segments", []):
-            coords = np.asarray(segment, float) * scale
-            artist, = ax.plot(coords[:, 0], coords[:, 1], color="#00c853", lw=1.6,
-                              ls="--", zorder=3, visible=self.chk_show_ties.isChecked())
-            self._tie_artists.append(artist)
+        rendered = draw_fiber_map(self.s_fig, ax, geo, fibers, scale, self.chk_show_ties.isChecked())
+        pal = rendered["palette"]
+        self._tie_artists = rendered["tie_artists"]
+        self._tie_legend_label = rendered["tie_legend_label"]
         self.chk_show_ties.setEnabled(bool(self._tie_artists))
         self.lbl_geometry.setText(geo.get("geometry_note", ""))
-        for rx, ry, dia in geo["rebars"]:
-            # The recorded bar cell already draws this bar; avoid a second, red symbol.
-            if not any(kind == "Rebar" and cell is not None
-                       and np.linalg.norm(point - (rx, ry)) <= max(dia * 0.1, 1e-8)
-                       for kind, cell, point in zip(geo["kind"], geo["cells"], geo["xy"])):
-                ax.add_patch(Circle((rx * scale, ry * scale), max(dia / 2.0, 1e-4) * scale,
-                                    facecolor="#d81f1f", edgecolor="#000000", lw=0.8, zorder=3))
-            xs.append(rx * scale)
-            ys.append(ry * scale)
-        ax.axhline(0, color=pal["axis"], alpha=0.14, lw=1, zorder=0)
-        ax.axvline(0, color=pal["axis"], alpha=0.14, lw=1, zorder=0)
-        tags = geo["tags"]
-        order = {tag: n for n, tag in enumerate(dict.fromkeys(tags))}
-        base = np.asarray(to_rgba(pal["bg"])[:3])
-        if geo["outline"]:
-            fill = to_rgba(pal["fill"])
-            base = fill[3] * np.asarray(fill[:3]) + (1 - fill[3]) * base
-        colors = []
-        for i, tag in enumerate(tags):
-            color = to_rgba(TAG_COLORS[order[tag] % len(TAG_COLORS)])
-            # Bake the soft concrete tint into an opaque color so the legend matches it.
-            colors.append(tuple(0.20 * np.asarray(color[:3]) + 0.80 * base)
-                          if geo["kind"][i] != "Rebar" and geo["cells"][i] is not None else color)
-        for rebar in (False, True):
-            members = [i for i, cell in enumerate(geo["cells"])
-                       if cell is not None and (geo["kind"][i] == "Rebar") == rebar]
-            if members:
-                polygons = [geo["cells"][i] * scale for i in members]
-                ax.add_collection(PolyCollection(
-                    polygons, facecolors=[colors[i] for i in members],
-                    edgecolors=to_rgba(pal["text"], 0.8 if rebar else 0.6),
-                    linewidths=0.8 if rebar else 0.6, zorder=4 if rebar else 2))
-                for polygon in polygons:
-                    xs.extend(polygon[:, 0])
-                    ys.extend(polygon[:, 1])
-        fallback = [i for i, cell in enumerate(geo["cells"]) if cell is None]
-        if fallback:
-            ax.scatter(points[fallback, 0], points[fallback, 1], s=sizes[fallback],
-                       c=[colors[i] for i in fallback], edgecolors="none", zorder=4)
-        handles = []
-        for tag, n in order.items():
-            members = [i for i, t in enumerate(tags) if t == tag]
-            name = str(fibers[members[0]].get("material_name") or f"Tag {tag}")
-            if all(geo["kind"][i] == "Rebar" for i in members):
-                name += " (rebar)"
-            meshed = [i for i in members if geo["cells"][i] is not None and geo["kind"][i] != "Rebar"]
-            if meshed:
-                handles.append(Patch(facecolor=colors[meshed[0]], edgecolor=to_rgba(pal["text"], 0.6), label=name))
-            else:
-                handles.append(Line2D([], [], marker="o", ls="", color=colors[members[0]], label=name))
-        if self._tie_artists:
-            handles.append(Line2D([], [], color="#00c853", lw=1.6, ls="--",
-                                  label="Ties" if self.chk_show_ties.isChecked() else "Ties (hidden)"))
-        legend = ax.legend(handles=handles, loc="lower center", bbox_to_anchor=(.5, 1.02),
-                           ncol=2, fontsize=7, borderaxespad=0, handlelength=1.7,
-                           columnspacing=.9)
-        style_legend(legend)
-        self._tie_legend_label = legend.get_texts()[-1] if self._tie_artists else None
         self._ring = ax.scatter([points[fiber_index, 0]], [points[fiber_index, 1]],
                                 s=sizes[fiber_index] * 3 + 60, facecolors="none",
                                 edgecolors=pal["ring"], linewidths=1.6, zorder=5)
@@ -1187,27 +1225,6 @@ class OpenSeesHingeResultsDialog(QDialog):
                                             color=pal["ring"], edgecolors="none", zorder=6,
                                             visible=self.btn_centroids.isChecked())
         self._highlight_fiber(geo, scale, points, sizes, fiber_index)
-        x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
-        pad = 0.12 * max(x1 - x0, y1 - y0, 1e-6)
-        ax.set_xlim(x0 - pad, x1 + pad)
-        ax.set_ylim(y0 - pad, y1 + pad)
-        ax.set_aspect("equal", adjustable="datalim")
-        parts = [geo["name"]]
-        if geo["rebars"]:
-            parts.append(f"{len(geo['rebars'])} bar(s)")
-        parts.append(f"{len(fibers)} fiber(s)")
-        ax.text(0.02, 0.02, "  --  ".join(p for p in parts if p), transform=ax.transAxes,
-                fontsize=7, color=pal["text"], ha="left", va="bottom")
-        ox, oy, length = 0.90, 0.10, 0.10
-        arrow = dict(arrowstyle="->", color=pal["text"], lw=1.4)
-        ax.annotate("", xy=(ox, oy + length), xytext=(ox, oy), xycoords="axes fraction",
-                    textcoords="axes fraction", arrowprops=arrow, annotation_clip=False)
-        ax.annotate("", xy=(ox - length, oy), xytext=(ox, oy), xycoords="axes fraction",
-                    textcoords="axes fraction", arrowprops=arrow, annotation_clip=False)
-        ax.text(ox, oy + length + 0.02, "2", transform=ax.transAxes, fontsize=8, color=pal["text"],
-                ha="center", va="bottom")
-        ax.text(ox - length - 0.02, oy, "3", transform=ax.transAxes, fontsize=8, color=pal["text"],
-                ha="right", va="center")
         self._relayout(self.s_fig)
         self.s_nav.mark_home()
         self.s_nav.user_zoomed = False

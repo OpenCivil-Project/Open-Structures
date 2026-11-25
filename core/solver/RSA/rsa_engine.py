@@ -8,14 +8,15 @@ solver_dir = os.path.dirname(os.path.dirname(current_dir))
 
 if current_dir not in sys.path: sys.path.append(current_dir)
 if solver_dir not in sys.path: sys.path.append(solver_dir)
+project_root = os.path.dirname(solver_dir)
+if project_root not in sys.path: sys.path.append(project_root)
 
-from tsc2018_generator import TSC2018SpectrumGenerator
+from core.spectrum import build_spectrum
 
 class RSAEngine:
     def __init__(self, modal_results_path, model_data):
         self.modal_path = modal_results_path
         self.model_data = model_data
-        self.generator = TSC2018SpectrumGenerator()
         
     @staticmethod
     def _cqc_rho(omega_i, omega_j, zeta):
@@ -55,16 +56,16 @@ class RSAEngine:
             progress_callback(f"Error: Function '{function_name}' not defined.", 10)
             return None
         func_params = funcs[function_name]
-        progress_callback(f"Using Function: {function_name} (R={func_params['R']}, I={func_params['I']})", 15)
+        spectrum = build_spectrum(func_params)
+        progress_callback(f"Using Function: {function_name} ({spectrum.summary()})", 15)
 
         spectrum_direction = func_params.get("Direction", "Horizontal")
-        interp_method = func_params.get("Interpolation", "Linear") 
         
         if damping_ratio is not None:
             zeta = float(damping_ratio)
             progress_callback(f"      -> Using Load Case Damping: {zeta*100}%", 20)
         else:
-            zeta = func_params.get("Damping", 0.05)
+            zeta = spectrum.default_damping()
             progress_callback(f"      -> Using Function Default Damping: {zeta*100}%", 20)
 
         per_mode_shear = []          
@@ -89,31 +90,20 @@ class RSAEngine:
             for nid in first_mode_r.keys():
                 per_mode_reac[nid] = []
 
-        if zeta == 0.05:
-            eta = 1.0
-        else:
+        eta = spectrum.damping_eta(zeta)
+        if eta != 1.0:
+            progress_callback(f"      -> Applied Damping Correction ({spectrum.correction_name}): {eta:.5f}", 22)
 
-            source_damp_percent = 5.0
-            target_damp_percent = zeta * 100.0
-            
-            denom = 2.31 - 0.41 * np.log(source_damp_percent)
-            
-            num = 2.31 - 0.41 * np.log(target_damp_percent)
-            
-            eta = num / denom
-            progress_callback(f"      -> Applied Damping Correction (Newmark & Hall): {eta:.5f}", 22)
+        outside = [(i + 1, m["T"]) for i, m in enumerate(periods) if spectrum.out_of_range(m["T"])]
+        if outside:
+            lst = ", ".join(f"{n} (T={t:.3f} s)" for n, t in outside)
+            progress_callback(f"      WARNING: modes outside the defined spectrum range, end value held: {lst}", 24)
 
         progress_callback("-" * 65, 25)
         progress_callback(f"{'Mode':<5} | {'Period (s)':<10} | {'SaR (g)':<9} | {'Mass Ratio':<10} | {'Base Shear Coeff'}", 25)
         progress_callback("-" * 65, 25)
 
         g_exact = 9.80665
-        spec_T, spec_Sa, params = self.generator.generate_spectrum_curve(
-            ss=func_params['Ss'], s1=func_params['S1'], site_class=func_params['SiteClass'], 
-            R=func_params['R'], D=func_params['D'], I=func_params['I'], 
-            tl=func_params['TL'], direction=spectrum_direction, t_max=10.0                   
-        )
-
         m_total_x = 0.0; m_total_y = 0.0; m_total_z = 0.0
         if "total_mass" in modal_data:
             m_total_x = modal_data["total_mass"].get("x", 0.0)
@@ -126,23 +116,7 @@ class RSAEngine:
             T = mode_info["T"]
             omega = mode_info["omega"]
             
-            if interp_method == "Exact":
-                                                                                         
-                if spectrum_direction == "Horizontal":
-                    if T == 0:
-                        sar_g_raw = (0.4 * params["SDS"]) / func_params['D']
-                    else:
-                        sae = self.generator.calculate_horizontal_sa(T, params["SDS"], params["SD1"], params["TA"], params["TB"], func_params['TL'])
-                        ra = self.generator.calculate_reduction_factor(T, func_params['R'], func_params['D'], func_params['I'], params["TB"])
-                        sar_g_raw = sae / ra
-                else:
-                    if T == 0:
-                        sar_g_raw = 0.32 * params["SDS"]
-                    else:
-                        sar_g_raw = self.generator.calculate_vertical_sa(T, params["SDS"], params["TA"], params["TB"], func_params['TL'])
-            else:
-                                                                              
-                sar_g_raw = np.interp(T, spec_T, spec_Sa)
+            sar_g_raw = spectrum.design_sa(T)
             sar_g = sar_g_raw * eta  
 
             if direction == "X": 

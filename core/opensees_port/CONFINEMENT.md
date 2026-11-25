@@ -158,6 +158,9 @@ Portable exports and frozen packaging discover the new module through literal
 imports; no additional runtime dependency is required.
 Mander retains its established layout/count-based calculation; the added explicit
 path/support inputs apply to the two independent calculators.
+For OpenSees RO sections, the directional steel calculation uses the horizontal
+and vertical face counts from the actual fiber layout. The correction for unequal
+face counts does not change Mander effectiveness or the native count convention.
 
 ## Offered combinations and envelope mapping
 

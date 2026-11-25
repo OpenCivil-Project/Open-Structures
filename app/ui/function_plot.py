@@ -33,6 +33,9 @@ class FunctionPlot(QWidget):
         self._message = None
         self._color = None
         self._cursor_labels = ("x", "", "y", "")
+        self._decimated = False       # line currently shows a pixel-column envelope
+        self._frozen = False          # constrained layout already applied for this view
+        self._last_cursor = ""
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -74,6 +77,11 @@ class FunctionPlot(QWidget):
         self.nav = PlotNavigator(self.canvas, self.ax)
         self.btn_fit.clicked.connect(self.nav.reset_view)
         self.canvas.mpl_connect("motion_notify_event", self._on_mouse_move)
+        # Speed: draw only what is visible, and stop re-running the layout solver
+        # on every zoom/pan redraw (it is re-armed on resize, restyle and new data).
+        self.ax.callbacks.connect("xlim_changed", self._on_xlim)
+        self.canvas.mpl_connect("draw_event", self._freeze_layout)
+        self.canvas.mpl_connect("resize_event", self._on_resize)
         layout.addWidget(self.canvas, stretch=1)
 
         footer = QHBoxLayout()
@@ -106,6 +114,50 @@ class FunctionPlot(QWidget):
         self._theme_finalizer = weakref.finalize(self, off_theme_changed, theme_changed)
         self.empty("", "")
 
+
+    # ------------------------------------------------------------------
+    # interaction speed
+    # ------------------------------------------------------------------
+    def _relayout(self):
+        """Let constrained layout run on the next draw, then freeze it again."""
+        self._frozen = False
+        self.figure.set_layout_engine("constrained", w_pad=0.10, h_pad=0.08)
+
+    def _freeze_layout(self, _event=None):
+        if not self._frozen:
+            self._frozen = True
+            self.figure.set_layout_engine("none")     # keeps the computed positions
+
+    def _on_resize(self, _event=None):
+        self._relayout()
+        self._update_view()
+
+    def _on_xlim(self, _ax=None):
+        self._update_view()
+
+    def _update_view(self):
+        """Give the line only the visible samples; long records are reduced to a
+        min/max envelope per pixel column, so peaks survive and drawing stays fast."""
+        if self._line is None or self._x.size < 2:
+            return
+        x, y = self._x, self._y
+        lo, hi = sorted(self.ax.get_xlim())
+        i0 = max(int(np.searchsorted(x, lo, "left")) - 1, 0)
+        i1 = min(int(np.searchsorted(x, hi, "right")) + 1, x.size)
+        buckets = max(int(self.ax.bbox.width), 200)
+        if i1 - i0 <= 4 * buckets:
+            if self._decimated:
+                self._line.set_data(x, y)
+                self._decimated = False
+            return
+        edges = np.unique(np.linspace(i0, i1, buckets + 1).astype(int))[:-1]
+        seg = y[i0:i1]
+        rel = edges - i0
+        mins = np.minimum.reduceat(seg, rel)
+        maxs = np.maximum.reduceat(seg, rel)
+        self._line.set_data(np.repeat(x[edges], 2), np.column_stack([mins, maxs]).ravel())
+        self._decimated = True
+
     def set_cursor_labels(self, x_name, x_unit, y_name, y_unit):
         self._cursor_labels = (x_name, x_unit, y_name, y_unit)
 
@@ -133,6 +185,8 @@ class FunctionPlot(QWidget):
         self.ax.set_xlabel(xlabel)
         self.ax.set_ylabel(ylabel)
         self._style_axes()
+        self._decimated = False
+        self._relayout()
         self.lbl_cursor.clear()
 
     def finish(self, x, y, title="", subtitle="", stats="", color=None,
@@ -153,6 +207,7 @@ class FunctionPlot(QWidget):
         self.ax.margins(x=0.02, y=0.10)
         if self._x.size > 1 and self._x[-1] > self._x[0]:
             self.ax.set_xlim(self._x[0], self._x[-1])
+        self._update_view()
         self.nav.mark_home()
         self.btn_fit.setEnabled(bool(self._x.size))
         self.btn_save.setEnabled(bool(self._x.size))
@@ -182,6 +237,7 @@ class FunctionPlot(QWidget):
     def refresh_theme(self):
         """Restyle existing artists, preserving the view, data and edited title."""
         self._style_axes()
+        self._relayout()
         if self._line is not None:
             self._line.set_color(self._curve_color())
         if self._zero is not None:
@@ -198,10 +254,11 @@ class FunctionPlot(QWidget):
         if index and abs(self._x[index - 1] - event.xdata) < abs(self._x[index] - event.xdata):
             index -= 1
         x_name, x_unit, y_name, y_unit = self._cursor_labels
-        self.lbl_cursor.setText(
-            f"{x_name} = {self._x[index]:.4g}{(' ' + x_unit) if x_unit else ''}    "
-            f"{y_name} = {self._y[index]:.5g}{(' ' + y_unit) if y_unit else ''}"
-        )
+        text = (f"{x_name} = {self._x[index]:.4g}{(' ' + x_unit) if x_unit else ''}    "
+                f"{y_name} = {self._y[index]:.5g}{(' ' + y_unit) if y_unit else ''}")
+        if text != self._last_cursor:
+            self._last_cursor = text
+            self.lbl_cursor.setText(text)
 
     def save_image(self):
         title = self.header_title.text()
@@ -216,6 +273,7 @@ class FunctionPlot(QWidget):
         if not os.path.splitext(path)[1]:
             path += ".svg" if "SVG" in selected_filter else ".pdf" if "PDF" in selected_filter else ".png"
         old_title = self.ax.get_title(loc="left")
+        self._relayout()
         try:
             # Include the record name in the exported figure, as the Qt header
             # itself is outside the canvas. Keep the on-screen view unchanged.
@@ -226,6 +284,7 @@ class FunctionPlot(QWidget):
             QMessageBox.warning(self, "Save Image", f"Could not save the plot:\n{error}")
         finally:
             self.ax.set_title(old_title, loc="left")
+            self._relayout()
             self.canvas.draw_idle()
 
     def dispose(self):

@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QListWidget,
 from PyQt6.QtCore import Qt
 from core.model import LoadCase, get_opensees_block, SHEAR_SPRING_UI_DEFAULTS
 from core.opensees_port.os_capabilities import is_opensees
+from core.opensees_port.os_fiber_mesh import detect_planar_dofs, WARNING_3D_STRIPS
 from app.dialogs.protocol_dialog import ProtocolGeneratorDialog
 from PyQt6.QtWidgets import QApplication
 
@@ -51,6 +52,7 @@ class NonlinearParametersDialog(QDialog):
     def __init__(self, case, parent=None, model=None):
         super().__init__(parent)
         self.case = case
+        self.model = model
         self.opensees = bool(model is not None and is_opensees(model))
         self.setWindowTitle("Nonlinear Parameters (OpenSees)" if self.opensees else "Nonlinear Parameters")
         apply_dialog_style(self)
@@ -240,6 +242,30 @@ class NonlinearParametersDialog(QDialog):
         form_el.addRow("Integration Points per Element", self.in_os_nip)
         form_el.addRow("Fiber Size Ratio", self.in_os_fsr)
 
+        self.cmb_os_fiber_mesh = QComboBox()
+        self.cmb_os_fiber_mesh.addItem("2D Grid (Default)", "grid")
+        self.cmb_os_fiber_mesh.addItem("Uniaxial Strips", "uniaxial")
+        self.cmb_os_fiber_mesh.setCurrentIndex(max(0, self.cmb_os_fiber_mesh.findData(blk.get("fiber_mesh_mode", "grid"))))
+        self.cmb_os_strip_depth = QComboBox()
+        self.cmb_os_strip_depth.addItem("local3 (h)", "local3")
+        self.cmb_os_strip_depth.addItem("local2 (b)", "local2")
+        self.cmb_os_strip_depth.setCurrentIndex(max(0, self.cmb_os_strip_depth.findData(blk.get("strip_bending_depth", "local3"))))
+        form_el.addRow("Fiber Discretization", self.cmb_os_fiber_mesh)
+        form_el.addRow("Strip Bending Depth", self.cmb_os_strip_depth)
+        self.lbl_os_strip_policy = QLabel()
+        self.lbl_os_strip_policy.setWordWrap(True)
+        self.lbl_os_strip_warning = QLabel(WARNING_3D_STRIPS)
+        self.lbl_os_strip_warning.setWordWrap(True)
+        self.lbl_os_strip_warning.setStyleSheet("color: #b7791f;")
+        form_el.addRow(self.lbl_os_strip_policy)
+        form_el.addRow(self.lbl_os_strip_warning)
+        self.btn_os_mesh_summary = QPushButton("Planned Fiber Mesh...")
+        self.btn_os_mesh_summary.clicked.connect(self._show_opensees_mesh_summary)
+        form_el.addRow(self.btn_os_mesh_summary)
+        self.cmb_os_fiber_mesh.currentIndexChanged.connect(self._sync_opensees_mesh_controls)
+        self.cmb_os_strip_depth.currentIndexChanged.connect(self._sync_opensees_mesh_controls)
+        self._sync_opensees_mesh_controls()
+
         self.cmb_os_integ = QComboBox(); self.cmb_os_integ.addItems(["Lobatto", "HingeRadau"])
         self.cmb_os_integ.setCurrentText(str(blk.get("integration", "Lobatto")))
         self.in_os_lp = QLineEdit(f"{unit_registry.to_display_length(float(blk.get('hinge_length', 0.0) or 0.0)):.6g}")
@@ -330,6 +356,11 @@ class NonlinearParametersDialog(QDialog):
             (self.chk_os_safety, "Compares the vertical base reaction against its value at the start of the displacement-controlled "
                                  "case and stops the run if they differ by more than 0.1%."),
             (self.in_os_fsr, "Fiber mesh density. The section's largest dimension divided by this number is the target fiber size."),
+            (self.cmb_os_fiber_mesh, "Rectangular concrete sections only. Uniaxial strips retain the existing subdivisions along the bending depth "
+                                    "and reduce transverse subdivisions to 1 when planar DOFs and member alignment permit it, or 2 in 3D. "
+                                    "Thin cover patches retain a smaller existing count. Circular, spiral, and octagonal sections keep their existing meshes."),
+            (self.cmb_os_strip_depth, "Direction that retains the full Fiber Size Ratio subdivision. Planar models choose the direction automatically "
+                                     "for each member from its local axes and active global DOFs. 3D models use this selection."),
         ):
             _w.setToolTip(_t)
 
@@ -340,6 +371,130 @@ class NonlinearParametersDialog(QDialog):
         for g in native_groups:
             g.setEnabled(False)
             g.setToolTip("Native solver only - not used while the Analysis Engine is OpenSees.")
+
+    def _sync_opensees_mesh_controls(self, *_):
+        strips = self.cmb_os_fiber_mesh.currentData() == "uniaxial"
+        plane = detect_planar_dofs(getattr(self.model, "active_dofs", None))
+        self.cmb_os_strip_depth.setEnabled(strips and plane is None)
+        self.lbl_os_strip_policy.setVisible(strips)
+        self.lbl_os_strip_warning.setVisible(strips and plane is None)
+        if plane:
+            self.lbl_os_strip_policy.setText(
+                f"Automatic bending depth ({plane} plane): member local axes select the strip direction. "
+                "Aligned members use one transverse subdivision; oblique sections retain the full grid.")
+        else:
+            self.lbl_os_strip_policy.setText(
+                "Rectangular sections retain full bending-depth subdivisions and use two transverse subdivisions "
+                "in 3D. Existing thin cover subdivisions are never increased.")
+
+    def _opensees_mesh_snapshot(self):
+        """Read section and frame inputs in memory without invoking project saving."""
+        model = self.model
+        if isinstance(model, dict):
+            return copy.deepcopy(model)
+        materials = []
+        for mat in getattr(model, "materials", {}).values():
+            if isinstance(mat, dict):
+                materials.append(copy.deepcopy(mat))
+            else:
+                nonlinear = getattr(mat, "nonlinear", None)
+                materials.append({"name": mat.name, "E": mat.E, "G": mat.G,
+                                  "nu": mat.nu, "type": mat.mat_type,
+                                  "fy": mat.fy, "fu": mat.fu,
+                                  "nonlinear": nonlinear.to_dict() if nonlinear else None})
+        sections = []
+        from core.properties import RectangularSection, CircularSection, OctagonalSection
+        for sec in getattr(model, "sections", {}).values():
+            if isinstance(sec, dict):
+                sections.append(copy.deepcopy(sec))
+                continue
+            reinforcement = getattr(sec, "reinforcement", None)
+            if reinforcement is None or not isinstance(sec, (RectangularSection, CircularSection, OctagonalSection)):
+                continue
+            row = {"name": sec.name, "mat_name": sec.material.name,
+                   "properties": {"A": sec.A, "J": sec.J, "As2": sec.Asy, "As3": sec.Asz,
+                                  "theta_p": getattr(sec, "theta_p", 0.0)},
+                   "reinforcement": reinforcement.to_dict()}
+            if isinstance(sec, RectangularSection):
+                row.update(type="rectangular", b=sec.b, h=sec.h)
+            else:
+                row.update(type="circular" if isinstance(sec, CircularSection) else "octagonal", d=sec.d)
+            sections.append(row)
+        nodes = [{"id": n.id, "x": n.x, "y": n.y, "z": n.z}
+                 for n in getattr(model, "nodes", {}).values()]
+        elements = []
+        for el in getattr(model, "elements", {}).values():
+            elements.append({"id": el.id, "n1_id": el.node_i.id, "n2_id": el.node_j.id,
+                             "sec_name": el.section.name, "beta": el.beta_angle,
+                             "off_i": list(el.joint_offset_i), "off_j": list(el.joint_offset_j)})
+        return {"info": {"active_dofs": list(getattr(model, "active_dofs", [True] * 6)),
+                         "units": unit_registry.current_unit_label},
+                "materials": materials, "sections": sections, "nodes": nodes, "elements": elements,
+                "rebar_sizes": copy.deepcopy(getattr(model, "rebar_sizes", []))}
+
+    def _planned_opensees_mesh_text(self):
+        from core.opensees_port.os_nonlinear import NonlinearSectionBuilder
+        from core.opensees_port.os_fiber_mesh import element_local_axes
+        import math
+
+        raw = self._opensees_mesh_snapshot()
+        builder = NonlinearSectionBuilder(
+            raw, ops=None, fiber_size_ratio=self.in_os_fsr.value(),
+            fiber_mesh_mode=self.cmb_os_fiber_mesh.currentData(),
+            strip_bending_depth=self.cmb_os_strip_depth.currentData())
+        nodes = {n["id"]: n for n in raw.get("nodes", [])}
+        assigned = {}
+        for element in raw.get("elements", []):
+            assigned.setdefault(element["sec_name"], []).append(element)
+        lines = []
+        for sec in raw.get("sections", []):
+            if not sec.get("reinforcement"):
+                continue
+            plan = builder.plan_section(sec["name"])
+            if plan is None:
+                lines.append(f"{sec['name']}: fiber conversion unavailable.")
+                continue
+            for element in assigned.get(sec["name"], [None]):
+                axes = None
+                heading = sec["name"]
+                if element is not None:
+                    heading = f"Frame {element['id']} / {sec['name']}"
+                    ends = []
+                    for field, offset in (("n1_id", "off_i"), ("n2_id", "off_j")):
+                        node = nodes[element[field]]
+                        ends.append([float(node[a]) + float(d) for a, d in zip(
+                            ("x", "y", "z"), element.get(offset, [0., 0., 0.]))])
+                    beta = float(element.get("beta", 0.)) - math.degrees(float(sec.get("properties", {}).get("theta_p", 0.)))
+                    axes = element_local_axes(ends[0], ends[1], beta)
+                summary = builder.mesh_summary(plan, local_axes=axes)
+                lines.append(f"{heading}: {summary['concrete_count']} concrete fibers "
+                             f"({summary['default_concrete_count']} in default grid), {summary['fiber_count']} total.")
+                policy = summary["policy"]
+                if self.cmb_os_fiber_mesh.currentData() == "uniaxial":
+                    lines.append(f"  Bending depth: {policy['bending_depth']}; {policy['reason']}")
+                for patch in summary["patches"]:
+                    if patch["kind"] == "rect":
+                        lines.append(f"  {patch['role']}: OpenSees ny x nz = {patch['ny']} x {patch['nz']}, "
+                                     f"bounds {tuple(patch['geom'])}")
+                    else:
+                        lines.append(f"  {patch['role']}: circular patch retains its existing discretization.")
+                lines.append("")
+        return "\n".join(lines) if lines else "No reinforced concrete fiber sections are defined."
+
+    def _show_opensees_mesh_summary(self):
+        from app.dialogs.opensees_planned_mesh_dialog import OpenSeesPlannedMeshDialog
+        try:
+            snapshot = self._opensees_mesh_snapshot()
+        except Exception as exc:
+            QMessageBox.information(self, "Planned OpenSees Fiber Mesh",
+                                    f"The frame section inputs could not be read: {exc}")
+            return
+        dialog = OpenSeesPlannedMeshDialog(snapshot, {
+            "fiber_size_ratio": self.in_os_fsr.value(),
+            "fiber_mesh_mode": self.cmb_os_fiber_mesh.currentData(),
+            "strip_bending_depth": self.cmb_os_strip_depth.currentData(),
+        }, self)
+        dialog.exec()
 
     def save_to_case(self):
         """Writes values back to the LoadCase object."""
@@ -359,6 +514,8 @@ class NonlinearParametersDialog(QDialog):
             except ValueError: pass
             blk["n_int_pts"] = self.in_os_nip.value()
             blk["fiber_size_ratio"] = self.in_os_fsr.value()
+            blk["fiber_mesh_mode"] = self.cmb_os_fiber_mesh.currentData()
+            blk["strip_bending_depth"] = self.cmb_os_strip_depth.currentData()
             blk["integration"] = self.cmb_os_integ.currentText()
             try:
                 blk["hinge_length"] = max(0.0, unit_registry.from_display_length(float(self.in_os_lp.text())))
@@ -1662,7 +1819,7 @@ class LoadCaseDetailDialog(QDialog):
                 cmb_func   = self.table_rsa.cellWidget(r, 1)
                 item_scale = self.table_rsa.item(r, 2)
                 if cmb_name and cmb_func and item_scale:
-                    try: val = float(item_scale.text())
+                    try: val = unit_registry.from_display_acceleration(float(item_scale.text()))
                     except: val = 1.0
                     c.rsa_loads.append((cmb_name.currentText(), cmb_func.currentText(), val))
 
@@ -1756,7 +1913,7 @@ class LoadCaseDetailDialog(QDialog):
         else:
             cmb_func.addItem("FUNC1")
         self.table_rsa.setCellWidget(row, 1, cmb_func)
-        self.table_rsa.setItem(row, 2, QTableWidgetItem("9.81"))
+        self.table_rsa.setItem(row, 2, QTableWidgetItem(f"{unit_registry.to_display_acceleration(9.81):.8g}"))
 
     def delete_rsa_row(self):
         cr = self.table_rsa.currentRow()
@@ -1779,7 +1936,7 @@ class LoadCaseDetailDialog(QDialog):
             self.table_rsa.setCellWidget(row, 1, cmb_func)
             
             display_scale = unit_registry.to_display_acceleration(scale)
-            self.table_rsa.setItem(row, 2, QTableWidgetItem(f"{display_scale:.4f}"))
+            self.table_rsa.setItem(row, 2, QTableWidgetItem(f"{display_scale:.8g}"))
 
     def preview_spectrum(self):
         cr = self.table_rsa.currentRow()
@@ -1792,24 +1949,8 @@ class LoadCaseDetailDialog(QDialog):
         if func_name not in self.model.functions:
             QMessageBox.warning(self, "Not Found", f"Function '{func_name}' doesn't exist.")
             return
-        from app.dialogs.response_spectrum_dialog import ResponseSpectrumDialog
-        dlg = ResponseSpectrumDialog(self)
-        dlg.setWindowTitle(f"Preview: {func_name}")
-        data = self.model.functions[func_name]
-        dlg.input_name.setText(data.get('name', ''))
-        dlg.input_name.setReadOnly(True)
-        dlg.in_ss.setText(str(data.get('Ss', 0.55)))
-        dlg.in_s1.setText(str(data.get('S1', 0.22)))
-        dlg.in_tl.setText(str(data.get('TL', 6.0)))
-        dlg.in_R.setText(str(data.get('R', 8.0)))
-        dlg.in_D.setText(str(data.get('D', 3.0)))
-        dlg.in_I.setText(str(data.get('I', 1.0)))
-        dlg.combo_site.setCurrentText(data.get('SiteClass', 'ZB'))
-        dlg.combo_dir.setCurrentText(data.get('Direction', 'Horizontal'))
-        dlg.in_damp.setText(str(data.get('Damping', 0.05)))
-        dlg.btn_ok.setText("Close")
-        dlg.btn_cancel.setVisible(False)
-        dlg.update_graph()
+        from app.dialogs.spectrum_registry import make_preview
+        dlg = make_preview(self.model.functions[func_name], self)
         dlg.exec()
 
     def open_nonlinear_params(self):

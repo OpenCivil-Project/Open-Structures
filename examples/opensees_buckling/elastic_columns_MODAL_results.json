@@ -1,8 +1,0 @@
-{
-    "status": "FAILED",
-    "error": {
-        "title": "Zero Mass",
-        "desc": "The selected Mass Source produced no mass at all, so the modal problem cannot be formed.\n\nContext: Mass Source 'Default' resulted in zero mass.",
-        "fix": "Enable 'Include Self Mass' or add load patterns / mass to the Mass Source definition."
-    }
-}

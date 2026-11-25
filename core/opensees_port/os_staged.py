@@ -123,9 +123,15 @@ def validate_opensees_stage(raw, stage, transition, has_prior_nonlinear=False):
             raise ValueError("OpenSees staged integration requires Lobatto or HingeRadau")
         if previous and _has_fibers(previous):
             old = _case(previous).get("opensees") or {}
-            fields = ("integration", "n_int_pts", "fiber_size_ratio", "hinge_length")
+            fields = ("integration", "n_int_pts", "fiber_size_ratio", "hinge_length",
+                      "fiber_mesh_mode", "strip_bending_depth")
             if any(old.get(field, defaults[field]) != blk.get(field, defaults[field]) for field in fields):
                 raise ValueError("OpenSees retained fiber history requires unchanged integration, fiber mesh and hinge length settings")
+            if (old.get("fiber_mesh_mode", "grid") == "uniaxial" and
+                    (previous.get("info") or {}).get("active_dofs", [True] * 6) !=
+                    (raw.get("info") or {}).get("active_dofs", [True] * 6)):
+                raise ValueError("OpenSees retained uniaxial fiber history requires unchanged active DOFs; "
+                                 "rebuild the model to apply the fiber mesh safeguard")
     for action in transition.get("actions", []):
         if action.get("op") == "property" and (nonlinear or has_prior_nonlinear):
             sections = {s["name"]: s for s in raw.get("sections", [])}
@@ -213,7 +219,9 @@ class OpenSeesStagedBackend:
         self.conv.enable_nonlinear(kind, blk["fiber_size_ratio"], blk["n_int_pts"],
                                    hinge="radau" if radau else "lobatto",
                                    hinge_lp=float(blk.get("hinge_length") or 0.0) or None,
-                                   bar_slip=False, shear_spring=None)
+                                   bar_slip=False, shear_spring=None,
+                                   fiber_mesh_mode=blk.get("fiber_mesh_mode", "grid"),
+                                   strip_bending_depth=blk.get("strip_bending_depth", "local3"))
 
     def _new_pattern(self, kind="Linear"):
         tag = self.next_pattern

@@ -3778,6 +3778,8 @@ OPENSEES_CASE_DEFAULTS = {
     "load_history": [],                                                                                           
     "n_int_pts": 5,
     "fiber_size_ratio": 16,
+    "fiber_mesh_mode": "grid",
+    "strip_bending_depth": "local3",
     "integration": "Lobatto",                                
     "hinge_length": 0.0,                                               
     "bar_slip": False,                                                                           

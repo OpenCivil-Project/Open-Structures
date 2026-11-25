@@ -138,6 +138,9 @@ class OpenCivilToOpenSees:
         (those restrained DOFs must be driven, not fixed)."""
         if case_name is not None:
             self.case_name = case_name
+        if self._nl_builder is not None and self._nl_builder.fiber_mesh_mode == "uniaxial":
+            from core.opensees_port.os_fiber_mesh import normalize_active_dofs
+            self.active_dofs = list(normalize_active_dofs((self.d.get("info") or {}).get("active_dofs")))
         ops.wipe()
         ops.model('basic', '-ndm', 3, '-ndf', 6)
         self._collect_imposed()
@@ -536,6 +539,7 @@ class OpenCivilToOpenSees:
             ax = g['axes']
             vecxz = ax[1]                                                                        
             self._cur_vecxz, self._cur_L = vecxz, L_clear
+            self._cur_local_axes = ax
 
             rel_i = list(el.get('rel_i', [False] * 6))
             rel_j = list(el.get('rel_j', [False] * 6))
@@ -1015,6 +1019,7 @@ class OpenCivilToOpenSees:
         "algorithm": "Newton", "step_size": 0.001,
         "path_mode": "Single Target", "disp_history": [],
         "n_int_pts": 5, "fiber_size_ratio": 16,
+        "fiber_mesh_mode": "grid", "strip_bending_depth": "local3",
         "integration": "Lobatto", "hinge_length": 0.0, "bar_slip": False, "safety_check": True,
         "shear_spring": None, "slip_concrete": "stiff",
         "relax_on_fail": True, "relax_ceiling": 1e-5,
@@ -1027,7 +1032,8 @@ class OpenCivilToOpenSees:
     def enable_nonlinear(self, transf_kind="Linear", fiber_size_ratio=16, n_int_pts=5,
                          hinge="radau", hinge_lp=None, bar_slip=True, slip_R=0.5,
                          slip_sy_mult=1.0, slip_su_mult=35.0, slip_b=0.3,
-                         shear_spring=None, slip_concrete="stiff"):
+                         shear_spring=None, slip_concrete="stiff",
+                         fiber_mesh_mode="grid", strip_bending_depth="local3"):
                                                                                                              
         """Call BEFORE build_model(). Frame elements whose section carries
         reinforcement + nonlinear material data become forceBeamColumn
@@ -1039,7 +1045,8 @@ class OpenCivilToOpenSees:
             from os_nonlinear import NonlinearSectionBuilder
         self._transf_kind = transf_kind
         self._nl_builder = NonlinearSectionBuilder(
-            self.d, ops=ops, fiber_size_ratio=int(fiber_size_ratio), n_int_pts=int(n_int_pts))
+            self.d, ops=ops, fiber_size_ratio=int(fiber_size_ratio), n_int_pts=int(n_int_pts),
+            fiber_mesh_mode=fiber_mesh_mode, strip_bending_depth=strip_bending_depth)
         self._nl_builder.preflight_confinement()
         from core.opensees_port.os_nonlinear import MissingUltimateStrengthError
         for section_name in {element.get("sec_name") for element in self.d.get("elements", [])}:
@@ -1086,8 +1093,12 @@ class OpenCivilToOpenSees:
         if getattr(self, "_nl_bar_slip", False):
             new_node = self._next_free_node_tag; self._next_free_node_tag += 1
             ops.node(new_node, sp['x'], sp['y'], sp['z'])
+            if self._nl_builder.fiber_mesh_mode == "uniaxial" and not all(self.active_dofs):
+                ops.fix(new_node, *[0 if active else 1 for active in self.active_dofs])
             z_tag = self._next_free_ele_tag; self._next_free_ele_tag += 1
-            if not self._nl_builder.add_slip_spring(z_tag, cur, new_node, sec_name, orient):
+            if not self._nl_builder.add_slip_spring(
+                    z_tag, cur, new_node, sec_name, orient,
+                    local_axes=getattr(self, "_cur_local_axes", None)):
                 self.unsupported.append(f"member at node {sup} (section '{sec_name}'): bar slip not converted")
                 return ni, nj
             self.slip_elements.append(z_tag)
@@ -1096,6 +1107,8 @@ class OpenCivilToOpenSees:
         if getattr(self, "_nl_shear", False):                                                                             
             n2 = self._next_free_node_tag; self._next_free_node_tag += 1
             ops.node(n2, sp['x'], sp['y'], sp['z'])
+            if self._nl_builder.fiber_mesh_mode == "uniaxial" and not all(self.active_dofs):
+                ops.fix(n2, *[0 if active else 1 for active in self.active_dofs])
             s_tag = self._next_free_ele_tag; self._next_free_ele_tag += 1
             if self._nl_builder.add_shear_spring(s_tag, cur, n2, sec_name, getattr(self, '_cur_L', 1.0), orient):
                 self.slip_elements.append(s_tag)
@@ -1113,14 +1126,15 @@ class OpenCivilToOpenSees:
                     lp = self._nl_hinge_lp
                     ok = self._nl_builder.add_hinge_element(
                         tag, ni_eff, nj_eff, transf_tag, sec_name,
-                        getattr(self, "_cur_L", 1.0), lp, lp)
+                        getattr(self, "_cur_L", 1.0), lp, lp,
+                        local_axes=getattr(self, "_cur_local_axes", None))
                     if ok and lp and getattr(self, "_nl_bar_slip", False) and (ni_eff, nj_eff) != (ni, nj):
                         try:
                             try:
                                 from core.opensees_port.os_nonlinear import hinge_length as _hl
                             except ImportError:
                                 from os_nonlinear import hinge_length as _hl
-                            _pl = self._nl_builder._built[sec_name]["plan"]
+                            _pl = self._nl_builder.built_for_element(tag)["plan"]
                             _auto = _hl(getattr(self, "_cur_L", 1.0), _pl.slip["fy"], _pl.slip["fu"])
                             if lp > 1.25 * _auto:
                                 self._nl_builder._warn(
@@ -1131,7 +1145,9 @@ class OpenCivilToOpenSees:
                         except Exception:
                             pass
                 else:
-                    ok = self._nl_builder.add_element(tag, ni_eff, nj_eff, transf_tag, sec_name)
+                    ok = self._nl_builder.add_element(
+                        tag, ni_eff, nj_eff, transf_tag, sec_name,
+                        local_axes=getattr(self, "_cur_local_axes", None))
                 if ok:
                     self.nl_elements.append(tag)
                     return
@@ -1998,7 +2014,9 @@ def run_opensees_nonlinear_static(oc_data, output_json_path, case_name, progress
                           shear_spring=target_blk.get('shear_spring') or None,
                           slip_concrete=target_blk.get('slip_concrete', 'stiff'),
                           slip_R=float(target_blk.get('slip_R', 0.5)), slip_b=float(target_blk.get('slip_b', 0.3)),
-                          slip_sy_mult=float(target_blk.get('slip_sy_mult', 1.0)), slip_su_mult=float(target_blk.get('slip_su_mult', 35.0)))
+                          slip_sy_mult=float(target_blk.get('slip_sy_mult', 1.0)), slip_su_mult=float(target_blk.get('slip_su_mult', 35.0)),
+                          fiber_mesh_mode=target_blk.get('fiber_mesh_mode', 'grid'),
+                          strip_bending_depth=target_blk.get('strip_bending_depth', 'local3'))
     if radau:
         progress_callback("INTEGRATION: HingeRadau, Lp = "
                           + (f"{lp_user:g} m (user)" if lp_user > 0.0 else "automatic"), 11)

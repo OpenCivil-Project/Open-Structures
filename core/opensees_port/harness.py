@@ -32,7 +32,9 @@ def run_case(mf='/mnt/user-data/uploads/Peer.mf', case='Cyclic', opensees_over=N
         shear_spring=blk.get('shear_spring') or None,
         slip_concrete=blk.get('slip_concrete', 'stiff'),
         slip_R=float(blk.get('slip_R', 0.5)), slip_b=float(blk.get('slip_b', 0.3)),
-        slip_sy_mult=float(blk.get('slip_sy_mult', 1.0)), slip_su_mult=float(blk.get('slip_su_mult', 35.0)))
+        slip_sy_mult=float(blk.get('slip_sy_mult', 1.0)), slip_su_mult=float(blk.get('slip_su_mult', 35.0)),
+        fiber_mesh_mode=blk.get('fiber_mesh_mode', 'grid'),
+        strip_bending_depth=blk.get('strip_bending_depth', 'local3'))
     for k, v in (builder_over or {}).items(): setattr(conv._nl_builder, k, v)
     with contextlib.redirect_stdout(io.StringIO()):
         conv.build_model()

@@ -1,0 +1,978 @@
+{
+  "verified_utc": "2026-11-25T11:42:18.030584+00:00",
+  "versions": {
+    "python": "3.12.8",
+    "numpy": "1.26.4",
+    "openseespy": "3.8.0.0",
+    "opensees": "3.8.0"
+  },
+  "scope": "Synthetic numerical regressions using fixed Gill No.3 material/rebar inputs; no experimental calibration",
+  "default_command_sha256": "ee604f344af5e82bae394b5b4e5283a58ecfa13bd01cdd86dfadb67b4e0c25b2",
+  "matrix": [
+    {
+      "configuration": {
+        "name": "XZ_ratio8_low_axial",
+        "plane": "XZ",
+        "ratio": 8,
+        "axial_ratio": 0.1
+      },
+      "completed": true,
+      "normalized_max_base_shear_error": 3.122423800913207e-13,
+      "normalized_cycle_work_error": 6.088623703613983e-15,
+      "grid_peak_base_shear_N": 446005.5316473735,
+      "grid_steps": 380,
+      "strip_steps": 380,
+      "grid_fiber_counts": {
+        "1": 121
+      },
+      "strip_fiber_counts": {
+        "1": 37
+      },
+      "grid_failed_analyze_calls": 0,
+      "strip_failed_analyze_calls": 0
+    },
+    {
+      "configuration": {
+        "name": "YZ_ratio16_high_axial",
+        "plane": "YZ",
+        "ratio": 16,
+        "axial_ratio": 0.42
+      },
+      "completed": true,
+      "normalized_max_base_shear_error": 2.2216860548909976e-13,
+      "normalized_cycle_work_error": 2.4158028567390153e-15,
+      "grid_peak_base_shear_N": 622768.5036178541,
+      "grid_steps": 380,
+      "strip_steps": 380,
+      "grid_fiber_counts": {
+        "1": 297
+      },
+      "strip_fiber_counts": {
+        "1": 61
+      },
+      "grid_failed_analyze_calls": 0,
+      "strip_failed_analyze_calls": 0
+    },
+    {
+      "configuration": {
+        "name": "XZ_rotated_nonsquare",
+        "plane": "XZ",
+        "beta": 90.0,
+        "b": 0.4,
+        "h": 0.6,
+        "axial_ratio": 0.2
+      },
+      "completed": true,
+      "normalized_max_base_shear_error": 2.599255907896855e-13,
+      "normalized_cycle_work_error": 6.773798037596842e-15,
+      "grid_peak_base_shear_N": 287650.5549768894,
+      "grid_steps": 380,
+      "strip_steps": 380,
+      "grid_fiber_counts": {
+        "1": 224
+      },
+      "strip_fiber_counts": {
+        "1": 46
+      },
+      "grid_failed_analyze_calls": 0,
+      "strip_failed_analyze_calls": 0
+    },
+    {
+      "configuration": {
+        "name": "YZ_nonsquare_lobatto",
+        "plane": "YZ",
+        "b": 0.4,
+        "h": 0.6,
+        "integration": "Lobatto",
+        "axial_ratio": 0.2
+      },
+      "completed": true,
+      "normalized_max_base_shear_error": 3.0654003668914105e-13,
+      "normalized_cycle_work_error": 1.1431905979669195e-15,
+      "grid_peak_base_shear_N": 284544.16858860105,
+      "grid_steps": 380,
+      "strip_steps": 380,
+      "grid_fiber_counts": {
+        "1": 224
+      },
+      "strip_fiber_counts": {
+        "1": 46
+      },
+      "grid_failed_analyze_calls": 0,
+      "strip_failed_analyze_calls": 0
+    },
+    {
+      "configuration": {
+        "name": "XZ_ratio32_lobatto",
+        "plane": "XZ",
+        "ratio": 32,
+        "integration": "Lobatto",
+        "axial_ratio": 0.2
+      },
+      "completed": true,
+      "normalized_max_base_shear_error": 4.0401343288642995e-13,
+      "normalized_cycle_work_error": 3.189953689607233e-14,
+      "grid_peak_base_shear_N": 537106.299498724,
+      "grid_steps": 380,
+      "strip_steps": 380,
+      "grid_fiber_counts": {
+        "1": 1095
+      },
+      "strip_fiber_counts": {
+        "1": 99
+      },
+      "grid_failed_analyze_calls": 0,
+      "strip_failed_analyze_calls": 0
+    },
+    {
+      "configuration": {
+        "name": "YZ_rotated_ratio32",
+        "plane": "YZ",
+        "beta": 90.0,
+        "ratio": 32,
+        "axial_ratio": 0.2
+      },
+      "completed": true,
+      "normalized_max_base_shear_error": 1.4386399134709933e-13,
+      "normalized_cycle_work_error": 5.716535267577288e-15,
+      "grid_peak_base_shear_N": 523959.6105815962,
+      "grid_steps": 380,
+      "strip_steps": 380,
+      "grid_fiber_counts": {
+        "1": 1095
+      },
+      "strip_fiber_counts": {
+        "1": 99
+      },
+      "grid_failed_analyze_calls": 0,
+      "strip_failed_analyze_calls": 0
+    },
+    {
+      "configuration": {
+        "name": "XZ_two_columns_shared_section",
+        "plane": "XZ",
+        "b": 0.4,
+        "h": 0.6,
+        "axial_ratio": 0.2,
+        "two_columns": true
+      },
+      "completed": true,
+      "normalized_max_base_shear_error": 5.144557571362861e-13,
+      "normalized_cycle_work_error": 7.496511728210422e-14,
+      "grid_peak_base_shear_N": 1723977.4597440234,
+      "grid_steps": 380,
+      "strip_steps": 380,
+      "grid_fiber_counts": {
+        "1": 224,
+        "2": 224
+      },
+      "strip_fiber_counts": {
+        "1": 58,
+        "2": 46
+      },
+      "grid_failed_analyze_calls": 0,
+      "strip_failed_analyze_calls": 0
+    },
+    {
+      "configuration": {
+        "name": "XZ_actual_bar_slip",
+        "plane": "XZ",
+        "axial_ratio": 0.1,
+        "bar_slip": true,
+        "targets": [
+          0.0005,
+          -0.0005,
+          0.002,
+          -0.002,
+          0.0
+        ]
+      },
+      "completed": true,
+      "normalized_max_base_shear_error": 2.1075116458788657e-12,
+      "normalized_cycle_work_error": 2.1542618763658372e-13,
+      "grid_peak_base_shear_N": 241843.55414017898,
+      "grid_steps": 100,
+      "strip_steps": 100,
+      "grid_fiber_counts": {
+        "1": 297
+      },
+      "strip_fiber_counts": {
+        "1": 55
+      },
+      "grid_failed_analyze_calls": 0,
+      "strip_failed_analyze_calls": 0
+    },
+    {
+      "configuration": {
+        "name": "3D_local2",
+        "plane": "3D",
+        "depth": "local2",
+        "b": 0.4,
+        "h": 0.6,
+        "axial_ratio": 0.2
+      },
+      "completed": true,
+      "fiber_counts": {
+        "1": 80
+      },
+      "steps": 380,
+      "core_transverse_count": 2,
+      "failed_analyze_calls": 0
+    },
+    {
+      "configuration": {
+        "name": "3D_local3",
+        "plane": "3D",
+        "depth": "local3",
+        "b": 0.4,
+        "h": 0.6,
+        "axial_ratio": 0.2
+      },
+      "completed": true,
+      "fiber_counts": {
+        "1": 104
+      },
+      "steps": 380,
+      "core_transverse_count": 2,
+      "failed_analyze_calls": 0
+    }
+  ],
+  "timing": [
+    {
+      "ratio": 16,
+      "save_states": false,
+      "repeats": 3,
+      "curve_metrics": {
+        "normalized_max_base_shear_error": 2.3503333751711343e-13,
+        "normalized_cycle_work_error": 7.538182627063543e-15,
+        "grid_peak_base_shear_N": 622857.4581965901,
+        "grid_steps": 380,
+        "strip_steps": 380,
+        "grid_fiber_counts": {
+          "1": 297
+        },
+        "strip_fiber_counts": {
+          "1": 55
+        }
+      },
+      "modes": {
+        "grid": {
+          "median": {
+            "monitor_s": 0.16276099999413418,
+            "light_history_s": 0.0,
+            "wall_s": 0.6024249000001873,
+            "build_s": 0.029352699999435572,
+            "run_s": 0.5730722000007518,
+            "analyze_s": 0.3802093999875069,
+            "capture_s": 0.0123901000006299,
+            "other_run_s": 0.020987300014894572
+          },
+          "trials": [
+            {
+              "monitor_s": 0.1674732999781554,
+              "monitor_calls": 380,
+              "light_history_s": 0.0,
+              "light_history_calls": 0,
+              "wall_s": 0.6188386000012542,
+              "build_s": 0.03194220000114001,
+              "run_s": 0.5868964000001142,
+              "analyze_s": 0.3851405999994313,
+              "capture_s": 0.012556699999549892,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 1,
+              "other_run_s": 0.021725800022977637,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 0,
+              "fiber_counts": {
+                "1": 297
+              }
+            },
+            {
+              "monitor_s": 0.15948539999772038,
+              "monitor_calls": 380,
+              "light_history_s": 0.0,
+              "light_history_calls": 0,
+              "wall_s": 0.6024249000001873,
+              "build_s": 0.029352699999435572,
+              "run_s": 0.5730722000007518,
+              "analyze_s": 0.3802093999875069,
+              "capture_s": 0.0123901000006299,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 1,
+              "other_run_s": 0.020987300014894572,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 0,
+              "fiber_counts": {
+                "1": 297
+              }
+            },
+            {
+              "monitor_s": 0.16276099999413418,
+              "monitor_calls": 380,
+              "light_history_s": 0.0,
+              "light_history_calls": 0,
+              "wall_s": 0.6009400999992067,
+              "build_s": 0.02844619999996212,
+              "run_s": 0.5724938999992446,
+              "analyze_s": 0.3776601000026858,
+              "capture_s": 0.011431000000811764,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 1,
+              "other_run_s": 0.020641800001612864,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 0,
+              "fiber_counts": {
+                "1": 297
+              }
+            }
+          ]
+        },
+        "uniaxial": {
+          "median": {
+            "monitor_s": 0.055553099988173926,
+            "light_history_s": 0.0,
+            "wall_s": 0.3475006000007852,
+            "build_s": 0.027714599998944323,
+            "run_s": 0.31996540000000095,
+            "analyze_s": 0.2362457000035647,
+            "capture_s": 0.007710399999268702,
+            "other_run_s": 0.02045620000899362
+          },
+          "trials": [
+            {
+              "monitor_s": 0.055553099988173926,
+              "monitor_calls": 380,
+              "light_history_s": 0.0,
+              "light_history_calls": 0,
+              "wall_s": 0.3475006000007852,
+              "build_s": 0.027535200000784243,
+              "run_s": 0.31996540000000095,
+              "analyze_s": 0.2362457000035647,
+              "capture_s": 0.007710399999268702,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 1,
+              "other_run_s": 0.02045620000899362,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 0,
+              "fiber_counts": {
+                "1": 55
+              }
+            },
+            {
+              "monitor_s": 0.05810219999148103,
+              "monitor_calls": 380,
+              "light_history_s": 0.0,
+              "light_history_calls": 0,
+              "wall_s": 0.3717851999990671,
+              "build_s": 0.03325799999947776,
+              "run_s": 0.33852719999958936,
+              "analyze_s": 0.25021429999833344,
+              "capture_s": 0.008701400000063586,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 1,
+              "other_run_s": 0.021509300009711296,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 0,
+              "fiber_counts": {
+                "1": 55
+              }
+            },
+            {
+              "monitor_s": 0.05460059999859368,
+              "monitor_calls": 380,
+              "light_history_s": 0.0,
+              "light_history_calls": 0,
+              "wall_s": 0.34190469999884954,
+              "build_s": 0.027714599998944323,
+              "run_s": 0.3141900999999052,
+              "analyze_s": 0.23304030000144849,
+              "capture_s": 0.00759470000048168,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 1,
+              "other_run_s": 0.01895449999938137,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 0,
+              "fiber_counts": {
+                "1": 55
+              }
+            }
+          ]
+        }
+      },
+      "wall_speedup": 1.7335938412734428,
+      "analyze_speedup": 1.609381250036593
+    },
+    {
+      "ratio": 32,
+      "save_states": false,
+      "repeats": 3,
+      "curve_metrics": {
+        "normalized_max_base_shear_error": 2.4518630040626884e-13,
+        "normalized_cycle_work_error": 2.348347325687651e-14,
+        "grid_peak_base_shear_N": 622942.2361031447,
+        "grid_steps": 380,
+        "strip_steps": 380,
+        "grid_fiber_counts": {
+          "1": 1095
+        },
+        "strip_fiber_counts": {
+          "1": 99
+        }
+      },
+      "modes": {
+        "grid": {
+          "median": {
+            "monitor_s": 0.5374135000056413,
+            "light_history_s": 0.0,
+            "wall_s": 1.5873035000004165,
+            "build_s": 0.03155430000151682,
+            "run_s": 1.5557491999988997,
+            "analyze_s": 0.9498103999812884,
+            "capture_s": 0.03909599999860802,
+            "other_run_s": 0.02942930001336208
+          },
+          "trials": [
+            {
+              "monitor_s": 0.5993006999833597,
+              "monitor_calls": 380,
+              "light_history_s": 0.0,
+              "light_history_calls": 0,
+              "wall_s": 1.6895902000014758,
+              "build_s": 0.0451892000000953,
+              "run_s": 1.6444010000013805,
+              "analyze_s": 0.9730893000069045,
+              "capture_s": 0.040282899999510846,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 1,
+              "other_run_s": 0.03172810001160542,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 0,
+              "fiber_counts": {
+                "1": 1095
+              }
+            },
+            {
+              "monitor_s": 0.5022631000083493,
+              "monitor_calls": 380,
+              "light_history_s": 0.0,
+              "light_history_calls": 0,
+              "wall_s": 1.5293684999996913,
+              "build_s": 0.030977499998698477,
+              "run_s": 1.4983910000009928,
+              "analyze_s": 0.930779900008929,
+              "capture_s": 0.03745800000069721,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 1,
+              "other_run_s": 0.027889999983017333,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 0,
+              "fiber_counts": {
+                "1": 1095
+              }
+            },
+            {
+              "monitor_s": 0.5374135000056413,
+              "monitor_calls": 380,
+              "light_history_s": 0.0,
+              "light_history_calls": 0,
+              "wall_s": 1.5873035000004165,
+              "build_s": 0.03155430000151682,
+              "run_s": 1.5557491999988997,
+              "analyze_s": 0.9498103999812884,
+              "capture_s": 0.03909599999860802,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 1,
+              "other_run_s": 0.02942930001336208,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 0,
+              "fiber_counts": {
+                "1": 1095
+              }
+            }
+          ]
+        },
+        "uniaxial": {
+          "median": {
+            "monitor_s": 0.07618719999481982,
+            "light_history_s": 0.0,
+            "wall_s": 0.40836210000088613,
+            "build_s": 0.029927400000815396,
+            "run_s": 0.37843470000007073,
+            "analyze_s": 0.2705810999850655,
+            "capture_s": 0.011358100000506965,
+            "other_run_s": 0.01975720003065362
+          },
+          "trials": [
+            {
+              "monitor_s": 0.07618719999481982,
+              "monitor_calls": 380,
+              "light_history_s": 0.0,
+              "light_history_calls": 0,
+              "wall_s": 0.40836210000088613,
+              "build_s": 0.029927400000815396,
+              "run_s": 0.37843470000007073,
+              "analyze_s": 0.26984749999974156,
+              "capture_s": 0.012669299998378847,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 1,
+              "other_run_s": 0.01973070000713051,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 0,
+              "fiber_counts": {
+                "1": 99
+              }
+            },
+            {
+              "monitor_s": 0.07342099998459162,
+              "monitor_calls": 380,
+              "light_history_s": 0.0,
+              "light_history_calls": 0,
+              "wall_s": 0.4024444999995467,
+              "build_s": 0.027327099998728954,
+              "run_s": 0.3751174000008177,
+              "analyze_s": 0.2705810999850655,
+              "capture_s": 0.011358100000506965,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 1,
+              "other_run_s": 0.01975720003065362,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 0,
+              "fiber_counts": {
+                "1": 99
+              }
+            },
+            {
+              "monitor_s": 0.08145419999527803,
+              "monitor_calls": 380,
+              "light_history_s": 0.0,
+              "light_history_calls": 0,
+              "wall_s": 0.43419299999914074,
+              "build_s": 0.03001129999938712,
+              "run_s": 0.4041816999997536,
+              "analyze_s": 0.2892819000262534,
+              "capture_s": 0.011189599999852362,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 1,
+              "other_run_s": 0.0222559999783698,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 0,
+              "fiber_counts": {
+                "1": 99
+              }
+            }
+          ]
+        }
+      },
+      "wall_speedup": 3.8870000423569477,
+      "analyze_speedup": 3.5102614337576137
+    },
+    {
+      "ratio": 64,
+      "save_states": false,
+      "repeats": 3,
+      "curve_metrics": {
+        "normalized_max_base_shear_error": 2.869537330156048e-13,
+        "normalized_cycle_work_error": 4.71713872173487e-16,
+        "grid_peak_base_shear_N": 623044.1005832556,
+        "grid_steps": 380,
+        "strip_steps": 380,
+        "grid_fiber_counts": {
+          "1": 4108
+        },
+        "strip_fiber_counts": {
+          "1": 184
+        }
+      },
+      "modes": {
+        "grid": {
+          "median": {
+            "monitor_s": 2.43451429997549,
+            "light_history_s": 0.0,
+            "wall_s": 7.01665949999915,
+            "build_s": 0.04239179999967746,
+            "run_s": 6.9769409999989875,
+            "analyze_s": 4.206754000018918,
+            "capture_s": 0.16330740000012156,
+            "other_run_s": 0.0468319999963569
+          },
+          "trials": [
+            {
+              "monitor_s": 2.5053604999848176,
+              "monitor_calls": 380,
+              "light_history_s": 0.0,
+              "light_history_calls": 0,
+              "wall_s": 7.01665949999915,
+              "build_s": 0.03971850000016275,
+              "run_s": 6.9769409999989875,
+              "analyze_s": 4.206754000018918,
+              "capture_s": 0.21799449999889475,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 1,
+              "other_run_s": 0.0468319999963569,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 0,
+              "fiber_counts": {
+                "1": 4108
+              }
+            },
+            {
+              "monitor_s": 2.43451429997549,
+              "monitor_calls": 380,
+              "light_history_s": 0.0,
+              "light_history_calls": 0,
+              "wall_s": 7.06055219999871,
+              "build_s": 0.0458306000000448,
+              "run_s": 7.014721599998666,
+              "analyze_s": 4.3746528000010585,
+              "capture_s": 0.15714719999959925,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 1,
+              "other_run_s": 0.04840730002251803,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 0,
+              "fiber_counts": {
+                "1": 4108
+              }
+            },
+            {
+              "monitor_s": 2.280082599976595,
+              "monitor_calls": 380,
+              "light_history_s": 0.0,
+              "light_history_calls": 0,
+              "wall_s": 6.647119500001281,
+              "build_s": 0.04239179999967746,
+              "run_s": 6.604727700001604,
+              "analyze_s": 4.115627599996515,
+              "capture_s": 0.16330740000012156,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 1,
+              "other_run_s": 0.045710100028372835,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 0,
+              "fiber_counts": {
+                "1": 4108
+              }
+            }
+          ]
+        },
+        "uniaxial": {
+          "median": {
+            "monitor_s": 0.15130730002238124,
+            "light_history_s": 0.0,
+            "wall_s": 0.6524457999985316,
+            "build_s": 0.040503399999579415,
+            "run_s": 0.6119423999989522,
+            "analyze_s": 0.37799289999929897,
+            "capture_s": 0.03015849999974307,
+            "other_run_s": 0.03088259999094589
+          },
+          "trials": [
+            {
+              "monitor_s": 0.15130730002238124,
+              "monitor_calls": 380,
+              "light_history_s": 0.0,
+              "light_history_calls": 0,
+              "wall_s": 0.6524457999985316,
+              "build_s": 0.040503399999579415,
+              "run_s": 0.6119423999989522,
+              "analyze_s": 0.37799289999929897,
+              "capture_s": 0.03451459999996587,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 1,
+              "other_run_s": 0.04812759997730609,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 0,
+              "fiber_counts": {
+                "1": 184
+              }
+            },
+            {
+              "monitor_s": 0.17029330000514165,
+              "monitor_calls": 380,
+              "light_history_s": 0.0,
+              "light_history_calls": 0,
+              "wall_s": 0.7262223999987327,
+              "build_s": 0.06939690000035625,
+              "run_s": 0.6568254999983765,
+              "analyze_s": 0.42549110000254586,
+              "capture_s": 0.03015849999974307,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 1,
+              "other_run_s": 0.03088259999094589,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 0,
+              "fiber_counts": {
+                "1": 184
+              }
+            },
+            {
+              "monitor_s": 0.11499020001247118,
+              "monitor_calls": 380,
+              "light_history_s": 0.0,
+              "light_history_calls": 0,
+              "wall_s": 0.5164904000012029,
+              "build_s": 0.032712899999751244,
+              "run_s": 0.4837775000014517,
+              "analyze_s": 0.32488239998747304,
+              "capture_s": 0.023543299999801093,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 1,
+              "other_run_s": 0.020361600001706393,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 0,
+              "fiber_counts": {
+                "1": 184
+              }
+            }
+          ]
+        }
+      },
+      "wall_speedup": 10.754394464666555,
+      "analyze_speedup": 11.129187876350905
+    },
+    {
+      "ratio": 32,
+      "save_states": true,
+      "repeats": 3,
+      "curve_metrics": {
+        "normalized_max_base_shear_error": 2.4518630040626884e-13,
+        "normalized_cycle_work_error": 2.348347325687651e-14,
+        "grid_peak_base_shear_N": 622942.2361031447,
+        "grid_steps": 380,
+        "strip_steps": 380,
+        "grid_fiber_counts": {
+          "1": 1095
+        },
+        "strip_fiber_counts": {
+          "1": 99
+        }
+      },
+      "modes": {
+        "grid": {
+          "median": {
+            "monitor_s": 0.5358513999999559,
+            "light_history_s": 0.20087990001047729,
+            "wall_s": 3.3942728000001807,
+            "build_s": 0.03133949999937613,
+            "run_s": 3.3620945000002393,
+            "analyze_s": 1.0737219999882655,
+            "capture_s": 1.5213245000068127,
+            "other_run_s": 0.03125649995126878
+          },
+          "trials": [
+            {
+              "monitor_s": 0.6354924000024766,
+              "monitor_calls": 380,
+              "light_history_s": 0.23575660001552023,
+              "light_history_calls": 380,
+              "wall_s": 3.9598499000003358,
+              "build_s": 0.030507800000123098,
+              "run_s": 3.9293421000002127,
+              "analyze_s": 1.143628499992701,
+              "capture_s": 1.8756799000002502,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 56,
+              "other_run_s": 0.03878469998926448,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 56,
+              "fiber_counts": {
+                "1": 1095
+              }
+            },
+            {
+              "monitor_s": 0.5347675000248273,
+              "monitor_calls": 380,
+              "light_history_s": 0.20087990001047729,
+              "light_history_calls": 380,
+              "wall_s": 3.2803731999993033,
+              "build_s": 0.03133949999937613,
+              "run_s": 3.249033699999927,
+              "analyze_s": 1.037918100017123,
+              "capture_s": 1.444211699996231,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 56,
+              "other_run_s": 0.03125649995126878,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 56,
+              "fiber_counts": {
+                "1": 1095
+              }
+            },
+            {
+              "monitor_s": 0.5358513999999559,
+              "monitor_calls": 380,
+              "light_history_s": 0.20035549997919588,
+              "light_history_calls": 380,
+              "wall_s": 3.3942728000001807,
+              "build_s": 0.03217829999994137,
+              "run_s": 3.3620945000002393,
+              "analyze_s": 1.0737219999882655,
+              "capture_s": 1.5213245000068127,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 56,
+              "other_run_s": 0.03084110002600937,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 56,
+              "fiber_counts": {
+                "1": 1095
+              }
+            }
+          ]
+        },
+        "uniaxial": {
+          "median": {
+            "monitor_s": 0.07909270000345714,
+            "light_history_s": 0.1599208999723487,
+            "wall_s": 0.8143860999989556,
+            "build_s": 0.03497190000052797,
+            "run_s": 0.7813709000001836,
+            "analyze_s": 0.2868358000068838,
+            "capture_s": 0.24129950000315148,
+            "other_run_s": 0.022574499998881947
+          },
+          "trials": [
+            {
+              "monitor_s": 0.07909270000345714,
+              "monitor_calls": 380,
+              "light_history_s": 0.16220469999461784,
+              "light_history_calls": 380,
+              "wall_s": 0.8143860999989556,
+              "build_s": 0.03507559999889054,
+              "run_s": 0.7793105000000651,
+              "analyze_s": 0.29013239999585494,
+              "capture_s": 0.2248213000020769,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 56,
+              "other_run_s": 0.02305940000405826,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 56,
+              "fiber_counts": {
+                "1": 99
+              }
+            },
+            {
+              "monitor_s": 0.07864330002666975,
+              "monitor_calls": 380,
+              "light_history_s": 0.15916980000656622,
+              "light_history_calls": 380,
+              "wall_s": 0.810716500000126,
+              "build_s": 0.02934559999994235,
+              "run_s": 0.7813709000001836,
+              "analyze_s": 0.28037649997531844,
+              "capture_s": 0.24129950000315148,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 56,
+              "other_run_s": 0.021881799988477724,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 56,
+              "fiber_counts": {
+                "1": 99
+              }
+            },
+            {
+              "monitor_s": 0.07935750001706765,
+              "monitor_calls": 380,
+              "light_history_s": 0.1599208999723487,
+              "light_history_calls": 380,
+              "wall_s": 0.8463542000008601,
+              "build_s": 0.03497190000052797,
+              "run_s": 0.8113823000003322,
+              "analyze_s": 0.2868358000068838,
+              "capture_s": 0.2626936000051501,
+              "analyze_calls": 400,
+              "failed_analyze_calls": 0,
+              "capture_calls": 56,
+              "other_run_s": 0.022574499998881947,
+              "accepted_steps": 380,
+              "cyclic_history_steps": 380,
+              "saved_states": 56,
+              "fiber_counts": {
+                "1": 99
+              }
+            }
+          ]
+        }
+      },
+      "wall_speedup": 4.167891372414797,
+      "analyze_speedup": 3.7433332936910144
+    }
+  ],
+  "instrumentation": "Observed DriftEventMonitor.capture and OpenSeesHingeRecorder.capture_light without changing solver behavior; phase timings are disjoint. failed_analyze_calls uses the existing solver counter, which counts first failures in robust steps, not every algorithm fallback.",
+  "limits": "Bounded cycles up to +/-4mm and axial ratio .10/.20/.42; 3D check covers positive inertia and convergence, not weak-axis mesh accuracy after damage.",
+  "summary": {
+    "case_count": 10,
+    "in_memory_solve_count": 18,
+    "public_runner_test_separately": true,
+    "max_normalized_base_shear_error": 2.1075116458788657e-12,
+    "max_normalized_cycle_work_error": 2.1542618763658372e-13
+  },
+  "benchmark_protocol": {
+    "displacement_targets_m": [
+      0.0015,
+      -0.0015,
+      0.004,
+      -0.004,
+      0.004,
+      -0.004,
+      0.0
+    ],
+    "axial_load_ratio": 0.42,
+    "step_size_m": 0.0001,
+    "axial_preload_steps": 20,
+    "cyclic_steps": 380,
+    "total_analyze_calls": 400,
+    "repetitions": 3,
+    "integration": "HingeRadau",
+    "hinge_length_m": 0.2,
+    "transformation": "Corotational",
+    "section_width_m": 0.55,
+    "section_depth_m": 0.55,
+    "execution": "Both modes warmed; alternate trial order; no other agent tests running during timings."
+  }
+}

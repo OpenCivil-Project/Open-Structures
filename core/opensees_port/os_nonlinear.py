@@ -71,6 +71,7 @@ import copy
 from core import mander_model as mm
 from core.opensees_port import os_materials as osm
 from core.opensees_port import os_confinement as osc
+from core.opensees_port.os_fiber_mesh import resolve_mesh_policy
 from core.properties import NonlinearMaterialData, ManderConfinementData, ReinforcementData
 
 class ConversionError(Exception):
@@ -378,7 +379,8 @@ def _linspace(a, b, n):
 
 class NonlinearSectionBuilder:
     def __init__(self, oc_data, ops=None, fiber_size_ratio=16, n_int_pts=5,
-                 first_mat_tag=1, first_sec_tag=1, first_int_tag=1):
+                 first_mat_tag=1, first_sec_tag=1, first_int_tag=1,
+                 fiber_mesh_mode="grid", strip_bending_depth="local3"):
         self.d = oc_data
         self.ops = ops
         self.materials = {m["name"]: m for m in oc_data.get("materials", [])}
@@ -393,6 +395,12 @@ class NonlinearSectionBuilder:
         if w:
             self.warnings.append(w)
         self.fiber_size_ratio = fiber_size_ratio
+        if fiber_mesh_mode not in ("grid", "uniaxial"):
+            raise ValueError("Fiber mesh mode must be grid or uniaxial")
+        if strip_bending_depth not in ("local2", "local3"):
+            raise ValueError("Strip bending depth must be local2 or local3")
+        self.fiber_mesh_mode = fiber_mesh_mode
+        self.strip_bending_depth = strip_bending_depth
         self.slip_b, self.slip_R, self.slip_su_mult, self.slip_sy_mult = 0.3, 0.5, 35.0, 1.0                                             
         self.slip_concrete = "stiff"                                                                                                                                                                                           
         self.fbc_iter = (50, 1e-12)                                                                                                      
@@ -401,6 +409,8 @@ class NonlinearSectionBuilder:
         self._next_mat, self._next_sec, self._next_int = first_mat_tag, first_sec_tag, first_int_tag
         self._plans = {}
         self._built = {}
+        self._built_variants = {}
+        self._element_sections = {}
         self._mat_cache = {}
 
     def _warn(self, msg):
@@ -637,7 +647,7 @@ class NonlinearSectionBuilder:
             raise ConversionError("beam has no longitudinal bars")
         plan.notes.append("beam: whole section unconfined concrete (no stirrup confinement path yet)")
 
-    def describe(self, plan):
+    def describe(self, plan, local_axes=None):
         if plan is None:
             return "(not converted)"
         lines = [f"section {plan.name}: {plan.shape} {plan.design}, {len(plan.bars)} bars, "
@@ -659,6 +669,15 @@ class NonlinearSectionBuilder:
                      f"Esh={rp['Esh']/1e9:.2f} GPa esh={rp['esh']:.4f} eu={rp['eu']:.4f}  "
                      f"(hardening fit err {rp['fit_err_rel']*100:.1f}% of fu-fy, {rp['model']})")
         lines += [f"  note: {n}" for n in plan.notes]
+        if self.fiber_mesh_mode == "uniaxial":
+            mesh = self.mesh_summary(plan, local_axes)
+            lines.append(f"  mesh: {mesh['concrete_count']} concrete fibers "
+                         f"(grid: {mesh['default_concrete_count']}), {mesh['fiber_count']} total")
+            lines.append(f"  mesh policy: {mesh['policy']['reason']}")
+            for patch in mesh["patches"]:
+                counts = (f"{patch['ny']} x {patch['nz']}" if patch['kind'] == 'rect'
+                          else f"32 x {patch['nrad']}")
+                lines.append(f"  {patch['role']} patch: {counts}, bounds={patch['geom']}")
         return "\n".join(lines)
 
     @staticmethod
@@ -696,14 +715,203 @@ class NonlinearSectionBuilder:
     def _ndiv(self, length, size, minimum=1):
         return max(minimum, int(round(length / size)))
 
-    def build_section(self, sec_name):
+    def mesh_summary(self, plan, local_axes=None):
+        """Plan exact patch counts/bounds without emitting or changing the model."""
+        if isinstance(plan, str):
+            plan = self.plan_section(plan)
+        if plan is None:
+            return None
+        policy = {"mode": "grid", "plane": None, "bending_depth": None,
+                  "transverse_axis": None, "transverse_count": None,
+                  "reason": "Existing 2D grid discretization."}
+        if self.fiber_mesh_mode == "uniaxial" and plan.shape == "rect":
+            policy = resolve_mesh_policy((self.d.get("info") or {}).get("active_dofs"),
+                                         local_axes, self.strip_bending_depth)
+        elif self.fiber_mesh_mode == "uniaxial":
+            policy["reason"] = "Uniaxial strips apply to rectangular sections only; existing mesh retained."
+        size = max(self._extent(plan)) / self.fiber_size_ratio
+        patches, count, default_count = [], 0, 0
+        for patch in plan.patches:
+            item = {"kind": patch["kind"], "role": patch["role"]}
+            if patch["kind"] == "rect":
+                y0, z0, y1, z1 = patch["geom"]
+                (ya, za), (yb, zb) = self._to_os(y0, z0), self._to_os(y1, z1)
+                ylo, yhi, zlo, zhi = min(ya, yb), max(ya, yb), min(za, zb), max(za, zb)
+                thin = 2 if patch["role"] == "cover" and plan.design == "column" else 1
+                ny = self._ndiv(yhi - ylo, size, thin if (yhi - ylo) < (zhi - zlo) else 1)
+                nz = self._ndiv(zhi - zlo, size, thin if (zhi - zlo) < (yhi - ylo) else 1)
+                item.update(geom=[ylo, zlo, yhi, zhi], existing_ny=ny, existing_nz=nz)
+                default_count += ny * nz
+                if policy["mode"] == "uniaxial":
+                    # local2 -> OS z; local3 -> OS y. Keep the depth's exact
+                    # legacy subdivision, including thin cover minima.
+                    transverse = nz if policy["transverse_axis"] == "local2" else ny
+                    reduced = min(transverse, policy["transverse_count"])
+                    # Covers retain their existing off-centre partition and are
+                    # never increased. A centred core/whole beam needs two
+                    # centroids in 3D even when the legacy mesh was very coarse.
+                    if policy["transverse_count"] == 2 and (patch["role"] == "core" or plan.design == "beam"):
+                        reduced = max(2, reduced)
+                    if policy["transverse_axis"] == "local2":
+                        nz = reduced
+                    else:
+                        ny = reduced
+                    if policy["transverse_count"] == 2 and (patch["role"] == "core" or plan.design == "beam"):
+                        # Coarse input ratios must not leave the other active
+                        # 3D bending axis with zero concrete centroid inertia.
+                        ny, nz = max(2, ny), max(2, nz)
+                item.update(ny=ny, nz=nz)
+                count += ny * nz
+            else:
+                r_in, r_out = patch["geom"]
+                nrad = self._ndiv(r_out - r_in, size, 2 if patch["role"] == "cover" else 4)
+                item.update(geom=[r_in, r_out], ncirc=32, nrad=nrad)
+                count += 32 * nrad
+                default_count += 32 * nrad
+            patches.append(item)
+        caps = len(getattr(plan, "cap_cells", []))
+        if (policy["mode"] == "uniaxial" and policy["transverse_count"] == 2
+                and any(patch["kind"] == "rect" and
+                        (patch["role"] == "core" or plan.design == "beam") and
+                        ((policy["bending_depth"] == "local3" and patch["existing_ny"] < 2) or
+                         (policy["bending_depth"] == "local2" and patch["existing_nz"] < 2))
+                        for patch in patches)):
+            policy["reason"] += " Coarse bending-depth subdivision raised to 2 in the centered concrete patch to retain inertia about both active axes."
+        return {"policy": policy, "patches": patches, "concrete_count": count + caps,
+                "default_concrete_count": default_count + caps,
+                "fiber_count": count + caps + len(plan.bars)}
+
+    def _mesh_key(self, sec_name, mesh):
+        if self.fiber_mesh_mode != "uniaxial" or self.sections[sec_name].get("type") != "rectangular":
+            return sec_name
+        policy = mesh["policy"]
+        return (sec_name, policy["mode"], policy["plane"], policy["bending_depth"],
+                policy["transverse_count"], tuple((p["ny"], p["nz"]) for p in mesh["patches"]))
+
+    def _mesh_warning(self, sec_name, mesh):
+        if self.fiber_mesh_mode == "uniaxial" and self.sections[sec_name].get("type") == "rectangular":
+            policy = mesh["policy"]
+            if policy["transverse_count"] != 1:
+                self._warn(f"section '{sec_name}': {policy['reason']}")
+
+    def _emit_patches(self, mesh, mat_tag):
+        for patch in mesh["patches"]:
+            role_tag = mat_tag["core"] if (patch["role"] == "core" and "core" in mat_tag) else mat_tag["cover"]
+            if patch["kind"] == "rect":
+                self.ops.patch("rect", role_tag, patch["ny"], patch["nz"], *patch["geom"])
+            else:
+                r_in, r_out = patch["geom"]
+                self.ops.patch("circ", role_tag, 32, patch["nrad"], 0.0, 0.0, r_in, r_out, 0.0, 360.0)
+
+    def built_for_element(self, ele_tag):
+        return self._element_sections.get(ele_tag)
+
+    def fiber_cells_for_built(self, info):
+        """Concrete cells in OpenSees rect-patch order, including singleton covers."""
+        cells = []
+        for patch in info["mesh"]["patches"]:
+            if patch["kind"] != "rect":
+                return []
+            ylo, zlo, yhi, zhi = patch["geom"]
+            dy, dz = (yhi - ylo) / patch["ny"], (zhi - zlo) / patch["nz"]
+            for j in range(patch["nz"]):
+                for i in range(patch["ny"]):
+                    ya, za = ylo + i * dy, zlo + j * dz
+                    cells.append({"y": ya + dy / 2., "z": za + dz / 2., "area": dy * dz,
+                                  "role": patch["role"],
+                                  "polygon": [[ya, za], [ya+dy, za], [ya+dy, za+dz], [ya, za+dz]]})
+        return cells
+
+    def preview_section(self, sec_name, local_axes=None):
+        """Exact planned fiber geometry for the map; never emit solver commands.
+
+        Preview material keys identify regions, not OpenSees numerical tags.
+        Circular annular-sector centroids follow OpenSees CircPatch; polygon
+        arcs are tessellated only for drawing.
+        """
+        plan = self.plan_section(sec_name)
+        if plan is None:
+            return None
+        mesh = self.mesh_summary(plan, local_axes)
+        source = self.sections[sec_name]
+        fibers = []
+        if plan.shape == "rect":
+            fibers = self.fiber_cells_for_built({"mesh": mesh})
+        else:
+            for patch in mesh["patches"]:
+                r0, r1 = patch["geom"]
+                radial_step = (r1 - r0) / patch["nrad"]
+                delta = 2 * math.pi / patch["ncirc"]
+                for j in range(patch["nrad"]):
+                    inner, outer = r0 + j * radial_step, r0 + (j + 1) * radial_step
+                    for i in range(patch["ncirc"]):
+                        theta = (i + .5) * delta
+                        steps = max(8, int(math.ceil(delta / (math.pi / 128))))
+                        angles = [i * delta + k * delta / steps for k in range(steps + 1)]
+                        area = delta * (outer * outer - inner * inner) / 2.
+                        radius = (4 * math.sin(delta / 2) * (outer**3 - inner**3)
+                                  / (3 * delta * (outer**2 - inner**2)))
+                        polygon = ([[outer * math.cos(a), outer * math.sin(a)] for a in angles]
+                                   + ([[inner * math.cos(a), inner * math.sin(a)] for a in reversed(angles)]
+                                      if inner else [[0., 0.]]))
+                        fibers.append({"y": radius * math.cos(theta), "z": radius * math.sin(theta),
+                                       "area": area, "polygon": polygon, "role": patch["role"]})
+            for cell in getattr(plan, "cap_cells", []):
+                y, z = self._to_os(cell["y"], cell["z"])
+                fibers.append({"y": y, "z": z, "area": cell["area"], "role": "cover",
+                               "polygon": [list(self._to_os(a, b)) for a, b in cell["polygon"]]})
+        for fiber in fibers:
+            role = fiber["role"]
+            fiber.update(kind="Core concrete" if role == "core" else "Cover concrete",
+                         material_tag=role,
+                         material_name=f"{source['mat_name']} ({role})")
+        reinforcement = source.get("reinforcement") or {}
+        rebars = []
+        for i, (y, z, area) in enumerate(plan.bars):
+            field = ("top_bar_size" if i < reinforcement.get("top_bar_count", 0) else "bottom_bar_size") if plan.design == "beam" else "long_bar_size"
+            bar = reinforcement.get(field)
+            dia = (self.dia[bar] if bar in self.dia and bar in self.area
+                   and math.isclose(area, self.area[bar], rel_tol=1e-12)
+                   else math.sqrt(4 * area / math.pi))
+            rebars.append([y, z, dia])
+            y_os, z_os = self._to_os(y, z)
+            fibers.append({"y": y_os, "z": z_os, "area": area, "kind": "Rebar",
+                           "role": "rebar", "material_tag": "rebar",
+                           "material_name": reinforcement.get("long_bar_material", "Rebar")})
+        if plan.shape == "rect":
+            b, h = source["b"], source["h"]
+            outline = [[-b/2, -h/2], [b/2, -h/2], [b/2, h/2], [-b/2, h/2]]
+        elif plan.shape == "oct":
+            from core.octagonal_geometry import octagon_vertices
+            outline = [list(point) for point in octagon_vertices(source["d"])]
+        else:
+            radius = source["d"] / 2
+            outline = [[radius * math.cos(i * math.pi / 48), radius * math.sin(i * math.pi / 48)]
+                       for i in range(96)]
+        from core.reinforcement_geometry import section_tie_geometry
+        context = (plan.concrete.get("core") or plan.concrete.get("cover") or {}).get("params") or {}
+        return {"section_name": sec_name, "fibers": fibers, "fiber_mesh": mesh,
+                "reinforcement_geometry": {
+                    "outline": outline, "rebars": rebars,
+                    "ties": section_tie_geometry(source, reinforcement, self.dia),
+                    "confinement_model": context.get("confinement_model", ""),
+                    "concrete_model": context.get("os_model", "")}}
+
+    def build_section(self, sec_name, local_axes=None):
         """Emit materials + fiber section + aggregator + integration. Returns dict or None."""
-        if sec_name in self._built:
-            return self._built[sec_name]
+        if self.fiber_mesh_mode == "grid" and sec_name in self._built:
+            cached = self._built[sec_name]
+            if cached is None or cached["mesh"]["policy"]["mode"] == "grid":
+                return cached
         plan = self.plan_section(sec_name)
         if plan is None:
             self._built[sec_name] = None
             return None
+        mesh = self.mesh_summary(plan, local_axes)
+        self._mesh_warning(sec_name, mesh)
+        key = self._mesh_key(sec_name, mesh)
+        if key in self._built_variants:
+            return self._built_variants[key]
         ops = self.ops
         mat_tag = {role: self._emit_material(spec) for role, spec in plan.concrete.items() if spec}
         steel_tag = self._emit_material(plan.rebar)
@@ -711,21 +919,7 @@ class NonlinearSectionBuilder:
         fiber_tag, agg_tag, int_tag = self._new("sec"), self._new("sec"), self._new("int")
         ops.section("Fiber", fiber_tag, "-GJ", plan.G * plan.J)
 
-        size = max(self._extent(plan)) / self.fiber_size_ratio
-        for p in plan.patches:
-            role_tag = mat_tag["core"] if (p["role"] == "core" and "core" in mat_tag) else mat_tag["cover"]
-            if p["kind"] == "rect":
-                y0, z0, y1, z1 = p["geom"]
-                (ya, za), (yb_, zb) = self._to_os(y0, z0), self._to_os(y1, z1)
-                ylo, yhi, zlo, zhi = min(ya, yb_), max(ya, yb_), min(za, zb), max(za, zb)
-                thin = 2 if p["role"] == "cover" and plan.design == "column" else 1
-                ny = self._ndiv(yhi - ylo, size, thin if (yhi - ylo) < (zhi - zlo) else 1)
-                nz = self._ndiv(zhi - zlo, size, thin if (zhi - zlo) < (yhi - ylo) else 1)
-                ops.patch("rect", role_tag, ny, nz, ylo, zlo, yhi, zhi)
-            else:
-                r_in, r_out = p["geom"]
-                nrad = self._ndiv(r_out - r_in, size, 2 if p["role"] == "cover" else 4)
-                ops.patch("circ", role_tag, 32, nrad, 0.0, 0.0, r_in, r_out, 0.0, 360.0)
+        self._emit_patches(mesh, mat_tag)
         for cell in getattr(plan, "cap_cells", []):
             y_os, z_os = self._to_os(cell["y"], cell["z"])
             ops.fiber(y_os, z_os, cell["area"], mat_tag["cover"])
@@ -740,7 +934,9 @@ class NonlinearSectionBuilder:
         ops.beamIntegration("Lobatto", int_tag, agg_tag, self.n_int_pts)
 
         info = {"section_tag": agg_tag, "fiber_tag": fiber_tag, "int_tag": int_tag, "plan": plan}
-        self._built[sec_name] = info
+        info["mesh"] = mesh
+        self._built_variants[key] = info
+        self._built.setdefault(sec_name, info)
         return info
 
     @staticmethod
@@ -780,7 +976,7 @@ class NonlinearSectionBuilder:
         return {"key": ("slip-conc", role, spec["key"], round(lsp, 6)), "kind": spec["kind"], "params": p,
                 "wrap": spec["wrap"]}
 
-    def build_slip_section(self, sec_name):
+    def build_slip_section(self, sec_name, local_axes=None):
         """
         Zero-length fiber section for a zeroLengthSection at a fixed end: same fiber layout and
         concrete as the member section, but every longitudinal bar uses Bond_SP01 (stress vs SLIP).
@@ -793,9 +989,11 @@ class NonlinearSectionBuilder:
             raise MissingUltimateStrengthError(f"section '{sec_name}': bar slip unavailable: longitudinal fu is missing")
         if plan is None or plan.slip is None:
             return None
-        key = ("slip", sec_name)
-        if key in self._built:
-            return self._built[key]
+        mesh = self.mesh_summary(plan, local_axes)
+        self._mesh_warning(sec_name, mesh)
+        key = ("slip", self._mesh_key(sec_name, mesh))
+        if key in self._built_variants:
+            return self._built_variants[key]
         ops = self.ops
         if self.slip_concrete == "full":
             mat_tag = {role: self._emit_material(spec) for role, spec in plan.concrete.items() if spec}
@@ -815,21 +1013,7 @@ class NonlinearSectionBuilder:
         ops.uniaxialMaterial("Bond_SP01", bond, sp["fy"], sp["sy"], sp["fu"], sp["su"], sp["b"], sp["R"])
         fiber_tag, agg_tag = self._new("sec"), self._new("sec")
         ops.section("Fiber", fiber_tag, "-GJ", plan.G * plan.J)
-        size = max(self._extent(plan)) / self.fiber_size_ratio
-        for p in plan.patches:                                                                 
-            role_tag = mat_tag["core"] if (p["role"] == "core" and "core" in mat_tag) else mat_tag["cover"]
-            if p["kind"] == "rect":
-                y0, z0, y1, z1 = p["geom"]
-                (ya, za), (yb_, zb) = self._to_os(y0, z0), self._to_os(y1, z1)
-                ylo, yhi, zlo, zhi = min(ya, yb_), max(ya, yb_), min(za, zb), max(za, zb)
-                thin = 2 if p["role"] == "cover" and plan.design == "column" else 1
-                ny = self._ndiv(yhi - ylo, size, thin if (yhi - ylo) < (zhi - zlo) else 1)
-                nz = self._ndiv(zhi - zlo, size, thin if (zhi - zlo) < (yhi - ylo) else 1)
-                ops.patch("rect", role_tag, ny, nz, ylo, zlo, yhi, zhi)
-            else:
-                r_in, r_out = p["geom"]
-                nrad = self._ndiv(r_out - r_in, size, 2 if p["role"] == "cover" else 4)
-                ops.patch("circ", role_tag, 32, nrad, 0.0, 0.0, r_in, r_out, 0.0, 360.0)
+        self._emit_patches(mesh, mat_tag)
         for cell in getattr(plan, "cap_cells", []):
             y_os, z_os = self._to_os(cell["y"], cell["z"])
             ops.fiber(y_os, z_os, cell["area"], mat_tag["cover"])
@@ -840,17 +1024,19 @@ class NonlinearSectionBuilder:
         ops.uniaxialMaterial("Elastic", vy, plan.G * plan.As3)
         ops.uniaxialMaterial("Elastic", vz, plan.G * plan.As2)
         ops.section("Aggregator", agg_tag, vy, "Vy", vz, "Vz", "-section", fiber_tag)
-        self._built[key] = agg_tag
+        self._built_variants[key] = agg_tag
+        self._built.setdefault(("slip", sec_name), agg_tag)
         self._slip_params = getattr(self, "_slip_params", {})
         self._slip_params[sec_name] = sp
         return agg_tag
 
-    def add_hinge_element(self, ele_tag, node_i, node_j, transf_tag, sec_name, length, lp_i=None, lp_j=None):
+    def add_hinge_element(self, ele_tag, node_i, node_j, transf_tag, sec_name, length, lp_i=None, lp_j=None,
+                          local_axes=None):
         """
         forceBeamColumn with HingeRadau integration (hinge length lp at each end, same fibre section
         in the interior).  lp defaults to hinge_length(length, fy, fu).  Returns False if not convertible.
         """
-        info = self.build_section(sec_name)
+        info = self.build_section(sec_name, local_axes)
         if info is None:
             return False
         plan = info["plan"]
@@ -867,15 +1053,21 @@ class NonlinearSectionBuilder:
         self.ops.element("forceBeamColumn", ele_tag, node_i, node_j, transf_tag, itag, "-iter", int(self.fbc_iter[0]), float(self.fbc_iter[1]))
         self.hinge_lengths = getattr(self, "hinge_lengths", {})
         self.hinge_lengths[ele_tag] = (lp_i, lp_j)
+        self._element_sections[ele_tag] = info
         return True
 
-    def add_slip_spring(self, ele_tag, node_fixed, node_member, sec_name, orient):
+    def add_slip_spring(self, ele_tag, node_fixed, node_member, sec_name, orient, local_axes=None):
         """
         zeroLengthSection between a coincident pair of nodes (node_fixed = the support, node_member =
         the member's end node).  orient = (x1,x2,x3, y1,y2,y3): global vectors of the member's LOCAL x
         and LOCAL y axes (so the fibre coordinates line up with the member section).
         """
-        tag = self.build_slip_section(sec_name)
+        if local_axes is None and self.fiber_mesh_mode == "uniaxial":
+            # orient contains OS local x/y; OC local2 = OS z and local3 = -OS y.
+            from core.opensees_port.os_fiber_mesh import _cross, _unit
+            x_axis, y_axis = _unit(orient[:3]), _unit(orient[3:])
+            local_axes = (x_axis, _cross(x_axis, y_axis), tuple(-v for v in y_axis))
+        tag = self.build_slip_section(sec_name, local_axes)
         if tag is None:
             return False
         self.ops.element("zeroLengthSection", ele_tag, node_fixed, node_member, tag, "-orient", *orient)
@@ -956,12 +1148,13 @@ class NonlinearSectionBuilder:
                          "-dir", 1, 2, 3, 4, 5, 6, "-orient", *orient)
         return True
 
-    def add_element(self, ele_tag, node_i, node_j, transf_tag, sec_name):
+    def add_element(self, ele_tag, node_i, node_j, transf_tag, sec_name, local_axes=None):
         """forceBeamColumn using the fiber section, or False if the section isn't convertible."""
-        info = self.build_section(sec_name)
+        info = self.build_section(sec_name, local_axes)
         if info is None:
             return False
         self.ops.element("forceBeamColumn", ele_tag, node_i, node_j, transf_tag, info["int_tag"], "-iter", int(self.fbc_iter[0]), float(self.fbc_iter[1]))
+        self._element_sections[ele_tag] = info
         return True
 
 def main(path):
