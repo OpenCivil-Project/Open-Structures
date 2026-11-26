@@ -3,6 +3,11 @@ from PyQt6.QtGui import QVector3D
 from PyQt6.QtCore import Qt, QTimer, QVariantAnimation, QEasingCurve, QAbstractAnimation
 import math
 
+def view_half_width(distance, fov):
+    """Visible half-width at the orbit center; zero FOV denotes parallel projection."""
+    return distance if fov == 0 else distance * math.tan(math.radians(fov) / 2.0)
+
+
 class ArcballCamera:
     def __init__(self, view_widget):
         self.view = view_widget
@@ -24,7 +29,8 @@ class ArcballCamera:
     def set_model_scale(self, scale: float):
         self._model_scale = max(float(scale), 1e-6)
 
-    def _effective_scale(self) -> float:
+    @property
+    def model_scale(self) -> float:
         if self._model_scale is not None:
             return self._model_scale
         return max(self.view.opts.get('distance', 10.0) * 0.5, 1e-6)
@@ -67,11 +73,19 @@ class ArcballCamera:
         
         diff_el = self.t_el - c_el
         
-        if diff_c.length() > 0.001 or abs(diff_d) > 0.001 or abs(diff_az) > 0.001 or abs(diff_el) > 0.001:
+        # distance is the half-width in an orthographic view. A fixed world-unit
+        # dead band would swallow wheel and pan input at high magnification.
+        parallel = self.view.is_orthographic
+        position_tol = min(0.001, self.t_dist * 1e-4) if parallel else 0.001
+        if diff_c.length() > position_tol or abs(diff_d) > position_tol or abs(diff_az) > 0.001 or abs(diff_el) > 0.001:
             self.view.opts['center'] = c_c + (diff_c * lerp_speed)
             self.view.opts['distance'] = c_d + (diff_d * lerp_speed)
             self.view.opts['azimuth'] = c_az + (diff_az * lerp_speed)
             self.view.opts['elevation'] = c_el + (diff_el * lerp_speed)
+            self.view.update()
+        elif parallel and (diff_c.lengthSquared() or diff_d or diff_az or diff_el):
+            self.view.opts.update(center=QVector3D(self.t_center), distance=self.t_dist,
+                                  azimuth=self.t_az, elevation=self.t_el)
             self.view.update()
             
         self.last_c_az = self.view.opts['azimuth']
@@ -80,10 +94,19 @@ class ArcballCamera:
 
     def zoom(self, delta, mouse_x, mouse_y, width, height, hit_point=None):
         self._sync_targets()
-        scale    = self._effective_scale()
-        
         min_dist = 1e-5
         factor   = 0.80 if delta > 0 else 1.25
+
+        if self.view.is_orthographic:
+            new_dist = max(self.t_dist * factor, min_dist)
+            if hit_point is not None and self.t_dist > 0:
+                # Keep the hit under the cursor; its depth cannot change magnification.
+                fwd = self._view_direction(use_targets=True)
+                offset = hit_point - self.t_center
+                lateral = offset - fwd * QVector3D.dotProduct(offset, fwd)
+                self.t_center += lateral * (1.0 - new_dist / self.t_dist)
+            self.t_dist = new_dist
+            return
 
         if hit_point is not None:
             fwd    = self._view_direction(use_targets=True)
@@ -103,7 +126,7 @@ class ArcballCamera:
                 self.t_dist = max(depth * factor, min_dist)
             return
 
-        fly_thresh = scale * 0.12
+        fly_thresh = self.model_scale * 0.12
         if self.t_dist < fly_thresh and delta > 0:
             view_vec = self._view_direction(use_targets=True)
             step = max(self.t_dist * 0.15, min_dist * 0.5)
@@ -116,7 +139,8 @@ class ArcballCamera:
         self._sync_targets()
         SENSITIVITY = 0.25 
         
-        self.t_el = max(-89.999, min(89.999, self.t_el + dy * SENSITIVITY))
+        limit = 90.0 if self.view.is_orthographic else 89.999
+        self.t_el = max(-limit, min(limit, self.t_el + dy * SENSITIVITY))
         self.t_az -= dx * SENSITIVITY
         
         if hasattr(self.view, 'show_pivot_dot'):
@@ -126,12 +150,10 @@ class ArcballCamera:
         self._sync_targets()
         fov = self.view.opts['fov']
 
-        if fov == 0:
-            visible_h = 2.0 * self.t_dist 
+        if self.view.is_orthographic:
+            scale = 2.0 * self.t_dist / max(width, 1)
         else:
-            visible_h = 2.0 * self.t_dist * math.tan(math.radians(fov) / 2.0)
-
-        scale = visible_h / height                                 
+            scale = 2.0 * view_half_width(self.t_dist, fov) / max(height, 1)
         forward = self._view_direction(use_targets=True)
         
         az_rad = math.radians(self.t_az)

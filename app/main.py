@@ -2,7 +2,7 @@ import sys
 import os
 
 # Update the release version here. Window titles, splash and About dialog share it.
-APP_VERSION = "0.8.20"
+APP_VERSION = "0.8.30"
 APP_TITLE = f"Open//Structures v{APP_VERSION}"
 
 if getattr(sys, 'frozen', False):
@@ -2406,6 +2406,8 @@ class MainWindow(QMainWindow):
             self.graphics_settings['show_grid']            = bool(_grid)
             self.graphics_settings['show_ghost_structure'] = _cv.show_ghost_structure
             self.graphics_settings['show_hinges']          = getattr(_cv, 'show_hinges', True)
+            self.graphics_settings['show_opensees_sections'] = getattr(_cv, 'show_opensees_sections', False)
+            self.graphics_settings['opensees_section_case'] = getattr(_cv, 'opensees_section_case', None)
             QApplication.processEvents()
     
             dlg.stage("Preparing model data...")
@@ -4195,6 +4197,8 @@ class MainWindow(QMainWindow):
         cvs.show_releases        = settings.get('releases', True)
         cvs.show_loads           = settings.get('loads', True)
         cvs.show_hinges          = settings.get('hinges', True)
+        cvs.show_opensees_sections = settings.get('opensees_sections', False)
+        cvs.opensees_section_case = settings.get('opensees_section_case')
         cvs.show_tributary_loads = settings.get('tributary_loads', False)
         cvs.show_tributary_heatmap = settings.get('tributary_heatmap', False)
         cvs.show_tributary_mesh    = settings.get('tributary_mesh', False)
@@ -7413,6 +7417,8 @@ class MainWindow(QMainWindow):
             canvas.show_grid = gs.get('show_grid', True)
             canvas.show_ghost_structure = gs.get('show_ghost_structure', True)
             canvas.show_hinges = gs.get('show_hinges', True)
+            canvas.show_opensees_sections = gs.get('show_opensees_sections', False)
+            canvas.opensees_section_case = gs.get('opensees_section_case')
             canvas.load_type_filter = gs.get('load_type_filter', 'both')
             canvas.visible_load_patterns = list(gs.get('visible_load_patterns', []))
             canvas.show_tributary_loads = gs.get('tributary_loads', False)
@@ -7487,6 +7493,8 @@ class MainWindow(QMainWindow):
                 self.canvas2.show_supports = self.canvas.show_supports
                 self.canvas2.show_loads = self.canvas.show_loads
                 self.canvas2.show_local_axes = self.canvas.show_local_axes
+                self.canvas2.show_opensees_sections = getattr(self.canvas, 'show_opensees_sections', False)
+                self.canvas2.opensees_section_case = getattr(self.canvas, 'opensees_section_case', None)
                 self.canvas2.show_constraints = self.canvas.show_constraints
                 self.canvas2.show_releases = self.canvas.show_releases
                 self.canvas2.load_type_filter = self.canvas.load_type_filter

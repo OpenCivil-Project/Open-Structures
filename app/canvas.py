@@ -4,9 +4,9 @@ import time
 import pyqtgraph.opengl as gl
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtCore import Qt, pyqtSignal, QRect, QTimer
-from PyQt6.QtGui import QPainter, QColor, QPen, QVector3D
+from PyQt6.QtGui import QPainter, QColor, QMatrix4x4, QPen, QVector3D
 from core.units import unit_registry
-from graphic.camera_ctrl import ArcballCamera
+from graphic.camera_ctrl import ArcballCamera, view_half_width
 from post.deflection import get_deflected_shape, get_deflected_points_batch
 from post.animation import AnimationManager
 from graphic.view_cube import ViewCube
@@ -162,6 +162,22 @@ def vec_extruded_metadata(params, show_edges, edge_c, nseg=10):
 
 _GL_PROFILE = __import__('os').environ.get('OS_GL_PROFILE', '0') == '1'                                                    
 
+class _ReleaseDots(gl.GLScatterPlotItem):
+    """Keep the wireframe release diameter in model units in either projection."""
+
+    def paint(self):
+        view = self.view()
+        if not view.is_orthographic:
+            return super().paint()
+        # pyqtgraph's world-size scatter path assumes a perspective lens.
+        size, px_mode = self.size, self.pxMode
+        self.size, self.pxMode = size / view.pixelSize(None), True
+        try:
+            super().paint()
+        finally:
+            self.size, self.pxMode = size, px_mode
+
+
 class MCanvas3D(FrameLoadDisplayMixin, AreaLoadDisplayMixin, gl.GLViewWidget):
     signal_canvas_clicked = pyqtSignal(float, float, float)
     signal_right_clicked = pyqtSignal()
@@ -241,6 +257,14 @@ class MCanvas3D(FrameLoadDisplayMixin, AreaLoadDisplayMixin, gl.GLViewWidget):
         self.load_type_filter = "both"
         self.visible_load_patterns = []
         self.show_local_axes = False
+        self.show_opensees_sections = False
+        self.opensees_section_case = None
+        self.opensees_overlay_frame = None
+        self._opensees_overlay_items = []
+        self._opensees_overlay_plan = None
+        self._opensees_overlay_labels = []
+        self._local_axis_items = []
+        self._local_axis_labels = []
         self.show_slabs = True
         self.show_constraints = True
         self.camera = ArcballCamera(self)
@@ -787,20 +811,43 @@ void main() {
             'span': (dx, dy, dz),
         }
 
+    @property
+    def is_orthographic(self):
+        return self.opts['fov'] == 0
+
+    def projectionMatrix(self, region, viewport):
+        if not self.is_orthographic:
+            return super().projectionMatrix(region, viewport)
+
+        vx, vy, width, height = viewport
+        x, y, rw, rh = region
+        matrix = QMatrix4x4()
+        if min(width, height, rw, rh) <= 0:
+            return matrix
+        # In parallel views, distance is the visible half-width. Use the full
+        # viewport's scale even when rendering a subregion for a pick or export.
+        distance = max(self.opts['distance'], 1e-5)
+        units_per_px = 2.0 * distance / width
+        left = (x - vx - width / 2) * units_per_px
+        bottom = (y - vy - height / 2) * units_per_px
+        # Keep the model inside the depth range even when zoomed into one joint.
+        depth = 2.0 * max(self.camera.model_scale, distance, 1.0)
+        matrix.ortho(left, left + rw * units_per_px, bottom, bottom + rh * units_per_px,
+                     distance - depth, distance + depth)
+        return matrix
+
+    def pixelSize(self, pos):
+        if not self.is_orthographic:
+            return super().pixelSize(pos)
+        size = 2.0 * max(self.opts['distance'], 1e-5) / max(self.width(), 1)
+        if isinstance(pos, np.ndarray):
+            return np.full(pos.shape[:-1], size)
+        return size
+
     @staticmethod
     def _fit_distance(diagonal: float, fov: float) -> float:
-        """
-        Compute the camera distance that fits a bounding sphere exactly inside the viewport.
-        """
-                                                                         
-        if fov == 0:
-                                                                              
-            return diagonal * 0.9 
-            
-        radius = diagonal / 2.0
-        base_dist = (radius / math.tan(math.radians(fov) / 2.0))
-        
-        return base_dist * 1.8
+        """Give the model the same horizontal framing in either projection."""
+        return diagonal * 0.9 / view_half_width(1.0, fov)
     
     def set_standard_view(self, view_name):
                                                                                
@@ -834,21 +881,26 @@ void main() {
         self._view_mode = view_name
         
         if view_name == "ISO":
-            t_az, t_el, t_fov = -135, 35.264, 1
+            t_az, t_el, t_fov = -135, math.degrees(math.asin(1 / math.sqrt(3))), 0
         elif view_name == "3D":
             t_az, t_el, t_fov = -135, 30, 60
         elif view_name == "XY":
-            t_az, t_el, t_fov = -90, 90, 1                                               
+            t_az, t_el, t_fov = -90, 90, 0
         elif view_name == "XZ":
-            t_az, t_el, t_fov = -90, 0, 1                
+            t_az, t_el, t_fov = -90, 0, 0
         elif view_name == "YZ":
-            t_az, t_el, t_fov = 180, 0, 1                
+            t_az, t_el, t_fov = 180, 0, 0
         else:
             t_az, t_el, t_fov = -135, 30, 60
 
         target_dist = self._fit_distance(diagonal, t_fov)
 
-        self.opts['fov'] = t_fov
+        if self.opts['fov'] != t_fov:
+            # Start the preset animation at the current on-screen magnification.
+            half_width = view_half_width(self.opts['distance'], self.opts['fov'])
+            self.opts['distance'] = half_width / view_half_width(1.0, t_fov)
+            self.opts['fov'] = t_fov
+        self._zoom_hit_cache = None
         try:
             self.camera.anim.finished.disconnect()
         except:
@@ -1946,6 +1998,8 @@ void main() {
         self._pending_grid_a_pos, self._pending_grid_a_col = [], []
         self._pending_grid_b_pos, self._pending_grid_b_col = [], []
         self._bubble_split = 0
+        self._local_axis_items = []
+        self._local_axis_labels = []
 
         if hasattr(self, 'load_items'): self.load_items.clear()
 
@@ -2038,6 +2092,9 @@ void main() {
         if self.show_local_axes:
             _p("Generating local coordinate triads...")
             self._draw_local_axes(model)
+
+        if self.active_view_plane is not None:
+            self._draw_frame_plane_sections(model)
 
         _p("Pushing static overlay geometry to GPU...")
         self._upload_static_geometry()
@@ -2230,6 +2287,65 @@ void main() {
         self._rebuild_link_selection_overlay()
         self._rebuild_tendon_selection_overlay()   
         self._rebuild_cable_selection_overlay()             
+        self._rebuild_opensees_section_overlay()
+
+    def _rebuild_opensees_section_overlay(self):
+        """Build display geometry only while the opt-in planned overlay is on."""
+        for item in getattr(self, '_opensees_overlay_items', []):
+            if item in self.items:
+                self.removeItem(item)
+        self._opensees_overlay_items = []
+        self._opensees_overlay_plan = None
+        self._opensees_overlay_labels = []
+        if not getattr(self, 'show_opensees_sections', False) or not self.current_model:
+            return
+        if getattr(self, 'view_deflected', False):
+            self._opensees_overlay_plan = {'messages': [
+                'Switch to undeformed view to inspect planned section locations.'], 'frames': []}
+            return
+        from graphic.opensees_section_plan import build_section_overlay
+        from graphic.opensees_section_overlay import frame_overlay_geometry
+        selected = getattr(self, 'selected_element_ids', [])
+        chosen = getattr(self, 'opensees_overlay_frame', None)
+        if chosen is not None:
+            selected = [chosen]
+        try:
+            plan = build_section_overlay(self.current_model,
+                case_name=getattr(self, 'opensees_section_case', None),
+                selected_frame_ids=selected)
+        except Exception as exc:
+            self._opensees_overlay_plan = {'messages': [f'Planned mesh unavailable: {exc}'], 'frames': []}
+            return
+        visible_frames = []
+        for frame in plan.get('frames', []):
+            eid = frame['element_id']
+            element = (self.current_model.elements.get(eid)
+                       or self.current_model.elements.get(str(eid)))
+            if element is None or self._vo_state('frame', element.id) != 2:
+                continue
+            ni, nj = element.node_i, element.node_j
+            if not (self._is_visible(ni.x, ni.y, ni.z) and self._is_visible(nj.x, nj.y, nj.z)):
+                continue
+            visible_frames.append(frame)
+            layers, labels = frame_overlay_geometry(frame)
+            self._opensees_overlay_labels.extend(labels)
+            for layer in layers:
+                if layer['kind'] == 'fill':
+                    item = gl.GLMeshItem(vertexes=layer['vertices'], faces=layer['faces'],
+                        vertexColors=layer['colors'], smooth=False, drawEdges=False,
+                        computeNormals=False)
+                elif layer['kind'] == 'points':
+                    item = gl.GLScatterPlotItem(pos=layer['positions'], color=layer['color'],
+                                                size=layer['size'], pxMode=True)
+                else:
+                    item = gl.GLLinePlotItem(pos=layer['positions'], color=layer['color'],
+                        width=layer.get('width', 1.3), mode='lines', antialias=True)
+                item.setGLOptions({'glEnable': (GL_BLEND,),
+                    'glBlendFunc': (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA),
+                    'glDisable': (GL_DEPTH_TEST,), 'glDepthMask': (False,)})
+                self.addItem(item)
+                self._opensees_overlay_items.append(item)
+        self._opensees_overlay_plan = dict(plan, frames=visible_frames)
 
     def _rebuild_tendon_selection_overlay(self):
         if not getattr(self, 'selected_tendon_ids', None) or not self.current_model: return
@@ -3058,7 +3174,7 @@ void main() {
                 self.vbo_manager.upload_line_geometry([], [])
 
         if release_dots:
-            dot_item = gl.GLScatterPlotItem(
+            dot_item = _ReleaseDots(
                 pos=np.array(release_dots), size=0.25, color=(0, 1, 0, 1), pxMode=False
             )
             dot_item.setGLOptions('opaque')
@@ -3948,6 +4064,51 @@ void main() {
         return (min(self._get_visibility_state(a.x, a.y, a.z), u),
                 min(self._get_visibility_state(b.x, b.y, b.z), u))
 
+    def _draw_frame_plane_sections(self, model):
+        """Outline members that cross or end at the active plan/elevation cut."""
+        plane = self.active_view_plane
+        axis = plane['axis']
+        index = 'xyz'.index(axis)
+        level = plane['value']
+        tol = 0.005  # same tolerance as _get_visibility_state
+        point_pos, point_colors = [], []
+        for eid, el in model.elements.items():
+            visibility = self._vo_state('frame', eid)
+            if visibility == 0 or (visibility == 1 and not self.show_ghost_structure):
+                continue
+            a, b = getattr(el.node_i, axis), getattr(el.node_j, axis)
+            if (abs(a - level) < tol and abs(b - level) < tol
+                    or level < min(a, b) - tol or level > max(a, b) + tol):
+                continue  # in-plane members are already drawn; off-plane members stay filtered
+
+            start = el.node_i.get_coords() + el.joint_offset_i
+            end = el.node_j.get_coords() + el.joint_offset_j
+            direction = end - start
+            if abs(direction[index]) < 1e-9:
+                continue
+            _, local_y, local_z = self._get_consistent_axes(el)
+            dy, dz = el.get_cardinal_offsets()
+            start = start + dy * local_y + dz * local_z
+            cut = start + (level - start[index]) / direction[index] * direction
+            color = ((*el.section.color[:3], 1.0) if visibility == 2
+                     else (0.6, 0.6, 0.6, 0.4))
+            shape = el.section.get_shape_coords()
+            if not shape:
+                point_pos.append(cut)
+                point_colors.append(color)
+                continue
+            # Intersect each longitudinal edge with the plane, including for sloping frames.
+            outline = start + np.asarray(shape) @ np.stack((local_y, local_z))
+            outline += ((level - outline[:, index]) / direction[index])[:, None] * direction
+            segments = np.stack((outline, np.roll(outline, -1, axis=0)), axis=1)
+            self._push_static_lines(segments.reshape(-1, 3).tolist(), color)
+
+        if point_pos:
+            points = gl.GLScatterPlotItem(pos=np.asarray(point_pos), color=np.asarray(point_colors),
+                                          size=5, pxMode=True, glOptions='translucent')
+            self.addItem(points)
+            self.element_items.append(points)
+
     def _add_vo_ghost_line(self, pts):
         """Faint translucent polyline for a ghosted tendon / cable."""
         item = gl.GLLinePlotItem(pos=np.asarray(pts, dtype=np.float32),
@@ -4295,19 +4456,13 @@ void main() {
         Returns world-units-per-pixel for the current camera state.
         Multiply by a target pixel size to get a zoom-invariant world length.
         """
-        dist = self.opts.get('distance', 40)
-        fov  = self.opts.get('fov', 60)
-        h_px = max(self.height(), 1)
-        if fov and fov > 0:
-            visible_h = 2.0 * dist * math.tan(math.radians(fov) / 2.0)
-        else:
-                                                                                      
-            visible_h = dist * 2.0
-        return visible_h / h_px
+        if self.is_orthographic:
+            return self.pixelSize(None)
+        return 2.0 * view_half_width(self.opts['distance'], self.opts['fov']) / max(self.height(), 1)
 
     def _rebuild_axis_items(self):
         """Remove any previously added GL axis items. Axes are now drawn as a
-        2D painter overlay in paintEvent so they always render on top."""
+        2D painter overlay so they always render on top."""
         for item in self._axis_items:
             try:
                 self.removeItem(item)
@@ -4315,68 +4470,160 @@ void main() {
                 pass
         self._axis_items.clear()
 
-    def _draw_axis_overlay(self, painter, mvp, w, h):
-        """
-        Draw X/Y/Z axis lines as a 2D QPainter overlay so they are always
-        visible on top of the mesh.  Projects the world-space origin and each
-        unit axis point through the current MVP, then draws fixed-length 60 px
-        lines in screen space — zoom-invariant and never occluded.
-        """
-        if not self.current_model:
+    def _draw_axis_overlay(self, painter, width, bottom):
+        """Draw the world axes in the bottom-left corner of the available canvas."""
+        from PyQt6.QtCore import QPointF, QRectF
+        from PyQt6.QtGui import QFont, QFontMetricsF, QPolygonF
+
+        font = QFont("Consolas", 12, QFont.Weight.Bold)
+        label_size = QFontMetricsF(font, painter.device()).height()
+        padding = label_size + 12
+        radius = min(56.0, min(width, bottom) / 2 - padding)
+        if radius < 6:
             return
+        inset = radius + padding
+        origin = QPointF(inset, bottom - inset)
 
-        origin_s = self._project_to_screen(0, 0, 0, mvp, w, h)
-        if not origin_s:
-            return
-        ox, oy = origin_s
-
-        AXIS_PX  = 80                                          
-        LABEL_PAD = 6
-        HEAD_LEN = 10                                                                 
-        HEAD_W   = 5                                                                  
-
-        from PyQt6.QtGui import QFont, QColor, QPen, QPolygonF, QBrush
-        from PyQt6.QtCore import QPointF
-        ax_font = QFont("Consolas", 12, QFont.Weight.Bold)
-
-        axes = [
-            ((1, 0, 0), QColor(255,  50,  50), "X"),
-            ((0, 1, 0), QColor( 50, 200,  50), "Y"),
-            ((0, 0, 1), QColor( 50,  50, 255), "Z"),
-        ]
-
-        for (ax, ay, az), color, label in axes:
-            tip_s = self._project_to_screen(ax, ay, az, mvp, w, h)
-            if not tip_s:
-                continue
-            dx = tip_s[0] - ox
-            dy = tip_s[1] - oy
-            length = math.sqrt(dx * dx + dy * dy)
-            if length < 1e-6:
-                continue
-
-            ux, uy = dx / length, dy / length
-            ex = ox + ux * AXIS_PX
-            ey = oy + uy * AXIS_PX
-
+        # The first three view-matrix columns are the rotated world axes.
+        # Camera translation lives in the fourth column and cannot move the marker.
+        view = self.viewMatrix()
+        axes = (
+            (view.column(0), QColor(255, 50, 50), "X"),
+            (view.column(1), QColor(50, 200, 50), "Y"),
+            (view.column(2), QColor(50, 50, 255), "Z"),
+        )
+        painter.save()
+        painter.setFont(font)
+        for direction, color, label in sorted(axes, key=lambda axis: axis[0].z()):
+            offset = QPointF(direction.x(), -direction.y()) * radius
+            length = math.hypot(offset.x(), offset.y())
             painter.setPen(QPen(color, 2))
-            painter.drawLine(int(ox), int(oy), int(ex), int(ey))
+            if length < 3:
+                # An end-on axis is a dot toward the viewer and a ring away.
+                painter.setBrush(color if direction.z() > 0 else Qt.BrushStyle.NoBrush)
+                painter.drawEllipse(origin, 3.0, 3.0)
+                label_at = origin + QPointF(label_size / 2, -label_size / 2)
+            else:
+                tip = origin + offset
+                unit = offset / length
+                head = min(10.0, length / 2)
+                base = tip - unit * head
+                side = QPointF(-unit.y(), unit.x()) * (head / 2)
+                painter.drawLine(origin, tip)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(color)
+                painter.drawPolygon(QPolygonF([tip, base + side, base - side]))
+                label_at = tip + unit * (label_size / 2 + 2)
 
-            perp_x, perp_y = -uy, ux
-            base_x = ex - ux * HEAD_LEN
-            base_y = ey - uy * HEAD_LEN
-            head_tip   = QPointF(ex, ey)
-            head_side1 = QPointF(base_x + perp_x * HEAD_W, base_y + perp_y * HEAD_W)
-            head_side2 = QPointF(base_x - perp_x * HEAD_W, base_y - perp_y * HEAD_W)
-
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QBrush(color))
-            painter.drawPolygon(QPolygonF([head_tip, head_side1, head_side2]))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-
-            painter.setFont(ax_font)
+            label_rect = QRectF(0, 0, label_size, label_size)
+            label_rect.moveCenter(label_at)
             painter.setPen(color)
-            painter.drawText(int(ex) + LABEL_PAD, int(ey) + LABEL_PAD, label)
+            painter.drawText(label_rect, Qt.AlignmentFlag.AlignCenter, label)
+        painter.restore()
+
+    def _frame_display_legend_rows(self):
+        """Keep normal mesh inspection to a small set of names and color keys."""
+        from graphic.opensees_section_overlay import OVERLAY_COLORS
+        rows = []
+        plan = getattr(self, '_opensees_overlay_plan', None) or {}
+
+        def direction(vector):
+            vector = np.asarray(vector, dtype=float)
+            aligned = np.flatnonzero(np.abs(vector) > 1e-8)
+            if len(aligned) == 1 and abs(abs(vector[aligned[0]]) - 1.) < 1e-8:
+                index = aligned[0]
+                return ('+' if vector[index] > 0 else '-') + 'XYZ'[index]
+            return ', '.join(f'{value:+.2f}{axis}' for axis, value in zip('XYZ', vector)
+                             if abs(value) > 1e-8)
+
+        if getattr(self, 'show_opensees_sections', False):
+            frames = plan.get('frames', [])
+            detail = next((frame for frame in frames if frame.get('detailed')), None)
+            if detail is not None:
+                mesh = (detail.get('preview') or {}).get('fiber_mesh') or {}
+                count = detail.get('fiber_count', mesh.get('fiber_count', 0))
+                rows.append([(f"Frame {detail['element_id']} / {detail['section_name']}", None)])
+                rows.append([(f"{count} fibers / section  |  {len(detail.get('stations', []))} stations", None)])
+                for name, key, color in (
+                    ('Depth', 'depth_vector', 'depth'),
+                    ('Strips', 'strip_vector', 'strip'),
+                    ('Control', 'control_vector', 'control'),
+                ):
+                    if detail.get(key) is not None:
+                        rows.append([(f'{name}: {direction(detail[key])}', OVERLAY_COLORS[color])])
+            elif frames:
+                rows.append([('Select a frame to inspect its mesh', None)])
+            else:
+                rows.append([('OpenSees section preview', None)])
+                for message in plan.get('messages', [])[:1]:
+                    rows.append([(message, None)])
+            if frames:
+                rows.append([(name, OVERLAY_COLORS[key]) for name, key in (
+                    ('Core', 'core'), ('Cover', 'cover'), ('Rebar', 'rebar'))])
+                keys = [('Stations', OVERLAY_COLORS['stations'])]
+                if any(frame.get('hinge_regions') for frame in frames):
+                    keys.append(('Lp', OVERLAY_COLORS['regions']))
+                rows.append(keys)
+        if getattr(self, 'show_local_axes', False):
+            if not rows:
+                rows.append([('Local axes', None)])
+            rows.append([('Local 1', (1., 0., 0., 1.)),
+                         ('2', (0., .72, 0., 1.)), ('3', (0., .20, 1., 1.))])
+        return rows
+
+    def _draw_frame_display_overlay(self, painter, mvp, w, h):
+        """Short direction labels and a compact color key for optional overlays."""
+        from PyQt6.QtGui import QFont, QFontMetrics
+        show_axes = bool(getattr(self, 'show_local_axes', False))
+        show_sections = bool(getattr(self, 'show_opensees_sections', False))
+        if not show_axes and not show_sections:
+            return
+        font = QFont('Segoe UI', 9)
+        painter.setFont(font)
+        label_sources = []
+        if show_axes:
+            label_sources.extend(getattr(self, '_local_axis_labels', []))
+        if show_sections:
+            label_sources.extend(getattr(self, '_opensees_overlay_labels', []))
+        for label in label_sources:
+            screen = self._project_to_screen(*label['position'], mvp, w, h)
+            if screen and 0 <= screen[0] < w and 0 <= screen[1] < h:
+                color = QColor.fromRgbF(*label['color'])
+                painter.setPen(QPen(QColor(255, 255, 255, 220), 3))
+                painter.drawText(int(screen[0]) + 5, int(screen[1]) - 5, label['text'])
+                painter.setPen(color)
+                painter.drawText(int(screen[0]) + 5, int(screen[1]) - 5, label['text'])
+        rows = self._frame_display_legend_rows()
+        if not rows or w < 260 or h < 200:
+            return
+        metrics = QFontMetrics(font)
+        width = min(305, max(220, w // 3))
+        x, y = w - width - 12, min(132, h // 4)
+        row_height = metrics.height() + 6
+        shown_rows = rows[:max(1, (h - y - 30) // row_height)]
+        total = len(shown_rows) * row_height + 16
+        painter.save()
+        painter.setPen(QPen(QColor(125, 135, 145, 160), 1))
+        painter.setBrush(QColor(250, 252, 255, 235))
+        painter.drawRoundedRect(QRect(x, y, width, total), 7, 7)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        row_y = y + 8
+        for row in shown_rows:
+            row_x = x + 11
+            for index, (text, color) in enumerate(row):
+                if color is not None:
+                    painter.setPen(QPen(QColor.fromRgbF(*color), 3))
+                    painter.drawLine(row_x, row_y + metrics.height() // 2,
+                                     row_x + 10, row_y + metrics.height() // 2)
+                    row_x += 15
+                available = max(0, (x + width - 10 - row_x) // (len(row) - index))
+                text = metrics.elidedText(text, Qt.TextElideMode.ElideRight, available)
+                painter.setPen(QColor(30, 40, 55))
+                painter.drawText(QRect(row_x, row_y, available, row_height),
+                                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, text)
+                row_x += metrics.horizontalAdvance(text) + 14
+            row_y += row_height
+        painter.restore()
 
     def _generate_circle_pts(self, center, radius, axis='z', segments=32):
         """Generates paired points for a perfect circle using GL_LINES."""
@@ -4721,7 +4968,7 @@ void main() {
         m_view = self.viewMatrix()
         m_proj = self.projectionMatrix(region=full_area, viewport=full_area)
 
-        _snap_key = (m_view.data(), view_w, view_h)
+        _snap_key = (m_view.data(), m_proj.data(), view_w, view_h)
         if getattr(self, '_snap_cache_key', None) != _snap_key:
             mvp = m_proj * m_view
             self._snap_mvp_matrix = np.array(mvp.data(), dtype=np.float32).reshape(4, 4).T
@@ -4759,8 +5006,8 @@ void main() {
 
         if best_point:
             bx, by, bz = best_point
-            cam_pos = inv_view[:3, 3]
-            dir_vec = np.array([cam_pos[0]-bx, cam_pos[1]-by, cam_pos[2]-bz])
+            # Parallel sightlines all face the same way, including off-center snaps.
+            dir_vec = inv_view[:3, 2] if self.is_orthographic else inv_view[:3, 3] - best_point
             dist_cam = np.linalg.norm(dir_vec)
             
             if dist_cam > 0:
@@ -6062,16 +6309,6 @@ void main() {
 
             painter.drawImage(int(hx), int(hy), img)
             
-        if self.current_model:
-            w = self.width()
-            h = self.height()
-            full_area = (0, 0, w, h)
-            mvp = np.array(
-                (self.projectionMatrix(region=full_area, viewport=full_area) *
-                 self.viewMatrix()).data()
-            ).reshape(4, 4).T
-            self._draw_axis_overlay(painter, mvp, w, h)
-
         self.crosshair.draw(painter)
 
         painter.end()
@@ -7454,65 +7691,44 @@ void main() {
         self.trib_scatter.setData(pos=all_pts, color=grid_colors, size=2, pxMode=True)
 
     def _draw_local_axes(self, model):
-        """Draws RGB arrows with heads at the center of each element representing local axes."""
-        if not model.elements: return
-        
-        lines = []
-        colors = []
-        
-        L = 0.6                          
-        H = 0.15                        
-        W = 0.06                       
-        
+        """Draw legible frame triads using the existing canvas axis convention."""
+        from graphic.opensees_section_overlay import arrow_segments
+        self._local_axis_items = []
+        self._local_axis_labels = []
+        lines, colors = [], []
         for el in model.elements.values():
             n1, n2 = el.node_i, el.node_j
-            
-            if self._vo_state('frame', el.id) != 2 or not (self._is_visible(n1.x, n1.y, n1.z) and self._is_visible(n2.x, n2.y, n2.z)):
+            if self._vo_state('frame', el.id) != 2 or not (
+                    self._is_visible(n1.x, n1.y, n1.z) and self._is_visible(n2.x, n2.y, n2.z)):
                 continue
-
-            p1 = np.array([n1.x, n1.y, n1.z])
-            p2 = np.array([n2.x, n2.y, n2.z])
+            p1, p2 = np.array([n1.x, n1.y, n1.z]), np.array([n2.x, n2.y, n2.z])
             mid = (p1 + p2) / 2.0
-            
-            v1, v2, v3 = self._get_consistent_axes(el)
-            
-            v2_draw = v3
-            v3_draw = -v2
-                                          
-            def add_arrow(direction, color):
-                tip = mid + direction * L
-                
-                lines.append(mid)
-                lines.append(tip)
-                colors.append(color)
-                colors.append(color)
-                
-                if abs(direction[2]) > 0.9: perp = np.array([1.0, 0.0, 0.0])
-                elif abs(direction[1]) > 0.9: perp = np.array([1.0, 0.0, 0.0])
-                else: perp = np.array([0.0, 0.0, 1.0])
-                
-                side = np.cross(direction, perp)
-                side_n = np.linalg.norm(side)
-                if side_n > 1e-9:
-                    side = (side / side_n) * W
-                
-                base = tip - (direction * H)
-                
-                lines.append(tip); lines.append(base + side)
-                colors.append(color); colors.append(color)
-                
-                lines.append(tip); lines.append(base - side)
-                colors.append(color); colors.append(color)
-
-            add_arrow(v1, (1.0, 0.0, 0.0, 1.0))
-                                              
-            add_arrow(v2_draw, (0.0, 1.0, 0.0, 1.0))
-                                             
-            add_arrow(v3_draw, (0.0, 0.0, 1.0, 1.0)) 
-            
+            v1, v2, v3 = (np.asarray(v, dtype=float) for v in self._get_consistent_axes(el))
+            # Preserve the established local-axis arrows exactly.
+            v2_draw, v3_draw = v3, -v2
+            length = .6
+            try:
+                outline = np.asarray(el.section.get_shape_coords(), dtype=float)
+                length = max(length, float(np.abs(outline).max()) * 1.4)
+            except (AttributeError, TypeError, ValueError):
+                pass
+            for label, direction, color in (
+                ('1', v1, (1., 0., 0., 1.)),
+                ('2', v2_draw, (0., .72, 0., 1.)),
+                ('3', v3_draw, (0., .20, 1., 1.)),
+            ):
+                arrow = arrow_segments(mid, direction, length)
+                lines.extend(arrow)
+                colors.extend([color] * len(arrow))
+                self._local_axis_labels.append({'position': arrow[1], 'text': label, 'color': color})
         if lines:
-            self._pending_static_line_pos.extend(lines)
-            self._pending_static_line_colors.extend(colors)
+            item = gl.GLLinePlotItem(pos=np.asarray(lines), color=np.asarray(colors),
+                                    width=2.2, mode='lines', antialias=True)
+            item.setGLOptions({'glEnable': (GL_BLEND,),
+                'glBlendFunc': (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA),
+                'glDisable': (GL_DEPTH_TEST,), 'glDepthMask': (False,)})
+            self.addItem(item)
+            self._local_axis_items.append(item)
             
     def _draw_constraints(self, model):
         """
@@ -8199,7 +8415,9 @@ void main() {
                 pass
         _mark('pre')
 
-        top_items = getattr(self, '_sel_overlay_items', []) + [
+        top_items = (getattr(self, '_sel_overlay_items', [])
+                     + getattr(self, '_opensees_overlay_items', [])
+                     + getattr(self, '_local_axis_items', [])) + [
             self.preview_line, self._beam_col_prev_line, 
             self._brace_prev_x1, self._brace_prev_x2, 
             self._brace_prev_border, self.snap_ring, self.snap_dot,
@@ -8404,6 +8622,11 @@ void main() {
                 except Exception:
                     pass
 
+        # On-top diagnostic items must not leak depth-write state into the
+        # next frame's depth clear or the postprocessing pass.
+        glEnable(GL_DEPTH_TEST)
+        glDepthMask(GL_TRUE)
+        glDepthFunc(GL_LESS)
         _mark('overlay_items')
         if _fxaa_on:
             self._fxaa_end()
@@ -8419,12 +8642,27 @@ void main() {
         except Exception as e:
             print(f"ViewCube Error: {e}")
 
+        axis_bottom = self.height()
         try:
             accel = getattr(self, 'ltha_accel', None)
             if accel is not None and len(accel) > 0:
-                self._draw_accel_overlay(accel)
+                axis_bottom = self._draw_accel_overlay(accel)
         except Exception as e:
             print(f"Accel overlay error: {e}")
+
+        # Paint the overlays into the framebuffer so they also appear in captures.
+        if self.current_model:
+            painter = QPainter(self)
+            try:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                self._draw_axis_overlay(painter, self.width(), axis_bottom)
+                if self.show_local_axes or self.show_opensees_sections:
+                    viewport = (0, 0, self.width(), self.height())
+                    mvp = np.array((self.projectionMatrix(region=viewport, viewport=viewport)
+                                    * self.viewMatrix()).data()).reshape(4, 4).T
+                    self._draw_frame_display_overlay(painter, mvp, self.width(), self.height())
+            finally:
+                painter.end()
 
         if _GL_PROFILE:
             _mark('viewcube+accel')
@@ -8441,7 +8679,7 @@ void main() {
 
     def _draw_accel_overlay(self, accel_dict):
         """
-        Draws up to 3 accelerogram waveforms stacked vertically at the bottom.
+        Draws up to 3 accelerogram waveforms at the bottom and returns the panel's top edge.
         accel_dict: dict {"X": np.array, "Y": np.array, "Z": np.array}
 
         OPTIMISED: The static waveform (background, labels, zero-lines, highlight band)
@@ -8458,7 +8696,7 @@ void main() {
         from PyQt6.QtCore import Qt, QRect, QPointF, QRectF
 
         if not accel_dict:
-            return
+            return self.height()
 
         directions = list(accel_dict.keys())[:3]
         n_rows     = len(directions)
@@ -8609,6 +8847,7 @@ void main() {
         )
 
         painter.end()
+        return panel_y
 
     def _invalidate_accel_pixmap(self):
         """

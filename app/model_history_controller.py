@@ -16,6 +16,7 @@ _VIEW_KEYS = (
     "view_extruded", "show_slabs", "show_joints", "show_supports", "show_loads",
     "show_local_axes", "show_constraints", "show_releases", "load_type_filter",
     "visible_load_patterns", "show_grid", "show_ghost_structure", "show_hinges",
+    "show_opensees_sections", "opensees_section_case",
     "tributary_loads", "tributary_heatmap", "tributary_mesh",
 )
 _APP_KEYS = (

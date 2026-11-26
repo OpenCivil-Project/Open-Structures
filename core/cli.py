@@ -768,7 +768,7 @@ class CLIDispatcher:
 
 def start_terminal():
     print("="*65)
-    print(" OpenCivil v0.7 Terminal")
+    print(" OpenCivil v0.8.30 Terminal")
     print(" Type 'help' to see commands or 'exit' to quit.")
     print("="*65)
 
@@ -804,7 +804,7 @@ def start_terminal():
         elif result == "clear":
             os.system('cls' if os.name == 'nt' else 'clear')
             print("="*65)
-            print(" OpenCivil v0.7 Terminal - Screen Cleared")
+            print(" OpenCivil v0.8.30 Terminal - Screen Cleared")
             print("="*65)
         elif result and result.startswith("solve:"):
             from core.api.engine import solve_model

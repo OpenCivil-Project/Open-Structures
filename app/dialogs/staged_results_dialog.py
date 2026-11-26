@@ -100,15 +100,20 @@ def _inspection_canvas(parent):
             rotation.rotate(self.camera.t_el - 90, 1, 0, 0)
             rotation.rotate(self.camera.t_az + 90, 0, 0, -1)
             rotation.translate(-center.x(), -center.y(), -center.z())
-            horizontal = math.tan(math.radians(self.opts["fov"]) / 2)
+            parallel = self.is_orthographic
+            horizontal = 1.0 if parallel else math.tan(math.radians(self.opts["fov"]) / 2)
             vertical = horizontal * max(1, self.height()) / max(1, self.width())
+            if parallel:
+                # Include amplified displacements in the orthographic depth range.
+                self.camera.set_model_scale(math.dist(lo, hi))
             distance = .1
             for x in (lo[0], hi[0]):
                 for y in (lo[1], hi[1]):
                     for z in (lo[2], hi[2]):
                         point = rotation.map(QVector3D(x, y, z))
-                        distance = max(distance, point.z() + 1.15 * abs(point.x()) / horizontal,
-                                       point.z() + 1.15 * abs(point.y()) / vertical)
+                        depth = 0.0 if parallel else point.z()
+                        distance = max(distance, depth + 1.15 * abs(point.x()) / horizontal,
+                                       depth + 1.15 * abs(point.y()) / vertical)
             self.camera.animate_to(center, distance, self.camera.t_az, self.camera.t_el)
 
         def mousePressEvent(self, event):

@@ -3,7 +3,7 @@
 ; The migration tool, .env files and Firebase Admin keys are never distributed.
 
 #define MyAppName "Open//Structures"
-#define MyAppVersion "0.8.20"
+#define MyAppVersion "0.8.30"
 #define MyAppPublisher "Open//Structures"
 #define MyAppExeName "OpenStructures.exe"
 ; Preserve the existing installed application identity for upgrades.
@@ -19,7 +19,7 @@ AppPublisherURL=https://github.com/ShaikhAhmedAzad/OpenCivil
 AppSupportURL=https://github.com/ShaikhAhmedAzad/OpenCivil/issues
 AppUpdatesURL=https://github.com/ShaikhAhmedAzad/OpenCivil/releases
 VersionInfoDescription=OpenStructures structural analysis
-VersionInfoVersion=0.8.20.0
+VersionInfoVersion={#MyAppVersion}.0
 PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\OpenStructures
 UsePreviousAppDir=yes

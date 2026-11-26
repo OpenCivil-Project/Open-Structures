@@ -2,7 +2,7 @@
     "status": "SUCCESS",
     "info": {
         "version": "0.32 Absolute",
-        "time_elapsed": "1.6779 sec",
+        "time_elapsed": "0.7609 sec",
         "dofs": 600,
         "case_name": "EQY"
     },

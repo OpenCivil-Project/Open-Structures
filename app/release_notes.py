@@ -80,7 +80,15 @@ NOTICES = [
 ]
 
 RELEASE_NOTES = [
-
+    {
+        "version": "v0.8.30",
+        "date": "November 26, 2026",
+        "items": [
+            ("new", "The global X, Y, and Z arrows now stay in the bottom-left corner and rotate with the camera."),
+            ("fix", "ISO, XY, XZ, and YZ now use orthographic projection. Parallel edges stay parallel, including when looking straight down or from the side."),
+            ("fix", "Isolated plans and elevations now show the sections of frame members that meet or cross the selected grid plane."),
+        ],
+    },
     {
         "version": "v0.8.10",
         "date": "October 29, 2026",

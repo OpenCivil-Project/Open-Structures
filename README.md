@@ -6,7 +6,7 @@ Open//Structures bridges the gap between simplified 2D textbook problems and com
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows-blue.svg)](https://github.com/Open//Structures-Project/Open//Structures/releases)
-[![Version](https://img.shields.io/badge/version-v0.655%20Pre--Alpha-orange.svg)](https://github.com/Open//Structures-Project/Open//Structures/releases/latest)
+[![Version](https://img.shields.io/badge/version-v0.8.30%20Pre--Alpha-orange.svg)](https://github.com/ShaikhAhmedAzad/OpenCivil/releases/latest)
 
 ![Open//Structures Main Interface](images/hero-main.png)
 
@@ -406,7 +406,7 @@ A: Use the Matrix Spy tool to export stiffness matrices and compare with hand ca
 If you use Open//Structures in academic work, please cite:
 
 ```
-Azad, S. A. (2025). Open//Structures: A Transparent 3D Structural Analysis Engine 
-for Learning Finite Element Methods (Version 0.655) [Computer software]. 
-https://github.com/Open//Structures-Project/Open//Structures
+Azad, S. A. (2026). Open//Structures: A Transparent 3D Structural Analysis Engine
+for Learning Finite Element Methods (Version 0.8.30) [Computer software].
+https://github.com/ShaikhAhmedAzad/OpenCivil
 ```
