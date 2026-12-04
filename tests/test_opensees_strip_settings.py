@@ -125,7 +125,8 @@ class StripSettingsTests(unittest.TestCase):
         self.addCleanup(dialog.close)
         with patch.object(model, "save_to_file", side_effect=AssertionError("Preview saved the model")):
             text = dialog._planned_opensees_mesh_text()
-        self.assertIn("Frame 5 / Column", text)
+        self.assertNotIn("Frame 5", text)
+        self.assertIn("Column (1 member)", text)
         self.assertIn("43 concrete fibers (217 in default grid), 51 total", text)
         self.assertIn("OpenSees ny x nz", text)
         self.assertIn("Bending depth: local3", text)

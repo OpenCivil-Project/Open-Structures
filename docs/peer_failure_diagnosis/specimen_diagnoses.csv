@@ -1,0 +1,171 @@
+﻿specimen_id,name,campaign_status,subgroup,curve_pct,energy_pct,total_loop_area_bias_pct,cycles_scored,scored_displacement_travel_pct,trials_with_usable_scores,trials_meeting_both_limits,saved_trial_rows,analyses_attempted,reported_missing_fu_fallback,incomplete_trial_reasons,recorded_reason
+1,"Gill et al. 1979, No. 1 (Rectangular)",accepted,Meets both limits,9.8454,6.3054,6.3054,7,78.3064,52,21,69,69,False,,
+2,"Gill et al. 1979, No. 2 (Rectangular)",accepted,Meets both limits,6.9309,7.9655,7.8843,7,89.4926,47,14,60,60,False,,
+3,"Gill et al. 1979, No. 3 (Rectangular)",accepted,Meets both limits,5.2758,4.7182,-3.0537,7,82.1656,42,28,59,59,False,,
+4,"Gill et al. 1979, No. 4 (Rectangular)",accepted,Meets both limits,9.8256,3.0937,0.1113,7,82.0071,36,18,70,70,False,,
+5,"Ang et al. 1981, No. 3 (Rectangular)",accepted,Meets both limits,5.4758,3.0799,-2.2362,10,85.8153,25,20,47,29,False,,
+6,"Ang et al. 1981, No. 4 (Rectangular)",accepted,Meets both limits,7.2576,7.1278,-5.36,8,83.5738,21,17,45,27,False,,
+7,"Soesianawati et al. 1986, No. 1 (Rectangular)",accepted,Meets both limits,9.641,4.6955,-2.5225,10,87.0072,43,36,70,70,False,,
+8,"Soesianawati et al. 1986, No. 2 (Rectangular)",accepted,Meets both limits,9.0874,9.0411,-6.2089,10,94.0382,45,11,69,69,False,,
+9,"Soesianawati et al. 1986, No. 3 (Rectangular)",accepted,Meets both limits,8.1253,5.2795,-3.324,7,81.7776,33,20,57,57,False,,
+10,"Soesianawati et al. 1986, No. 4 (Rectangular)",accepted,Meets both limits,10.1366,7.8905,6.6424,10,93.5787,45,22,72,72,False,,
+11,"Zahn et al. 1986, No. 7 (Rectangular)",accepted,Meets both limits,9.7436,8.4684,2.0771,7,75.1143,24,20,48,30,False,,
+12,"Zahn et al. 1986, No. 8 (Rectangular)",accepted,Meets both limits,13.1516,3.8294,-1.5053,6,92.3619,21,4,44,26,False,,
+13,"Watson and Park 1989, No. 5 (Rectangular)",accepted,Meets both limits,9.3056,11.2075,-10.7293,10,88.6303,33,1,71,71,False,,
+14,"Watson and Park 1989, No. 6 (Rectangular)",accepted,Meets both limits,11.9216,8.4316,-8.2246,7,83.5043,37,8,69,69,False,,
+15,"Watson and Park 1989, No. 7 (Rectangular)",rejected,Both errors over 15%,18.9726,17.1777,-17.1777,5,75.8523,33,0,67,67,False,,
+16,"Watson and Park 1989, No. 8 (Rectangular)",accepted,Meets both limits,14.0842,11.2275,-7.7632,6,96.3991,37,13,57,57,False,,
+17,"Watson and Park 1989, No. 9 (Rectangular)",accepted,Meets both limits,14.329,6.3064,-5.4197,10,86.4415,31,7,57,57,False,,
+18,"Tanaka and Park 1990, No. 1 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+19,"Tanaka and Park 1990, No. 2 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+20,"Tanaka and Park 1990, No. 3 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement UJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+21,"Tanaka and Park 1990, No. 4 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+22,"Tanaka and Park 1990, No. 5 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+23,"Tanaka and Park 1990, No. 6 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RU lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+24,"Tanaka and Park 1990, No. 7 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+25,"Tanaka and Park 1990, No. 8 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RU lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+26,"Park and Paulay 1990, No. 9 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RIJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+27,"Arakawa et al. 1982, No. 102 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement I lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+30,"Ohno and Nishioka 1984, L1 (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+31,"Ohno and Nishioka 1984, L2 (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+32,"Ohno and Nishioka 1984, L3 (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+43,"Zhou et al. 1987, No. 214-08 (Rectangular)",rejected,Both errors over 15%,32.5169,19.7265,6.1102,7,92.147,30,0,66,66,False,,
+48,"Kanda et al. 1988, 85STC-1 (Rectangular)",accepted,Meets both limits,10.2976,8.7555,8.1262,23,96.1621,47,36,67,67,False,,
+49,"Kanda et al. 1988, 85STC-2 (Rectangular)",accepted,Meets both limits,9.8301,9.2627,8.5541,23,95.9489,48,37,69,69,False,,
+50,"Kanda et al. 1988, 85STC-3 (Rectangular)",accepted,Meets both limits,10.2976,8.7555,8.1262,23,96.1621,47,36,67,67,False,,
+51,"Kanda et al. 1988, 85PDC-1 (Rectangular)",rejected,Both errors over 15%,17.9243,24.7055,16.0618,26,100.0,51,0,60,60,False,,
+52,"Kanda et al. 1988, 85PDC-2 (Rectangular)",rejected,Energy error over 15% only,11.5684,18.5496,9.4678,29,99.8939,49,0,68,68,False,,
+53,"Kanda et al. 1988, 85PDC-3 (Rectangular)",rejected,Energy error over 15% only,9.6006,21.1824,11.5676,26,99.4407,51,0,63,63,False,,
+56,"Muguruma et al. 1989, AL-1 (Rectangular)",rejected,No complete scorable history,,,,,,0,0,34,10,True,"{""300-second limit"": 6, ""Failed before solve"": 24, ""No metrics, exit 3221226505"": 1, ""Solver stop -99"": 3}",
+57,"Muguruma et al. 1989, AH-1 (Rectangular)",rejected,No complete scorable history,,,,,,0,0,34,10,True,"{""300-second limit"": 7, ""Failed before solve"": 24, ""No metrics, exit 3221226505"": 1, ""Solver stop -99"": 2}",
+58,"Muguruma et al. 1989, AL-2 (Rectangular)",rejected,No complete scorable history,,,,,,0,0,34,10,True,"{""300-second limit"": 6, ""Failed before solve"": 24, ""No metrics, exit 3221226505"": 1, ""Solver stop -99"": 3}",
+59,"Mugumura et al. 1989, AH-2 (Rectangular)",rejected,No complete scorable history,,,,,,0,0,34,10,True,"{""300-second limit"": 7, ""Failed before solve"": 24, ""No metrics, exit 3221226505"": 1, ""Solver stop -99"": 2}",
+60,"Muguruma et al. 1989, BL-1 (Rectangular)",rejected,No complete scorable history,,,,,,0,0,34,10,True,"{""300-second limit"": 6, ""Failed before solve"": 24, ""No metrics, exit 3221226505"": 1, ""Solver stop -99"": 3}",
+61,"Muguruma et al. 1989, BH-1 (Rectangular)",rejected,No complete scorable history,,,,,,0,0,34,10,True,"{""300-second limit"": 7, ""Failed before solve"": 24, ""No metrics, exit 3221226505"": 1, ""Solver stop -99"": 2}",
+62,"Muguruma et al. 1989, BL-2 (Rectangular)",rejected,No complete scorable history,,,,,,0,0,34,10,True,"{""300-second limit"": 1, ""Failed before solve"": 24, ""No metrics, exit 3221226505"": 1, ""Solver stop -99"": 8}",
+63,"Muguruma et al. 1989, BH-2 (Rectangular)",rejected,No complete scorable history,,,,,,0,0,34,10,True,"{""300-second limit"": 7, ""Failed before solve"": 24, ""No metrics, exit 3221226505"": 1, ""Solver stop -2"": 1, ""Solver stop -99"": 1}",
+66,"Sakai et al. 1990, B1 (Rectangular)",rejected,Both errors over 15%,37.7212,20.8509,-19.1267,6,87.2869,5,0,37,19,False,,
+67,"Sakai et al. 1990, B2 (Rectangular)",rejected,Both errors over 15%,48.5697,33.9421,-31.4527,7,76.8516,7,0,44,26,False,,
+68,"Sakai et al. 1990, B3 (Rectangular)",rejected,Both errors over 15%,39.7809,22.4672,-18.6962,6,74.0805,6,0,37,19,False,,
+69,"Sakai et al. 1990, B4 (Rectangular)",rejected,Curve error over 15% only,35.3042,11.3795,-2.5578,9,95.7474,7,0,44,26,False,,
+70,"Sakai et al. 1990, B5 (Rectangular)",accepted,Meets both limits,12.9307,13.3568,13.3568,3,60.136,38,5,72,72,False,,
+71,"Sakai et al. 1990, B6 (Rectangular)",rejected,Both errors over 15%,51.1611,40.9571,-29.4783,3,59.4855,18,0,57,57,False,,
+72,"Sakai et al. 1990, B7 (Rectangular)",rejected,Curve error over 15% only,16.3778,7.612,-2.9576,4,76.7357,29,0,67,67,False,,
+88,"Atalay and Penzien 1975, No. 1S1 (Rectangular)",accepted,Meets both limits,8.4445,10.8353,-3.9385,18,99.5729,59,24,73,73,False,,
+89,"Atalay and Penzien 1975, No. 2S1 (Rectangular)",accepted,Meets both limits,9.9814,11.7208,8.952,21,100.0,49,12,57,57,False,,
+90,"Atalay and Penzien 1975, No. 3S1 (Rectangular)",accepted,Meets both limits,8.9584,8.2889,4.3329,20,99.9918,56,21,67,67,False,,
+91,"Atalay and Penzien 1975, No. 4S1 (Rectangular)",accepted,Meets both limits,13.6132,13.5277,-3.3873,14,87.9533,58,20,65,65,False,,
+92,"Atalay and Penzien 1975, No. 5S1 (Rectangular)",accepted,Meets both limits,6.7009,7.8717,3.5055,19,91.5614,57,26,70,70,False,,
+93,"Atalay and Penzien 1975, No. 6S1 (Rectangular)",accepted,Meets both limits,10.5482,13.4851,-2.6504,20,99.9938,52,27,64,64,False,,
+94,"Atalay and Penzien 1975, No. 9 (Rectangular)",rejected,Energy error over 15% only,11.9028,15.6486,-2.5363,20,99.976,57,0,67,67,False,,
+95,"Atalay and Penzien 1975, No. 10 (Rectangular)",rejected,Energy error over 15% only,11.7753,16.354,-7.3228,19,99.9576,55,0,72,72,False,,
+96,"Atalay and Penzien 1975, No. 11 (Rectangular)",accepted,Meets both limits,11.3067,11.324,-2.0283,16,96.4882,52,20,70,70,False,,
+97,"Atalay and Penzien 1975, No. 12 (Rectangular)",rejected,Both errors over 15%,15.6172,15.0681,-6.1067,18,91.1808,46,0,59,59,False,,
+102,"Azizinamini et al. 1988, NC-2 (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+103,"Azizinamini et al. 1988, NC-4 (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+104,"Saatcioglu and Ozcebe 1989, U1 (Rectangular)",rejected,Both errors over 15%,44.8409,304.0647,303.5048,18,98.5288,16,0,46,46,True,,
+105,"Saatcioglu and Ozcebe 1989, U3 (Rectangular)",rejected,Both errors over 15%,37.235,97.0772,97.0385,12,87.3355,2,0,39,39,True,,
+106,"Saatcioglu and Ozcebe 1989, U4 (Rectangular)",rejected,Both errors over 15%,33.4561,52.0956,51.8816,19,97.3195,14,0,42,36,True,,
+107,"Saatcioglu and Ozcebe 1989, U6 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+108,"Saatcioglu and Ozcebe 1989, U7 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+109,"Galeota et al. 1996, AA1 (Rectangular)",rejected,No complete scorable history,,,,,,0,0,31,13,True,"{""300-second limit"": 8, ""Failed before solve"": 18, ""No metrics, exit 3221226505"": 1, ""Solver stop -99"": 4}",
+110,"Galeota et al. 1996, AA2 (Rectangular)",rejected,No complete scorable history,,,,,,0,0,31,13,True,"{""300-second limit"": 4, ""Failed before solve"": 18, ""No metrics, exit 3221226505"": 1, ""Solver stop -2"": 4, ""Solver stop -99"": 4}",
+111,"Galeota et al. 1996, AA3 (Rectangular)",rejected,Both errors over 15%,42.4866,54.0142,54.0142,1,38.7234,5,0,31,13,True,,
+112,"Galeota et al. 1996, AA4 (Rectangular)",rejected,No complete scorable history,,,,,,0,0,31,13,True,"{""300-second limit"": 4, ""Failed before solve"": 18, ""No metrics, exit 120"": 1, ""No metrics, exit 3221226505"": 1, ""Solver stop -2"": 1, ""Solver stop -99"": 6}",
+113,"Galeota et al. 1996, BA1 (Rectangular)",rejected,Both errors over 15%,25.4941,21.3946,-1.2092,5,91.956,6,0,39,21,True,,
+114,"Galeota et al. 1996, BA2 (Rectangular)",rejected,No complete scorable history,,,,,,0,0,31,13,True,"{""300-second limit"": 4, ""Failed before solve"": 18, ""No metrics, exit 3221226505"": 1, ""Solver stop -99"": 8}",
+115,"Galeota et al. 1996, BA3 (Rectangular)",rejected,No complete scorable history,,,,,,0,0,31,13,True,"{""300-second limit"": 5, ""Failed before solve"": 18, ""No metrics, exit 3221226505"": 1, ""Solver stop -99"": 7}",
+116,"Galeota et al. 1996, BA4 (Rectangular)",rejected,Both errors over 15%,33.6202,24.3454,-11.3831,5,92.5998,6,0,38,20,True,,
+117,"Galeota et al. 1996, CA1 (Rectangular)",rejected,Curve error over 15% only,18.0034,13.3283,12.1077,7,95.4209,7,0,38,14,True,,
+118,"Galeota et al. 1996, CA2 (Rectangular)",rejected,No complete scorable history,,,,,,0,0,34,10,True,"{""300-second limit"": 7, ""Failed before solve"": 24, ""No metrics, exit 3221226505"": 1, ""Solver stop -99"": 2}",
+119,"Galeota et al. 1996, CA3 (Rectangular)",rejected,Both errors over 15%,17.1439,19.4975,-18.974,6,81.4232,9,0,38,14,True,,
+120,"Galeota et al. 1996, CA4 (Rectangular)",rejected,No complete scorable history,,,,,,0,0,34,10,True,"{""300-second limit"": 7, ""Failed before solve"": 24, ""No metrics, exit 3221226505"": 1, ""Solver stop -99"": 2}",
+121,"Galeota et al. 1996, AB1 (Rectangular)",rejected,Both errors over 15%,46.0805,42.8471,42.8471,2,89.504,5,0,31,13,True,,
+122,"Galeota et al. 1996, AB2 (Rectangular)",rejected,Both errors over 15%,57.6692,35.844,35.844,2,94.2666,11,0,39,21,True,,
+123,"Galeota et al. 1996, AB3 (Rectangular)",rejected,Both errors over 15%,56.0148,33.9776,31.7672,2,91.6263,10,0,39,21,True,,
+124,"Galeota et al. 1996, AB4 (Rectangular)",rejected,Both errors over 15%,36.3661,159.6648,159.6648,1,39.47,11,0,38,20,True,,
+125,"Galeota et al. 1996, BB (Rectangular)",rejected,Both errors over 15%,43.0011,50.1061,50.1061,5,83.0668,8,0,38,14,True,,
+126,"Galeota et al. 1996, BB1 (Rectangular)",rejected,Both errors over 15%,48.135,37.8527,-2.3899,6,94.1478,6,0,34,10,True,,
+127,"Galeota et al. 1996, BB4 (Rectangular)",rejected,Both errors over 15%,69.4211,77.8327,-59.715,6,84.2969,6,0,34,10,True,,
+128,"Galeota et al. 1996, BB4B (Rectangular)",rejected,Both errors over 15%,66.2446,69.2848,-51.4312,6,87.0134,8,0,38,14,True,,
+129,"Galeota et al. 1996, CB1 (Rectangular)",rejected,Both errors over 15%,37.1952,25.4472,25.4472,6,94.7646,9,0,38,14,True,,
+130,"Galeota et al. 1996, CB2 (Rectangular)",rejected,Both errors over 15%,36.2583,29.4116,29.4116,6,96.1461,7,0,38,14,True,,
+131,"Galeota et al. 1996, CB3 (Rectangular)",rejected,Both errors over 15%,72.2072,76.3341,-59.1115,7,94.5739,6,0,34,10,True,,
+132,"Galeota et al. 1996, CB4 (Rectangular)",rejected,Both errors over 15%,43.6451,36.7834,36.7834,5,82.5345,9,0,38,14,True,,
+133,"Wehbe et al. 1998, A1 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+134,"Wehbe et al. 1998, A2 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+135,"Wehbe et al. 1998, B1 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+136,"Wehbe et al. 1998, B2 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+145,"Xiao and Martirossyan 1998, HC4-8L19-T10-0.1P (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+146,"Xiao and Martirossyan 1998, HC4-8L19-T10-0.2P (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+147,"Xiao and Martirossyan 1998, HC4-8L16-T10-0.1P (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+148,"Xiao and Martirossyan 1998, HC4-8L16-T10-0.2P (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+151,"Sugano 1996, UC10H (Rectangular)",rejected,Both errors over 15%,18.7694,16.9074,-11.6147,6,90.3146,21,0,47,29,False,,
+152,"Sugano 1996, UC15H (Rectangular)",rejected,Both errors over 15%,20.323,25.9717,-17.6679,10,92.6686,9,0,44,26,False,,
+153,"Sugano 1996, UC20H (Rectangular)",rejected,No complete scorable history,,,,,,0,0,37,19,False,"{""300-second limit"": 1, ""Failed before solve"": 18, ""No metrics, exit 3221226505"": 1, ""Solver stop -3"": 1, ""Solver stop -99"": 16}",
+154,"Sugano 1996, UC15L (Rectangular)",rejected,Curve error over 15% only,24.4376,12.6879,6.3895,17,93.5768,4,0,37,19,False,,
+155,"Sugano 1996, UC20L (Rectangular)",rejected,Energy error over 15% only,13.954,32.8663,32.8651,17,93.078,10,0,44,26,False,,
+156,"Nosho et al. 1996, No. 1 (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+157,"Bayrak and Sheikh 1996, ES-1HT (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+158,"Bayrak and Sheikh 1996, AS-2HT (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+159,"Bayrak and Sheikh 1996, AS-3HT (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+160,"Bayrak and Sheikh 1996, AS-4HT (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+161,"Bayrak and Sheikh 1996, AS-5HT (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+162,"Bayrak and Sheikh 1996, AS-6HT (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+163,"Bayrak and Sheikh 1996, AS-7HT (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+164,"Bayrak and Sheikh 1996, ES-8HT (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+165,"Saatcioglu and Grira 1999, BG-1 (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+166,"Saatcioglu and Grira 1999, BG-2 (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+167,"Saatcioglu and Grira 1999, BG-3 (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+168,"Saatcioglu and Grira 1999, BG-4 (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+169,"Saatcioglu and Grira 1999, BG-5 (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+170,"Saatcioglu and Grira 1999, BG-6 (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+171,"Saatcioglu and Grira 1999, BG-7 (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+172,"Saatcioglu and Grira 1999, BG-8 (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+173,"Saatcioglu and Grira 1999, BG-9 (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+174,"Saatcioglu and Grira 1999, BG-10 (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+175,"Matamoros et al. 1999,C10-05N (Rectangular)",unsupported,Unequal concrete covers,,,,,,,,,,,,unequal directional covers require the existing native custom-fiber route
+176,"Matamoros et al. 1999,C10-05S (Rectangular)",unsupported,Unequal concrete covers,,,,,,,,,,,,unequal directional covers require the existing native custom-fiber route
+177,"Matamoros et al. 1999,C10-10N (Rectangular)",unsupported,Unequal concrete covers,,,,,,,,,,,,unequal directional covers require the existing native custom-fiber route
+178,"Matamoros et al. 1999,C10-10S (Rectangular)",unsupported,Unequal concrete covers,,,,,,,,,,,,unequal directional covers require the existing native custom-fiber route
+179,"Matamoros et al. 1999,C10-20N (Rectangular)",unsupported,Unequal concrete covers,,,,,,,,,,,,unequal directional covers require the existing native custom-fiber route
+180,"Matamoros et al. 1999,C10-20S (Rectangular)",unsupported,Unequal concrete covers,,,,,,,,,,,,unequal directional covers require the existing native custom-fiber route
+181,"Matamoros et al. 1999,C5-00N (Rectangular)",unsupported,Unequal concrete covers,,,,,,,,,,,,unequal directional covers require the existing native custom-fiber route
+182,"Matamoros et al. 1999,C5-00S (Rectangular)",unsupported,Unequal concrete covers,,,,,,,,,,,,unequal directional covers require the existing native custom-fiber route
+183,"Matamoros et al. 1999,C5-20N (Rectangular)",unsupported,Unequal concrete covers,,,,,,,,,,,,unequal directional covers require the existing native custom-fiber route
+184,"Matamoros et al. 1999,C5-20S (Rectangular)",unsupported,Unequal concrete covers,,,,,,,,,,,,unequal directional covers require the existing native custom-fiber route
+185,"Matamoros et al. 1999,C5-40N (Rectangular)",unsupported,Unequal concrete covers,,,,,,,,,,,,unequal directional covers require the existing native custom-fiber route
+186,"Matamoros et al. 1999,C5-40S (Rectangular)",rejected,Both errors over 15%,36.2719,37.5623,-36.7828,6,93.0984,31,0,60,60,False,,
+187,"Mo and Wang 2000,C1-1 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+188,"Mo and Wang 2000,C1-2 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+189,"Mo and Wang 2000,C1-3 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+190,"Mo and Wang 2000,C2-1 (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+191,"Mo and Wang 2000,C2-2 (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+192,"Mo and Wang 2000,C2-3 (Rectangular)",unsupported,Axial-load rig / force reference,,,,,,,,,,,,"Current app supports conditional Type III/IV reference conversion, but this source has no declared actuator-arm unit and the ordinary builder does not reconstruct its rig; no mm/unit inference is made"
+193,"Mo and Wang 2000,C3-1 (Rectangular)",unsupported,Lap-splice mechanics,,,,,,,,,,,,Positive source splice length requires splice mechanics unavailable in this ordinary fiber/Bond_SP01 route
+194,"Mo and Wang 2000,C3-2 (Rectangular)",unsupported,Lap-splice mechanics,,,,,,,,,,,,Positive source splice length requires splice mechanics unavailable in this ordinary fiber/Bond_SP01 route
+195,"Mo and Wang 2000,C3-3 (Rectangular)",unsupported,Lap-splice mechanics,,,,,,,,,,,,Positive source splice length requires splice mechanics unavailable in this ordinary fiber/Bond_SP01 route
+196,"Aboutaha and Machado 1999, ORC1 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+197,"Aboutaha and Machado 1999, ORC2 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+198,"Aboutaha and Machado 1999, ORC3 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+201,"Thomsen and Wallace 1994, A1 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+202,"Thomsen and Wallace 1994, A3 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RJ lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+243,"Bechtoula, Kono, Arai and Watanabe, 2002, D1N30 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RU lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+246,"Bechtoula, Kono, Arai and Watanabe, 2002, L1N60 (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RU lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+247,"Bechtoula, Kono, Arai and Watanabe, 2002, L1N6B (Rectangular)",unsupported,Tie layout / anchorage,,,,,,,,,,,,Source confinement RU lacks a reviewed hoop/anchorage mapping; its classification cannot be replaced by rectangular or RI closed hoops
+275,"Ang et al. 1985, No. 9 (Spiral)",unsupported,Flexible support,,,,,,,,,,,,Source describes support/loading/anchorage detail not reconstructed by the ordinary equivalent-column route: Flexible base
+346,"Kunnath et al. 1997, A2 (Spiral)",rejected,Energy error over 15% only,11.3827,17.4352,-9.5268,31,96.1766,33,0,54,39,False,,
+348,"Kunnath et al. 1997, A4 (Spiral)",accepted,Meets both limits,10.1138,12.2193,-11.4802,24,99.9972,25,1,54,39,False,,
+349,"Kunnath et al. 1997, A5 (Spiral)",accepted,Meets both limits,11.34,3.3084,-0.8162,9,89.0153,33,20,54,39,False,,
+350,"Kunnath et al. 1997, A6 (Spiral)",rejected,Curve error over 15% only,16.6527,7.6299,5.9097,4,79.97,36,0,57,42,False,,
+351,"Kunnath et al. 1997, A7 (Spiral)",rejected,Energy error over 15% only,13.9872,19.1713,-16.2179,94,99.4409,28,0,54,39,False,,
+352,"Kunnath et al. 1997, A8 (Spiral)",rejected,Energy error over 15% only,12.4704,16.8335,-6.2094,92,99.3948,33,0,54,39,False,,
+353,"Kunnath et al. 1997, A9 (Spiral)",rejected,Energy error over 15% only,13.0138,16.1989,-8.0839,79,99.9983,30,0,54,39,False,,
+354,"Kunnath et al. 1997, A10 (Spiral)",rejected,Energy error over 15% only,13.3321,17.1971,-5.7531,77,96.8651,33,0,54,39,False,,
+355,"Kunnath et al. 1997, A11 (Spiral)",rejected,Energy error over 15% only,11.171,17.8717,-10.5632,109,99.9987,31,0,54,39,False,,
+356,"Kunnath et al. 1997, A12 (Spiral)",rejected,Energy error over 15% only,12.6417,18.0133,-6.599,112,98.2222,30,0,54,39,False,,
+377,"Sritharan et al. 1995, IC1 (Spiral)",rejected,Both errors over 15%,25.7172,70.6196,70.5675,26,99.9988,16,0,54,39,False,,
+378,"Sritharan et al. 1995, B105IC2 (Spiral)",rejected,No complete scorable history,,,,,,0,0,50,35,False,"{""300-second limit"": 26, ""Failed before solve"": 15, ""No metrics, exit 3221226505"": 2, ""Solver stop -3"": 1, ""Solver stop -99"": 6}",
+379,"Sritharan et al. 1995, IC3 (Spiral)",unsupported,Source history count,,,,,,,,,,,,"Incomplete/count-inconsistent original FD source: 3644/3344 pairs; no filling, trimming or refetch performed"
+408,"Hamilton, 2002, UCI1 (Spiral)",rejected,Energy error over 15% only,13.83,23.4397,-11.346,55,100.0,17,0,54,39,False,,
+413,"Hamilton, 2002, UCI6 (Spiral)",rejected,Both errors over 15%,16.6838,45.5964,-45.5964,1,0.1493,11,0,50,35,False,,

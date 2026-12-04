@@ -43,11 +43,7 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QPainter, QColor, QPen, QBrush, QPolygonF, QFont, QLinearGradient
 from PyQt6.QtCore import QPointF, QRectF
 
-try:
-    from app.section_designer.section_worker import _GMSH_LOCK
-except Exception:
-    import threading
-    _GMSH_LOCK = threading.Lock()
+from app.section_designer.gmsh_session import section_mesh_session
 
 import gmsh
 
@@ -126,18 +122,7 @@ class MeshEngine:
 
         mesh_size = max(mesh_size, 1e-6)
 
-        with _GMSH_LOCK:
-            import signal as _signal
-            _orig = _signal.signal
-            _signal.signal = lambda *a, **kw: None
-            try:
-                if not gmsh.isInitialized():
-                    gmsh.initialize()
-                else:
-                    gmsh.clear()
-            finally:
-                _signal.signal = _orig
-
+        with section_mesh_session():
             gmsh.option.setNumber("General.Terminal", 0)
             gmsh.model.add("props_view")
 

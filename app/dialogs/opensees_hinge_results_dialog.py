@@ -6,13 +6,13 @@ OpenSees local y=-OpenCivil local 3 and z=OpenCivil local 2, so M2=Mz,
 M3=-My (and the corresponding curvatures use the same signs).
 
 Fiber map convention (one place: _to_display): a recorded fiber (y, z) is shown at
-x = -y (= OpenCivil coord 3, horizontal) and y = z (= OpenCivil coord 2, vertical),
-the same layout as the native hinge dialog. The map also draws the analysis-time
+x = z (the width direction, OpenCivil local 3, positive to the left) and y = -y (the depth
+direction, OpenCivil local 2, up) -- the same view SAP2000 and the section property preview
+use. The fibers stack across the depth (t3) and run along the width (t2). The map also draws the analysis-time
 section outline and reinforcement (or current-model geometry for older results).
 _build_geometry checks the recorded fibers against that reference layout.
 """
 
-import copy
 import csv
 import json
 import math
@@ -38,7 +38,7 @@ from matplotlib.ticker import MaxNLocator
 from app.ui.theme import (apply_dialog_style, style_plot_axes, style_legend, PlotNavigator, COLORS,
                           plot_color, on_theme_changed, off_theme_changed, section_map_palette)
 from core.units import make_unit_converter, UNIT_SYSTEMS
-from core.reinforcement_geometry import section_tie_geometry
+from core.reinforcement_geometry import opensees_rectangular_bar_stations, section_tie_geometry
 from core.fiber_validity import loaded_validity
 from app.ui.metrics_panel import material_limit_status
 from app.ui.details_panel import DetailsPanel
@@ -70,10 +70,10 @@ def _number(value):
         return None
 
 def _to_display(y, z):
-    """Recorded OpenSees fiber (y, z) -> map position (OpenCivil coord 3, coord 2).
+    """Recorded OpenSees fiber (y, z) -> map position (x = width direction, y = depth direction).
     Every place that shows or picks a fiber goes through this, so a convention
     fix is a one-line change here."""
-    return -y, z
+    return z, -y
 
 def _tag_text(fiber):
     tag = fiber.get("material_tag")
@@ -155,6 +155,52 @@ def _match_rebars(pts, area, rebars):
         hits.append(int(near[np.argmin(cost)]))
     return hits
 
+def _cells_in_map_frame(cells, fibers):
+    """build_fiber_cells may still draw in the older frame (x = -y, y = z). Check where the
+    cells really sit relative to the fiber centroids and swap them into the map frame."""
+    old_d, new_d = [], []
+    for cell, fiber in zip(cells, fibers):
+        if cell is None:
+            continue
+        centre = np.asarray(cell, float).mean(axis=0)
+        y, z = float(fiber["y"]), float(fiber["z"])
+        nx, ny = _to_display(y, z)
+        old_d.append(math.hypot(centre[0] + y, centre[1] - z))
+        new_d.append(math.hypot(centre[0] - nx, centre[1] - ny))
+    if not old_d or float(np.median(old_d)) >= float(np.median(new_d)) - 1e-12:
+        return cells
+    return [None if cell is None else np.asarray(cell, float)[:, ::-1].copy() for cell in cells]
+
+def _section_shape(sec):
+    if getattr(sec, "b", None) is not None:
+        return {"type": "rectangular", "b": sec.b, "h": sec.h}
+    if type(sec).__name__ == "OctagonalSection":
+        return {"type": "octagonal", "d": sec.d}
+    if getattr(sec, "d", None) is not None:
+        return {"type": "circular", "d": sec.d}
+    return {}
+
+
+def _mander_layout_ties(sec, outline):
+    """Layout-based ties for a Mander section whose saved snapshot holds stored hoops.
+
+    Only used when the model section still has the saved outline's size;
+    otherwise the saved drawing is kept (None).
+    """
+    try:
+        shape = _section_shape(sec)
+        reinforcement = getattr(sec, "reinforcement", None)
+        if shape.get("type") != "rectangular" or reinforcement is None or len(outline) < 3:
+            return None
+        xs, ys = [p[0] for p in outline], [p[1] for p in outline]
+        if (abs((max(xs) - min(xs)) - float(shape["b"])) > 1e-6 or
+                abs((max(ys) - min(ys)) - float(shape["h"])) > 1e-6):
+            return None
+        return shape, reinforcement
+    except Exception:
+        return None
+
+
 def _build_geometry(model, section):
     """Recorded fiber cells and reinforcement in the same map coordinate frame."""
     fibers = section.get("fibers", [])
@@ -168,7 +214,7 @@ def _build_geometry(model, section):
     incomplete_snapshot = False
 
     def display_rows(rows, size, minimum=0):
-        """Validate saved SI local2/local3 coordinates, then swap into the map frame."""
+        """Validate saved SI section coordinates (y = width, z = depth), already the map frame."""
         nonlocal incomplete_snapshot
         try:
             if isinstance(rows, (list, tuple)) and not rows and minimum == 0:
@@ -179,8 +225,7 @@ def _build_geometry(model, section):
                 raise ValueError("invalid reference coordinates")
             if size == 3 and np.any(values[:, 2] <= 0):
                 raise ValueError("invalid reference bar diameter")
-            order = (1, 0, 2) if size == 3 else (1, 0)
-            return values[:, order].tolist()
+            return values.tolist()
         except (TypeError, ValueError, OverflowError):
             incomplete_snapshot = incomplete_snapshot or saved_geometry
             return []
@@ -211,40 +256,59 @@ def _build_geometry(model, section):
         else:
             incomplete_snapshot = True
         confinement_model = str(snapshot.get("confinement_model") or "")
+        if isinstance(tie_geometry, dict) and tie_geometry.get("custom"):
+            if confinement_model == "Mander" and sec is not None:
+                # Mander ignores stored hoops; redraw from the layout when the model still matches.
+                found = _mander_layout_ties(sec, outline)
+                if found is not None:
+                    sizes = getattr(model, "rebar_sizes", None) or []
+                    dia_lookup = {r["id"]: r["diameter"] for r in sizes}
+                    redo = section_tie_geometry(found[0], found[1], dia_lookup, opensees=True,
+                                                confinement_model="Mander")
+                    ties = [path for rows in redo.get("paths", []) if (path := display_rows(rows, 2, 3))]
+                    segments = [segment for rows in redo.get("segments", [])
+                                if len(segment := display_rows(rows, 2, 2)) == 2]
+                    tie_note = str(redo.get("note") or "")
+                    layout = str(redo.get("layout") or layout)
+                else:
+                    tie_note = (tie_note + " " if tie_note else "") + (
+                        "Saved hoop coordinates are not used by Mander; re-run the analysis to redraw from the layout.")
+            elif ties and len(outline) >= 3:
+                ox, oy = [p[0] for p in outline], [p[1] for p in outline]
+                tx, ty = [p[0] for t in ties for p in t], [p[1] for t in ties for p in t]
+                if ((max(tx) - min(tx)) < 0.5 * (max(ox) - min(ox)) or
+                        (max(ty) - min(ty)) < 0.5 * (max(oy) - min(oy))):
+                    tie_note = (tie_note + " " if tie_note else "") + (
+                        "Saved hoops cover only part of the section; check the hoop coordinates.")
     elif sec is not None:
         try:
-            outline = [(float(p[1]), float(p[0])) for p in (sec.get_shape_coords() or [])]
+            outline = [(float(p[0]), float(p[1])) for p in (sec.get_shape_coords() or [])]
         except Exception:
             outline = []
+        reinforcement = getattr(sec, "reinforcement", None)
+        sizes = getattr(model, "rebar_sizes", None) or []
         try:
-            from core.properties import compute_rebar_positions
-            reference_sec = sec
-            reinforcement = getattr(sec, "reinforcement", None)
-            if (reinforcement is not None
+            from core.properties import RectangularSection, compute_rebar_positions
+            if (isinstance(sec, RectangularSection) and reinforcement is not None
                     and getattr(reinforcement, "config", None) == "rectangular"
                     and getattr(reinforcement, "design_type", None) == "column"):
-                # The OpenSees column layout uses these counts on the opposite faces
-                # from the shared preview helper. Adapt only a copied reference.
-                reference_sec = copy.copy(sec)
-                reference_sec.reinforcement = copy.copy(reinforcement)
-                reference_sec.reinforcement.num_bars_2dir = reinforcement.num_bars_3dir
-                reference_sec.reinforcement.num_bars_3dir = reinforcement.num_bars_2dir
-            rebars = [(float(r[1]), float(r[0]), float(r[2]))
-                      for r in compute_rebar_positions(reference_sec, getattr(model, "rebar_sizes", []))]
+                long_dia = next((r["diameter"] for r in sizes if r["id"] == reinforcement.long_bar_size), .02)
+                tie_dia = next((r["diameter"] for r in sizes if r["id"] == reinforcement.tie_bar_size), .01)
+                along2, along3 = opensees_rectangular_bar_stations(sec.b, sec.h, reinforcement, tie_dia, long_dia)
+                # Section frame, as in the preview: y = width direction (horizontal), z = depth direction (vertical).
+                rebars = [(y, z, long_dia) for y in along2 for z in (along3[-1], along3[0])]
+                rebars.extend((y, z, long_dia) for z in along3[1:-1] for y in (along2[0], along2[-1]))
+            else:
+                rebars = [(float(y), float(z), float(dia)) for y, z, dia in compute_rebar_positions(sec, sizes)]
         except Exception:
             rebars = []
         try:
-            if getattr(sec, "b", None) is not None:
-                shape = {"type": "rectangular", "b": sec.b, "h": sec.h}
-            elif type(sec).__name__ == "OctagonalSection":
-                shape = {"type": "octagonal", "d": sec.d}
-            elif getattr(sec, "d", None) is not None:
-                shape = {"type": "circular", "d": sec.d}
-            else:
-                shape = {}
-            dia_lookup = {r["id"]: r["diameter"] for r in getattr(model, "rebar_sizes", []) or []}
-            tie_geometry = section_tie_geometry(shape, getattr(sec, "reinforcement", None),
-                                                dia_lookup, opensees=True)
+            shape = _section_shape(sec)
+            dia_lookup = {r["id"]: r["diameter"] for r in sizes}
+            nl_model = getattr(getattr(getattr(sec, "material", None), "nonlinear", None),
+                               "os_confinement_model", None)
+            tie_geometry = section_tie_geometry(shape, reinforcement, dia_lookup, opensees=True,
+                                                confinement_model=nl_model or "Mander")
             ties = [path for rows in tie_geometry.get("paths", [])
                     if (path := display_rows(rows, 2, 3))]
             segments = [segment for rows in tie_geometry.get("segments", [])
@@ -259,7 +323,7 @@ def _build_geometry(model, section):
     source = "Saved analysis geometry" if saved_geometry else "Current model geometry (older results)"
     reference = "saved analysis" if saved_geometry else "model's"
     layout_names = {"rect": "Rectangular", "rect_octagonal": "RO: outer + octagonal hoop",
-                    "rect_interlocking": "RI: overlapping hoops", "circular": "Circular",
+                    "rect_interlocking": "RI: overlapping hoops", "rect_j_hooks": "RJ: perimeter hoop + open crossties", "circular": "Circular",
                     "hoop": "Circular hoop", "spiral": "Spiral"}
     notes = [source] if (saved_geometry or outline or rebars or ties or segments or tie_note) else []
     if incomplete_snapshot:
@@ -314,7 +378,7 @@ def _build_geometry(model, section):
     matched_bars = sum(h is not None for h in use_hits)
     know_concrete = bool(rebars) and matched_bars >= 0.5 * len(rebars)
     kinds = [k or ("Concrete" if know_concrete else "Fiber") for k in kinds]
-    cells = build_fiber_cells(fibers, kinds)
+    cells = _cells_in_map_frame(build_fiber_cells(fibers, kinds), fibers)
     return {"xy": pts, "area": area, "kind": kinds, "tags": [_tag_text(f) for f in fibers],
             "cells": cells, "cell_paths": [Path(cell) if cell is not None else None for cell in cells],
             "outline": outline, "rebars": rebars, "tie": tie, "ties": ties, "segments": segments,
@@ -348,13 +412,13 @@ def draw_fiber_map(figure, ax, geo, fibers, scale=1.0, show_ties=True):
     tie_paths = geo.get("ties") or ([geo["tie"]] if geo.get("tie") else [])
     for tie_path in tie_paths:
         artist = Polygon(np.asarray(tie_path, float) * scale, closed=True, fill=False,
-                         edgecolor="#00c853", lw=1.6, ls="--", zorder=3,
+                         edgecolor=pal["tie"], lw=1.6, ls="--", zorder=3,
                          visible=show_ties)
         ax.add_patch(artist)
         tie_artists.append(artist)
     for segment in geo.get("segments", []):
         coords = np.asarray(segment, float) * scale
-        artist, = ax.plot(coords[:, 0], coords[:, 1], color="#00c853", lw=1.6,
+        artist, = ax.plot(coords[:, 0], coords[:, 1], color=pal["tie"], lw=1.6,
                           ls="--", zorder=3, visible=show_ties)
         tie_artists.append(artist)
     for rx, ry, dia in geo["rebars"]:
@@ -363,7 +427,7 @@ def draw_fiber_map(figure, ax, geo, fibers, scale=1.0, show_ties=True):
                    and np.linalg.norm(point - (rx, ry)) <= max(dia * 0.1, 1e-8)
                    for kind, cell, point in zip(geo["kind"], geo["cells"], geo["xy"])):
             ax.add_patch(Circle((rx * scale, ry * scale), max(dia / 2.0, 1e-4) * scale,
-                                facecolor="#d81f1f", edgecolor="#000000", lw=0.8, zorder=3))
+                                facecolor=pal["bar"], edgecolor="#000000", lw=0.8, zorder=3))
         xs.append(rx * scale)
         ys.append(ry * scale)
     ax.axhline(0, color=pal["axis"], alpha=0.14, lw=1, zorder=0)
@@ -408,7 +472,7 @@ def draw_fiber_map(figure, ax, geo, fibers, scale=1.0, show_ties=True):
         else:
             handles.append(Line2D([], [], marker="o", ls="", color=colors[members[0]], label=name))
     if tie_artists:
-        handles.append(Line2D([], [], color="#00c853", lw=1.6, ls="--",
+        handles.append(Line2D([], [], color=pal["tie"], lw=1.6, ls="--",
                               label="Ties" if show_ties else "Ties (hidden)"))
     legend = ax.legend(handles=handles, loc="lower center", bbox_to_anchor=(.5, 1.02),
                        ncol=2, fontsize=7, borderaxespad=0, handlelength=1.7,
@@ -419,7 +483,7 @@ def draw_fiber_map(figure, ax, geo, fibers, scale=1.0, show_ties=True):
     x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
     pad = 0.12 * max(x1 - x0, y1 - y0, 1e-6)
     ax.set_xlim(x0 - pad, x1 + pad)
-    ax.set_ylim(y0 - pad, y1 + pad)
+    ax.set_ylim(y0 - pad - 0.30 * (y1 - y0), y1 + pad)      # clear band under the section for the axes triad
     ax.set_aspect("equal", adjustable="datalim")
     parts = [geo["name"]]
     if geo["rebars"]:
@@ -427,16 +491,17 @@ def draw_fiber_map(figure, ax, geo, fibers, scale=1.0, show_ties=True):
     parts.append(f"{len(fibers)} fiber(s)")
     ax.text(0.02, 0.02, "  --  ".join(p for p in parts if p), transform=ax.transAxes,
             fontsize=7, color=pal["text"], ha="left", va="bottom")
-    ox, oy, length = 0.90, 0.10, 0.10
-    arrow = dict(arrowstyle="->", color=pal["text"], lw=1.4)
-    ax.annotate("", xy=(ox, oy + length), xytext=(ox, oy), xycoords="axes fraction",
-                textcoords="axes fraction", arrowprops=arrow, annotation_clip=False)
-    ax.annotate("", xy=(ox - length, oy), xytext=(ox, oy), xycoords="axes fraction",
-                textcoords="axes fraction", arrowprops=arrow, annotation_clip=False)
-    ax.text(ox, oy + length + 0.02, "2", transform=ax.transAxes, fontsize=8, color=pal["text"],
-            ha="center", va="bottom")
-    ax.text(ox - length - 0.02, oy, "3", transform=ax.transAxes, fontsize=8, color=pal["text"],
-            ha="right", va="center")
+    # Axes triad as SAP2000 draws it: local 2 up, local 3 to the left. Arm lengths are in
+    # points, so both arrows are the same size whatever the plot's aspect ratio.
+    ox, oy, arm = 0.92, 0.05, 22
+    arrow = dict(arrowstyle="<-", color=pal["text"], lw=1.4, shrinkA=0, shrinkB=0)
+    for dx, dy, label, lx, ly, ha, va in ((0, arm, "2", 0, arm + 3, "center", "bottom"),
+                                          (-arm, 0, "3", -(arm + 4), 0, "right", "center")):
+        ax.annotate("", xy=(ox, oy), xycoords="axes fraction", xytext=(dx, dy),
+                    textcoords="offset points", arrowprops=arrow, annotation_clip=False)
+        ax.annotate(label, xy=(ox, oy), xycoords="axes fraction", xytext=(lx, ly),
+                    textcoords="offset points", fontsize=8, color=pal["text"],
+                    ha=ha, va=va, annotation_clip=False)
     return {"points": points, "sizes": sizes, "tie_artists": tie_artists,
             "tie_legend_label": tie_legend_label, "palette": pal}
 
@@ -754,7 +819,7 @@ class OpenSeesHingeResultsDialog(QDialog):
         self.combo_dof = QComboBox()
         self.combo_dof.addItems(["M2", "M3"])
         self.chk_rotation = QCheckBox("End-section rotation contribution (curvature × Lp)")
-        self.chk_rotation.setToolTip("At a HingeRadau end section, curvature times its integration weight Lp is this section's contribution to rotation. It is not the total end-region or plastic rotation.")
+        self.chk_rotation.setToolTip("At a Radau hinge end station, curvature times its integration weight Lp is this section's contribution to rotation. It is not the total end-region or plastic rotation.")
         row.addWidget(QLabel("Bending axis"))
         row.addWidget(self.combo_dof)
         row.addWidget(self.chk_rotation)
@@ -938,7 +1003,7 @@ class OpenSeesHingeResultsDialog(QDialog):
         for row, fiber in enumerate(fibers):
             values = [str(row + 1), geo["kind"][row], geo["tags"][row],
                       f"{geo['xy'][row, 1] * units['L']:.6g}",
-                      f"{geo['xy'][row, 0] * units['L']:.6g}",
+                      f"{0.0 - geo['xy'][row, 0] * units['L']:.6g}",
                       f"{fiber['area'] * units['L'] ** 2:.6g}", "—", "—"]
             for column, value in enumerate(values):
                 self.f_table.setItem(row, column, QTableWidgetItem(value))
@@ -1287,7 +1352,7 @@ class OpenSeesHingeResultsDialog(QDialog):
                     values += [self._fiber_index + 1, geo["kind"][self._fiber_index],
                                fiber_record.get("material_tag"),
                                geo["xy"][self._fiber_index, 1] * units["L"],
-                               geo["xy"][self._fiber_index, 0] * units["L"],
+                               0.0 - geo["xy"][self._fiber_index, 0] * units["L"],
                                history["strain"][index, self._fiber_index],
                                history["stress"][index, self._fiber_index] * units["S"]]
                 else:

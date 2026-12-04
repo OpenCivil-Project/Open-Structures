@@ -6,6 +6,7 @@ import io
 import json
 import sys
 import tempfile
+from tests.scratch_paths import workspace_scratch
 import unittest
 import numpy as np
 from numpy.testing import assert_allclose
@@ -142,7 +143,7 @@ class StructuredHexTests(unittest.TestCase):
         scale = float(np.linalg.norm(expected))
         self.assertLessEqual(difference/scale if scale else difference, 1e-10)
     def mesh(self, data, size=.25):
-        directory = tempfile.TemporaryDirectory(dir=root)
+        directory = tempfile.TemporaryDirectory(dir=workspace_scratch())
         self.addCleanup(directory.cleanup)
         path = Path(directory.name) / 'hex8_gate.mf'
         path.write_text(json.dumps(data), encoding='utf-8')

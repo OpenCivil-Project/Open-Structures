@@ -69,6 +69,8 @@ import math
 import copy
 
 from core import mander_model as mm
+from core.reinforcement_geometry import (RJ_LAYOUT, RJ_NOTE, opensees_rectangular_bar_stations,
+                                         rectangular_covers, uses_longitudinal_bar_gaps)
 from core.opensees_port import os_materials as osm
 from core.opensees_port import os_confinement as osc
 from core.opensees_port.os_fiber_mesh import resolve_mesh_policy
@@ -154,8 +156,9 @@ def build_mander_for_section(sec, r, dia_lookup, tie_mat, tie_nl, warnings,
 
     if sec["type"] == "rectangular":
         m.mander_type = "Confined_Rect"
-        m.x_leg_spacing = max(0.0, sec["b"] - 2.0 * c - td)
-        m.y_leg_spacing = max(0.0, sec["h"] - 2.0 * c - td)
+        c2, c3 = rectangular_covers(r)
+        m.x_leg_spacing = max(0.0, sec["b"] - 2.0 * c2 - td)
+        m.y_leg_spacing = max(0.0, sec["h"] - 2.0 * c3 - td)
         m.num_x_legs = r.num_ties_3dir
         m.num_y_legs = r.num_ties_2dir
         m.num_long_x = r.num_bars_3dir
@@ -165,6 +168,16 @@ def build_mander_for_section(sec, r, dia_lookup, tie_mat, tie_nl, warnings,
         m.tie_paths = copy.deepcopy(getattr(r, "tie_paths", []))
         m.tie_supported_x = list(getattr(r, "tie_supported_x", []))
         m.tie_supported_y = list(getattr(r, "tie_supported_y", []))
+        if uses_longitudinal_bar_gaps(r):
+            if m.tie_layout == "rect_octagonal" and (confinement_model == "Mander" or not m.tie_paths):
+                raise ConfinementError("RO with custom bar gaps needs explicit hoop paths and Modified Kent-Park or Saatcioglu-Razvi")
+            try:
+                ld = dia_lookup[r.long_bar_size]
+                m.long_bar_stations_local2, m.long_bar_stations_local3 = opensees_rectangular_bar_stations(
+                    sec["b"], sec["h"], r, td, ld)
+                m.long_bar_diameter = ld
+            except (KeyError, ValueError) as exc:
+                raise ConfinementError(f"section '{sec['name']}': invalid longitudinal bar spacing: {exc}") from exc
         if (confinement_model == "Mander" and m.tie_layout == "rect_octagonal"
                 and (r.num_bars_3dir < 3 or r.num_bars_2dir < 3)):
             warnings.append(f"section '{sec['name']}': octagonal ties need >= 3 longitudinal bars per face "
@@ -203,6 +216,8 @@ def concrete04_params(mat, nl, mander, area_lookup, dia_lookup=None):
         raise ConversionError(f"concrete '{mat['name']}': need fy(=f'c) > 0 and E > 0")
     confinement_model = str(getattr(nl, "os_confinement_model", "Mander") or "Mander")
     concrete_model = str(getattr(nl, "os_concrete_model", "Concrete04") or "Concrete04")
+    if mander and getattr(mander, "tie_layout", "") == RJ_LAYOUT and confinement_model != "ModifiedKentPark":
+        raise ConfinementError("RJ requires Modified Kent–Park; unknown hook anchorage cannot establish lateral pressure")
     if confinement_model not in osc.MODELS:
         raise ConversionError(f"unknown OpenSees confinement model '{confinement_model}'")
     independent_core = (mander is not None and
@@ -339,17 +354,7 @@ def rebar_params(mat, nl):
             "user": dict(getattr(nl, "os_params", None) or {}),
             "rupture": bool(getattr(nl, "os_rupture", False))}
 
-def bond_slip_params(db, fy, fu, fc, b=0.3, R=0.5, su_mult=35.0, sy_mult=1.0):
-    """
-    Zhao & Sritharan (2007) bar stress-slip law for Bond_SP01 (strain-penetration / fixed-end
-    rotation of a longitudinal bar anchored in a footing or joint).  SI in/out (m, Pa).
-        s_y = 2.54*( db/8437 * fy / sqrt(fc') )**(1/0.4) + 0.34      [mm; db mm; fy, fc' MPa]
-        s_u = 35 * s_y,  hardening ratio b = 0.3,  pinching R = 0.5
-    """
-    db_mm, fy_mpa, fc_mpa = db * 1e3, fy / 1e6, fc / 1e6
-    sy_mm = 2.54 * (db_mm / 8437.0 * fy_mpa / math.sqrt(fc_mpa)) ** (1.0 / 0.4) + 0.34
-    sy = sy_mult * sy_mm * 1e-3
-    return {"fy": fy, "sy": sy, "fu": fu, "su": su_mult * sy, "b": b, "R": R}
+from core.opensees_port.os_bond import parameters as bond_slip_params
 
 def hinge_length(L, fy, fu):
     """
@@ -377,12 +382,28 @@ class SectionPlan:
 def _linspace(a, b, n):
     return [a] if n == 1 else [a + (b - a) * i / (n - 1) for i in range(n)]
 
+class _MaterialReceipt:
+    """Record successful material definitions without hiding engine capabilities."""
+    def __init__(self, engine, commands):
+        self.engine = engine
+        self.commands = commands
+
+    def __getattr__(self, name):
+        return getattr(self.engine, name)
+
+    def uniaxialMaterial(self, *args):
+        result = self.engine.uniaxialMaterial(*args)
+        self.commands.append(list(args))
+        return result
+
+
 class NonlinearSectionBuilder:
     def __init__(self, oc_data, ops=None, fiber_size_ratio=16, n_int_pts=5,
                  first_mat_tag=1, first_sec_tag=1, first_int_tag=1,
                  fiber_mesh_mode="grid", strip_bending_depth="local3"):
         self.d = oc_data
-        self.ops = ops
+        self.material_commands = []
+        self.ops = _MaterialReceipt(ops, self.material_commands) if ops is not None else None
         self.materials = {m["name"]: m for m in oc_data.get("materials", [])}
         self.sections = {s["name"]: s for s in oc_data.get("sections", [])}
         try:
@@ -410,6 +431,8 @@ class NonlinearSectionBuilder:
         self._plans = {}
         self._built = {}
         self._built_variants = {}
+        self.hinge_lengths={}
+        self.integration_receipts = {}
         self._element_sections = {}
         self._mat_cache = {}
 
@@ -442,7 +465,8 @@ class NonlinearSectionBuilder:
             sec = self.sections.get(name) or {}
             material = self.materials.get(sec.get("mat_name")) or {}
             nonlinear = material.get("nonlinear") or {}
-            if (sec.get("type") == "octagonal" or nonlinear.get("os_confinement_model", "Mander") != "Mander" or
+            if ((sec.get("reinforcement") or {}).get("tie_layout") == RJ_LAYOUT or
+                    sec.get("type") == "octagonal" or nonlinear.get("os_confinement_model", "Mander") != "Mander" or
                     nonlinear.get("os_concrete_model") == "ConfinementEnvelope"):
                 self.plan_section(name)
 
@@ -452,7 +476,7 @@ class NonlinearSectionBuilder:
             return self._plans[sec_name]
         try:
             plan = self._plan(sec_name)
-        except MissingUltimateStrengthError:
+        except (MissingUltimateStrengthError, ConfinementError):
             raise
         except ConversionError as e:
             sec = self.sections.get(sec_name) or {}
@@ -480,6 +504,8 @@ class NonlinearSectionBuilder:
             raise ConversionError(f"section type '{stype}' with reinforcement is not supported yet")
         if stype in ("circular", "octagonal") and r.design_type != "column":
             raise ConversionError("circular section with 'beam' design type is not supported")
+        if uses_longitudinal_bar_gaps(r) and (stype != "rectangular" or r.design_type != "column"):
+            raise ConfinementError("Custom longitudinal bar gaps apply only to reinforced rectangular columns")
 
         if stype == "octagonal":
             raw = sec.get("reinforcement") or {}
@@ -540,7 +566,7 @@ class NonlinearSectionBuilder:
             plan.notes.append(MISSING_FU_CONVENTION)
         else:
             plan.slip = {"db": self._bar(r.long_bar_size)[1], "fy": float(long_mat["fy"]),
-                         "fu": float(long_mat["fu"]), "fc": float(conc_mat["fy"])}
+                         "fu": float(long_mat["fu"])}
         wrap, hnote = _hyst_plan("rebar", long_nl.hysteresis_type)
         if hnote and not rp.get("fu_missing") and getattr(long_nl, "os_steel_model", "ReinforcingSteel") == "ReinforcingSteel":
             self._warn(f"rebar '{long_mat['name']}': {hnote}")
@@ -568,9 +594,15 @@ class NonlinearSectionBuilder:
             for w in warns:
                 self._warn(w)
             core_params = concrete04_params(conc_mat, conc_nl, mander, self.area, self.dia)
+            if mander.tie_layout == RJ_LAYOUT:
+                plan.notes.append(RJ_NOTE)
             plan.notes.append(osc.compatibility_note(conc_nl.os_confinement_model, core_params["os_model"]))
             if conc_nl.os_confinement_model == "Mander" and (mander.tie_paths or mander.tie_supported_x or mander.tie_supported_y):
                 plan.notes.append("Mander ignores explicit hoop paths and support stations; uses tie layout and counts.")
+            if uses_longitudinal_bar_gaps(r):
+                plan.notes.append("Custom longitudinal bar gaps applied on opposing faces.")
+                if conc_nl.os_confinement_model == "Mander":
+                    plan.notes.append("Mander uses the actual clear gaps between longitudinal bars for arching.")
             if core_params["fcc_ratio"] <= 1.001:
                 suffix = ("; core uses unconfined properties" if conc_nl.os_confinement_model == "Mander"
                           else "; retaining the selected calculator's core strain properties")
@@ -591,7 +623,8 @@ class NonlinearSectionBuilder:
         eff = c + d_t + d_l / 2.0                                                           
         if plan.shape == "rect":
             b, h = sec["b"], sec["h"]
-            yb, zh = b / 2 - c - d_t / 2, h / 2 - c - d_t / 2                              
+            c2, c3 = rectangular_covers(r)
+            yb, zh = b / 2 - c2 - d_t / 2, h / 2 - c3 - d_t / 2
             if yb <= 0 or zh <= 0:
                 raise ConversionError("cover + tie leave no core")
             plan.patches.append({"kind": "rect", "role": "core", "geom": (-yb, -zh, yb, zh)})
@@ -604,13 +637,18 @@ class NonlinearSectionBuilder:
             n3, n2 = r.num_bars_3dir, r.num_bars_2dir
             if n3 < 2 or n2 < 2:
                 raise ConversionError("need >= 2 bars per face (num_bars_2dir / num_bars_3dir)")
-            y0, y1, z0, z1 = -b / 2 + eff, b / 2 - eff, -h / 2 + eff, h / 2 - eff
+            eff2, eff3 = c2 + d_t + d_l / 2, c3 + d_t + d_l / 2
+            y0, y1, z0, z1 = -b / 2 + eff2, b / 2 - eff2, -h / 2 + eff3, h / 2 - eff3
             if y1 <= y0 or z1 <= z0:
                 raise ConversionError("cover leaves no room for longitudinal bars")
-            for y in _linspace(y0, y1, n2):                                                       
+            if uses_longitudinal_bar_gaps(r):
+                along2, along3 = opensees_rectangular_bar_stations(b, h, r, d_t, d_l)
+            else:
+                along2 = _linspace(y0, y1, n2)
+                along3 = _linspace(z0, z1, n3)
+            for y in along2:
                 plan.bars += [(y, z1, a_l), (y, z0, a_l)]
-            for i in range(1, n3 - 1):                                                    
-                z = z0 + i * (z1 - z0) / (n3 - 1)
+            for z in along3[1:-1]:
                 plan.bars += [(y0, z, a_l), (y1, z, a_l)]
         else:
             d = sec["d"]
@@ -931,9 +969,11 @@ class NonlinearSectionBuilder:
         ops.uniaxialMaterial("Elastic", vy, plan.G * plan.As3)
         ops.uniaxialMaterial("Elastic", vz, plan.G * plan.As2)
         ops.section("Aggregator", agg_tag, vy, "Vy", vz, "Vz", "-section", fiber_tag)
-        ops.beamIntegration("Lobatto", int_tag, agg_tag, self.n_int_pts)
+        command = ["Lobatto", int_tag, agg_tag, self.n_int_pts]
+        ops.beamIntegration(*command)
 
-        info = {"section_tag": agg_tag, "fiber_tag": fiber_tag, "int_tag": int_tag, "plan": plan}
+        info = {"section_tag": agg_tag, "fiber_tag": fiber_tag, "steel_tag": steel_tag, "concrete_tags": mat_tag,
+                "int_tag": int_tag, "integration_command": command, "plan": plan}
         info["mesh"] = mesh
         self._built_variants[key] = info
         self._built.setdefault(sec_name, info)
@@ -979,7 +1019,8 @@ class NonlinearSectionBuilder:
     def build_slip_section(self, sec_name, local_axes=None):
         """
         Zero-length fiber section for a zeroLengthSection at a fixed end: same fiber layout and
-        concrete as the member section, but every longitudinal bar uses Bond_SP01 (stress vs SLIP).
+        concrete as the member section. Zero-stress bars preserve its fiber centroid.
+        add_slip_spring places the active native bond bars in parallel via unit gauges.
         With a zero-length element the section 'strain' is the relative displacement, so a bar
         fibre's strain IS its slip and curvature IS the fixed-end rotation.  Returns the aggregator
         tag, or None if the section isn't convertible / has no slip data.
@@ -1008,9 +1049,10 @@ class NonlinearSectionBuilder:
             ent = self._new("mat")
             ops.uniaxialMaterial("ENT", ent, ec / lsp)
             mat_tag = {"cover": ent, "core": ent}
-        sp = bond_slip_params(**plan.slip, b=self.slip_b, R=self.slip_R, su_mult=self.slip_su_mult, sy_mult=self.slip_sy_mult)
+        # Zero-stress placeholders preserve the full section centroid; the
+        # native bond bars act in parallel through their own unit gauges.
         bond = self._new("mat")
-        ops.uniaxialMaterial("Bond_SP01", bond, sp["fy"], sp["sy"], sp["fu"], sp["su"], sp["b"], sp["R"])
+        ops.uniaxialMaterial("Elastic", bond, 0.)
         fiber_tag, agg_tag = self._new("sec"), self._new("sec")
         ops.section("Fiber", fiber_tag, "-GJ", plan.G * plan.J)
         self._emit_patches(mesh, mat_tag)
@@ -1026,52 +1068,16 @@ class NonlinearSectionBuilder:
         ops.section("Aggregator", agg_tag, vy, "Vy", vz, "Vz", "-section", fiber_tag)
         self._built_variants[key] = agg_tag
         self._built.setdefault(("slip", sec_name), agg_tag)
-        self._slip_params = getattr(self, "_slip_params", {})
-        self._slip_params[sec_name] = sp
         return agg_tag
 
-    def add_hinge_element(self, ele_tag, node_i, node_j, transf_tag, sec_name, length, lp_i=None, lp_j=None,
-                          local_axes=None):
-        """
-        forceBeamColumn with HingeRadau integration (hinge length lp at each end, same fibre section
-        in the interior).  lp defaults to hinge_length(length, fy, fu).  Returns False if not convertible.
-        """
-        info = self.build_section(sec_name, local_axes)
-        if info is None:
-            return False
-        plan = info["plan"]
-        if lp_i is None or lp_j is None:
-            d = hinge_length(length, plan.slip["fy"], plan.slip["fu"]) if plan.slip else 0.08 * length
-            if plan.slip and getattr(self, "hinge_add_sp", False):
-                                                                                                                 
-                d += 0.022 * plan.slip["fy"] * 1e-6 * plan.slip["db"]
-            lp_i = d if lp_i is None else lp_i
-            lp_j = d if lp_j is None else lp_j
-        itag = self._new("int")
-        s = info["section_tag"]
-        self.ops.beamIntegration("HingeRadau", itag, s, lp_i, s, lp_j, s)
-        self.ops.element("forceBeamColumn", ele_tag, node_i, node_j, transf_tag, itag, "-iter", int(self.fbc_iter[0]), float(self.fbc_iter[1]))
-        self.hinge_lengths = getattr(self, "hinge_lengths", {})
-        self.hinge_lengths[ele_tag] = (lp_i, lp_j)
-        self._element_sections[ele_tag] = info
-        return True
-
-    def add_slip_spring(self, ele_tag, node_fixed, node_member, sec_name, orient, local_axes=None):
-        """
-        zeroLengthSection between a coincident pair of nodes (node_fixed = the support, node_member =
-        the member's end node).  orient = (x1,x2,x3, y1,y2,y3): global vectors of the member's LOCAL x
-        and LOCAL y axes (so the fibre coordinates line up with the member section).
-        """
-        if local_axes is None and self.fiber_mesh_mode == "uniaxial":
-            # orient contains OS local x/y; OC local2 = OS z and local3 = -OS y.
-            from core.opensees_port.os_fiber_mesh import _cross, _unit
-            x_axis, y_axis = _unit(orient[:3]), _unit(orient[3:])
-            local_axes = (x_axis, _cross(x_axis, y_axis), tuple(-v for v in y_axis))
+    def add_slip_spring(self, conv, ele_tag, ni, nj, sec_name, local_axes, assignment):
+        from core.opensees_port.os_bond import interface
         tag = self.build_slip_section(sec_name, local_axes)
         if tag is None:
-            return False
-        self.ops.element("zeroLengthSection", ele_tag, node_fixed, node_member, tag, "-orient", *orient)
-        return True
+            raise ValueError("bar slip needs a convertible longitudinal bar section")
+        x, _, z = local_axes
+        self.ops.element("zeroLengthSection",ele_tag,ni,nj,tag,"-orient",*x,*(-v for v in z))
+        return interface(conv,self,ni,nj,sec_name,local_axes,assignment,ele_tag)
 
     SHEAR_REQUIRED = ("shear_stiffness", "alpha", "pinchX", "pinchY", "damage1", "damage2", "beta", "e3_mult")
 
@@ -1089,7 +1095,7 @@ class NonlinearSectionBuilder:
             raise ConversionError(f"section '{sec_name}': auto shear derivation implemented for rectangular sections only")
         b, h = sec["b"], sec["h"]
         td = self.dia[r.tie_bar_size]; db = self.dia[r.long_bar_size]
-        d = h - r.clear_cover - td - 0.5 * db
+        d = h - rectangular_covers(r)[1] - td - 0.5 * db
         Ag = b * h; fc = float(conc["fy"]) / 1e6
         legs = max(int(r.num_ties_3dir), int(r.num_ties_2dir), 2)
         Av = legs * self.area[r.tie_bar_size]; fyt = float(tie["fy"])
@@ -1148,14 +1154,25 @@ class NonlinearSectionBuilder:
                          "-dir", 1, 2, 3, 4, 5, 6, "-orient", *orient)
         return True
 
+    def _direct_frame(self, tag, ni, nj, transf, sec, axes, rule, lengths):
+        from core.opensees_port.os_integration import emit
+        L=math.dist(self.ops.nodeCoord(ni),self.ops.nodeCoord(nj))
+        receipt=dict(member=tag,element=tag,member_nodes=[ni,nj],segment_nodes=[ni,nj],
+                     segment_length_m=L,requested_rule=rule,emitted_rule=rule,hinge_lengths_m=lengths)
+        return emit(self,tag,ni,nj,transf,sec,axes,receipt,2)
+
     def add_element(self, ele_tag, node_i, node_j, transf_tag, sec_name, local_axes=None):
-        """forceBeamColumn using the fiber section, or False if the section isn't convertible."""
-        info = self.build_section(sec_name, local_axes)
-        if info is None:
-            return False
-        self.ops.element("forceBeamColumn", ele_tag, node_i, node_j, transf_tag, info["int_tag"], "-iter", int(self.fbc_iter[0]), float(self.fbc_iter[1]))
-        self._element_sections[ele_tag] = info
-        return True
+        return self._direct_frame(ele_tag,node_i,node_j,transf_tag,sec_name,local_axes,"Lobatto",[0.,0.])
+
+    def add_hinge_element(self, ele_tag,node_i,node_j,transf_tag,sec_name,length,lp_i=None,lp_j=None,local_axes=None):
+        plan=self.plan_section(sec_name)
+        if plan is None:return False
+        default=hinge_length(length,plan.slip["fy"],plan.slip["fu"]) if plan.slip else .08*length
+        if plan.slip and getattr(self,"hinge_add_sp",False):default+=.022*plan.slip["fy"]/1.e6*plan.slip["db"]
+        lengths=[default if v is None else v for v in (lp_i,lp_j)]
+        ok=self._direct_frame(ele_tag,node_i,node_j,transf_tag,sec_name,local_axes,"HingeRadau",lengths)
+        if ok:self.hinge_lengths[ele_tag]=tuple(lengths)
+        return ok
 
 def main(path):
     import json

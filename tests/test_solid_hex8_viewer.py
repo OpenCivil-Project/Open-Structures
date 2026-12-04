@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 import tempfile
+from tests.scratch_paths import workspace_scratch
 import unittest
 import sys
 import numpy as np
@@ -123,7 +124,7 @@ class Hex8ViewerTests(OffscreenViewerTestCase):
 
     def test_ordinary_schema1_json_loads_into_hex8_viewer(self):
         dm,result,steps = fixture()
-        with tempfile.TemporaryDirectory(dir=root) as folder:
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as folder:
             destination = Path(folder) / 'hex.json'
             save_result(destination,dm,result)
             restored = load_result(destination)

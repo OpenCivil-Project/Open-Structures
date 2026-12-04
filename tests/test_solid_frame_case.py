@@ -20,8 +20,11 @@ class ExistingFrameCaseTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         root=Path(__file__).resolve().parents[1]
-        actual=root/'validation'/'solid_nonlinear'/'nonlinearstatic.mf'
-        cls.path=actual if actual.exists() else root/'tests'/'fixtures'/'solid_existing_beam.mf'
+        # These exact assertions describe the frozen 1,000-step fixture. The editable
+        # validation example also has a separate test that opens and meshes it.
+        cls.path=root/'tests'/'fixtures'/'solid_existing_beam.mf'
+        if hashlib.sha256(cls.path.read_bytes()).hexdigest() != '0b8b87cb036180ae23dc9590168e2ca4f6837cfed7fb0ff8d1472f6955d37ea8':
+            raise AssertionError('Frozen 1000-increment beam fixture has changed')
         cls.original_hash=hashlib.sha256(cls.path.read_bytes()).hexdigest()
         cls.base=SolidDataManager(str(cls.path))
         with contextlib.redirect_stdout(io.StringIO()):

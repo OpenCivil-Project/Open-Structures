@@ -64,6 +64,19 @@ def _build_unit_defs():
 
 UNIT_DEFS = _build_unit_defs()
 
+def _plot_axis_label(label, kind, conv):
+    if kind == "step":
+        return label
+    # Imported presets may include their original display unit in the name.
+    key = {"length": "llabel", "force": "flabel"}.get(kind)
+    if key:
+        for unit in {r[key] for r in UNIT_DEFS.values()}:
+            suffix = f"({unit})"
+            if label.rstrip().endswith(suffix):
+                label = label.rstrip()[:-len(suffix)].rstrip()
+                break
+    return f"{label} ({axis_unit_name(kind, conv)})"
+
 def _load_pushover_case(path, case_name):
     """
     Reads one case's *_results.json and returns a dict of step-by-step
@@ -144,6 +157,15 @@ def _load_pushover_case(path, case_name):
         if _u and _v and len(_u) == len(_v) and len(_u) >= 2 and str(os_hist.get("control_node")) == str(node_id):
             history = {"u": np.asarray(_u, dtype=float), "V": np.asarray(_v, dtype=float),
                        "steps": np.arange(1, len(_u) + 1, dtype=int)}
+            # Shape snapshots have a user-selected stride. The curve, its
+            # slider and its CSV must use the forces actually recorded at each
+            # accepted displacement, including a saved initial preload state.
+            reactions = np.asarray(os_hist.get("base_reaction") or [], dtype=float)
+            if (os_hist.get("control_dof") == dof_idx + 1 and reactions.ndim == 2
+                    and reactions.shape[0] == len(_u) and reactions.shape[1] >= 3):
+                initial = [steps[0]] if steps[0]["step"] == 0 else []
+                steps = initial + [dict(step=k, disp=u, Fx=r[0], Fy=r[1], Fz=r[2], V_resultant=v)
+                                   for k, (u, v, r) in enumerate(zip(_u, _v, reactions), 1)]
 
     return {
         "case_name": case_name,
@@ -151,6 +173,13 @@ def _load_pushover_case(path, case_name):
         "dof_name": dof_name,
         "steps": steps,
         "history": history,
+        "legacy_unverified": (info.get("engine") == "opensees" and not info.get("failed_steps")
+                              and "analysis_outcome" not in info and "opensees_equilibrium" not in info),
+        "unscored_reason": (
+                            "No accuracy metrics: the OpenSees history has no complete, balanced static result."
+                            if info.get("engine") == "opensees" and (info.get("analysis_outcome") != "complete" or
+                               info.get("failed_steps") or (info.get("opensees_equilibrium") or {}).get("status") != "balanced")
+                            else None),
         "validity": loaded_validity(info.get("opensees_fiber_validity")),
                                                                                   
         "os_failed": (info.get("failed_steps") or None) if info.get("engine") == "opensees" else None,
@@ -856,9 +885,9 @@ class PushoverCurveDialog(QDialog):
         kx, ky = PLOT_TYPE_AXES[ptype]
         x_vals, y_vals, xlabel, ylabel = self._series(case, ptype, conv)
         if pset.get("label_x"):
-            xlabel = pset["label_x"] if kx == "step" else f"{pset['label_x']} ({axis_unit_name(kx, conv)})"
+            xlabel = _plot_axis_label(pset["label_x"], kx, conv)
         if pset.get("label_y"):
-            ylabel = pset["label_y"] if ky == "step" else f"{pset['label_y']} ({axis_unit_name(ky, conv)})"
+            ylabel = _plot_axis_label(pset["label_y"], ky, conv)
 
         steps_arr = self._case_steps(case)
         n_an = len(steps_arr)
@@ -1137,7 +1166,11 @@ class PushoverCurveDialog(QDialog):
             self.lbl_status.setToolTip("Only converged states are shown.")
         first = (case.get("validity") or {}).get("first_exceedance")
         if first:
-            status.append(f"Material strain limit reached at step {first['step']}.")
+            if first.get("law") in ("Concrete01", "Concrete02") and "residual-strength onset" in first.get("meaning", ""):
+                status.append(f"{first['law']} {first.get('role', 'concrete')} reached the residual-strength branch "
+                              f"at step {first['step']}.")
+            else:
+                status.append(f"Material strain limit reached at step {first['step']}.")
         self.lbl_status.setText("  ".join(status))
         self.lbl_status.setVisible(bool(status))
         if notes:
@@ -1237,6 +1270,11 @@ class PushoverCurveDialog(QDialog):
             return
         validity = loaded_validity(case.get("validity"))
         panel.set_validity(validity)
+        if case.get("unscored_reason") and not case.get("legacy_unverified"):
+            self._metrics_key = None
+            panel.set_data(None)
+            panel._message(case["unscored_reason"])
+            return
         ptype = pset.get("plot_type")
         if ptype not in PLOT_TYPES:
             ptype = PLOT_TYPES[0]
@@ -1248,7 +1286,7 @@ class PushoverCurveDialog(QDialog):
             panel._message("Metrics require force versus displacement. Change Plot settings.")
             return
         conv = self._conv()
-        refs = self._active_ref_curves(pset)
+        refs = [] if case.get("legacy_unverified") else self._active_ref_curves(pset)
         valid_only = panel.chk_valid_range.isChecked() and panel.chk_valid_range.isEnabled()
         key = (case_name, ptype, conv.length_unit_name, conv.force_unit_name,
                valid_only, validity.get("valid_up_to_step"),
@@ -1272,7 +1310,9 @@ class PushoverCurveDialog(QDialog):
             count = int(np.searchsorted(steps, validity["valid_up_to_step"], side="right"))
             x, y = x[:count], y[:count]
             notes.append("Analysis metrics stop before the first material strain limit. Comparison metrics use the full history.")
-        if not ref_data:
+        if case.get("legacy_unverified"):
+            notes.append("Legacy history: equilibrium was not recorded. Only the curve's own properties are shown; accuracy comparisons are disabled.")
+        elif not ref_data:
             notes.append("Add a comparison curve to compare metrics.")
         panel.set_data((x, y), ref_data, x_unit=conv.length_unit_name, y_unit=conv.force_unit_name,
                        primary_name=f"Analysis", notes=notes)

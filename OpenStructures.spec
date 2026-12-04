@@ -15,7 +15,7 @@ import sys
 # For example Poppler's ICU78 shadows the Windows ICU used by Qt6Core.
 # This changes only the build process, not the user's persistent environment.
 if sys.platform == "win32":
-    windows_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+    windows_root = Path(os.environ["SystemRoot"])
     windows_build_paths = [
         Path(sys.executable).parent,
         Path(sys.prefix) / "Scripts",

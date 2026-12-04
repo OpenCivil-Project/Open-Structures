@@ -79,11 +79,19 @@ def main(argv=None):
                     raise ValueError(f"Unsupported case type: {case['type']}")
                 result = json.loads(result_path.read_text(encoding="utf-8"))
                 state = "complete"
-                if result.get("status") != "SUCCESS":
+                if (result.get("info") or {}).get("analysis_outcome"):
+                    state=result["info"]["analysis_outcome"]
+                elif result.get("status") != "SUCCESS":
                     state = "failed"
                 elif (result.get("info") or {}).get("failed_steps"):
                     state = "incomplete"
-                outcomes.append({"name": case["name"], "status": state, "result_file": filename})
+                entry = {"name": case["name"], "status": state, "result_file": filename}
+                preloads = [rec for rec in (result.get("info") or {}).get("verified_cases", ())
+                            if rec.get("role") == "internal preload" and rec.get("status") == "balanced"
+                            and rec.get("checked_increments", 0) > 0]
+                if preloads:
+                    entry["verified_preloads"] = preloads
+                outcomes.append(entry)
             except Exception as exc:
                 details = (exc.get_details() if callable(getattr(exc, "get_details", None))
                            else {"message": str(exc), "exception": type(exc).__name__})
@@ -91,9 +99,11 @@ def main(argv=None):
                 outcomes.append({"name": case["name"], "status": "failed", "result_file": filename,
                                  "error": str(exc)})
                 print(f"Failed: {exc}", file=sys.stderr, flush=True)
-        summary = {"finished_utc": datetime.now(timezone.utc).isoformat(), "engine": "opensees", "cases": outcomes}
+        done = sum(c["status"]=="complete" for c in outcomes)
+        batch = "complete" if done==len(outcomes) else "partial success" if done else "failed"
+        summary = {"status":batch, "completed":done, "failed":len(outcomes)-done, "finished_utc": datetime.now(timezone.utc).isoformat(), "engine": "opensees", "cases": outcomes}
         (output / "run_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        print(f"\nResults: {output}", flush=True)
+        print(f"\nBatch {batch}: {done}/{len(outcomes)} completed. Results: {output}", flush=True)
         return 0 if all(case["status"] == "complete" for case in outcomes) else 1
     except (ImportError, OSError, ValueError, KeyError) as exc:
         print(f"OpenSees export could not run: {exc}", file=sys.stderr, flush=True)

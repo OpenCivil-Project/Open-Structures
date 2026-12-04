@@ -82,6 +82,33 @@ def run_nonlinear_analysis(*args, **kwargs):
     return run(*args, **kwargs)
 
 
+def _opensees_static(input_path, output_path, name, progress):
+    """The OpenSees runner owns the preload chain in its target domain."""
+    ok = run_nonlinear_analysis(input_path, output_path, name, progress_callback=progress)
+    try:
+        with open(output_path, encoding="utf-8") as stream:
+            result = json.load(stream)
+    except (OSError, ValueError) as exc:
+        return False, "failed", f"{name}: OpenSees did not write readable results: {exc}"
+    info = result.get("info") or {}
+    if ok and result.get("status") == "SUCCESS":
+        preloads = [v["case"] for v in info.get("verified_cases",()) if v["role"]=="internal preload" and v["status"]=="balanced"]
+        note = " Internal preload verified: "+", ".join(preloads)+"." if preloads else ""
+        return True, "complete", f"{name}: analysis complete; static equilibrium checked."+note
+    failure = next(iter(info.get("failed_steps") or []), {})
+    if not isinstance(failure, dict):
+        failure = {"reason": str(failure)}
+    location = str(failure.get("case") or name)
+    if location != name:
+        location += f" (preload for {name})"
+    for key in ("member", "element", "step", "component"):
+        if key in failure:
+            location += f", {key} {failure[key]}"
+    reason = failure.get("reason") or failure.get("message") or result.get("error") or failure
+    outcome = info.get("analysis_outcome", "failed")
+    return False, outcome, f"{location}: {outcome}. {reason}"
+
+
 def run_staged_analysis(*args, **kwargs):
     from core.solver.staged_analysis import run_staged_analysis as run
     return run(*args, **kwargs)
@@ -193,6 +220,18 @@ class SolverWorker(QThread):
                                                                           
             self.batch_case_failures = []
 
+            # A single OpenSees static job writes its own result and replays
+            # preload in memory. Keep independently requested sibling results.
+            single_os = False
+            if self.case_type == "Nonlinear Static":
+                with open(self.input_path, encoding="utf-8-sig") as stream:
+                    single_os = (json.load(stream).get("info") or {}).get("analysis_engine") == "opensees"
+            if single_os:
+                from progress import make_callback
+                ok, _, message = _opensees_static(self.input_path, self.output_path, self.case_name,
+                                                   make_callback(self.signal_progress.emit))
+                self.signal_finished.emit(ok, message)
+                return
             print("Worker: Deleting old analysis files...")
             purge_old_project_files(self.input_path)
 
@@ -237,6 +276,8 @@ class SolverWorker(QThread):
                 if total_cases == 0: total_cases = 1 
 
                 case_states = {}
+                excluded_from_combos = {}
+                self.batch_case_details = {}
 
                 for idx, base_case_name in enumerate(run_sequence):
                     base_case_obj = temp_model.load_cases.get(base_case_name)
@@ -259,6 +300,15 @@ class SolverWorker(QThread):
                             raise RuntimeError(f"Staged sequence '{base_case_name}' stopped; later batch cases were not run.")
 
                     elif c_type == "Nonlinear Static":
+                        if getattr(temp_model, "analysis_engine", "native") == "opensees":
+                            ok, outcome, message = _opensees_static(self.input_path, case_output_path, base_case_name, cb)
+                            self.batch_case_details[base_case_name] = {"status":outcome,"message":message}
+                            if not ok:
+                                self.batch_case_failures.append({"case": base_case_name, "message": message})
+                            if outcome != "complete":
+                                excluded_from_combos[base_case_name] = message
+                            cb(message, progress_val)
+                            continue
                         try:
                             ancestors = _collect_chain_ancestors(base_case_name, temp_model.load_cases)
                         except ValueError as e:
@@ -613,6 +663,16 @@ class SolverWorker(QThread):
                                 continue                                                             
                                 
                             combo_name_clean = str(combo_name).strip()
+                            excluded = [str(name).strip() for name, _ in combo_obj.cases
+                                        if str(name).strip() in excluded_from_combos]
+                            if excluded:
+                                reason = "Combination skipped: " + "; ".join(excluded_from_combos[key] for key in excluded)
+                                excluded_from_combos[combo_name_clean] = reason
+                                self.batch_case_failures.append({"case":combo_name_clean,"message":reason})
+                                pending_combos.remove((combo_name, combo_obj))
+                                processed_count += 1
+                                progress_made = True
+                                continue
                             merge_prog = 60 + int((processed_count / total_combos) * 35)
                             cb(f"Batch Runner: Merging Combo '{combo_name_clean}'...", merge_prog)
                             
@@ -727,7 +787,8 @@ class SolverWorker(QThread):
                             print("Worker Warning: Circular dependency detected or missing base cases. Aborting remaining combinations.")
                             break
 
-                    cb("Worker: All Load Combinations completed successfully.", 100)
+                    cb("Worker: Load combinations processed; see the reported case failures."
+                       if excluded_from_combos else "Worker: All Load Combinations completed successfully.", 100)
 
                 success = True
 
@@ -1065,7 +1126,20 @@ class SolverWorker(QThread):
                 success = run_linear_static_analysis(self.input_path, self.output_path, self.case_name, progress_callback=cb)
             
             if success:
-                self.signal_finished.emit(True, "Analysis Completed Successfully.")
+                # A batch can produce usable independent cases even when one
+                # OpenSees case or a dependent combination was rejected.
+                if self.case_type == "Batch Run" and self.batch_case_failures and getattr(temp_model, "analysis_engine", "native") == "opensees":
+                    failed_names = {f["case"] for f in self.batch_case_failures}
+                    complete = [n for n in run_sequence if n not in failed_names]
+                    details = [r["message"] for r in self.batch_case_details.values() if r["status"]=="complete"]
+                    for failure in self.batch_case_failures:
+                        failure["batch_outcome"] = "partial success" if complete else "failed"
+                        failure["completed_cases"] = complete
+                        failure["verified_siblings"] = details
+                    self.signal_finished.emit(bool(complete), "Partial success: "+", ".join(complete)+
+                        ". Failed: "+", ".join(sorted(failed_names)) if complete else "All requested cases failed: "+", ".join(sorted(failed_names)))
+                else:
+                    self.signal_finished.emit(True, "Analysis Completed Successfully.")
             else:
                 self.signal_finished.emit(False, "Solver Engine returned failure status.")
                 

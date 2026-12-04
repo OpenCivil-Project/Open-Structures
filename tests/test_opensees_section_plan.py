@@ -117,9 +117,10 @@ class SectionPlanGeometryTests(unittest.TestCase):
         np.testing.assert_array_equal(ops.nodeCoord(8765), [2., 3., 4.])
         self.assertEqual(raw, before)
 
-    def test_radau_automatic_lengths_and_trapezoid_splits_match_current_runner(self):
+    def test_radau_overlap_and_valid_stations_on_trapezoid_splits(self):
         import openseespy.opensees as ops
         from core.opensees_port.OS_OP import OpenCivilToOpenSees
+        from core.opensees_port.os_integration import MechanismError
         self.addCleanup(ops.wipe)
         for relative in (True, False):
             with self.subTest(relative=relative):
@@ -133,6 +134,19 @@ class SectionPlanGeometryTests(unittest.TestCase):
                                      "dir": "X", "l_type": "Force"})
                 converter = OpenCivilToOpenSees(raw)
                 converter.enable_nonlinear("Corotational", 16, 5, hinge="radau", hinge_lp=None,
+                                           bar_slip=False, fiber_mesh_mode="uniaxial")
+                with self.assertRaises(MechanismError) as rejected:
+                    converter.build_model()
+                invalid = build_section_overlay(raw, "Cyclic")["frames"][0]
+                self.assertEqual(rejected.exception.record["reason"], invalid["integration_error"]["reason"])
+                self.assertTrue(invalid["detailed"])
+                self.assertFalse(invalid["stations"] or invalid["hinge_regions"])
+
+                # Synthetic quadrature check: 8 * .003 m fits even in this
+                # fixture's shortest .05 m segment. No specimen Lp is inferred.
+                raw["load_cases"][1]["opensees"]["hinge_length"] = .003
+                converter = OpenCivilToOpenSees(raw)
+                converter.enable_nonlinear("Corotational", 16, 5, hinge="radau", hinge_lp=.003,
                                            bar_slip=False, fiber_mesh_mode="uniaxial")
                 converter.build_model()
                 frame = build_section_overlay(raw, "Cyclic")["frames"][0]

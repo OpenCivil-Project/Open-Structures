@@ -338,7 +338,14 @@ def rectangular_confinement(mander, area_lookup: dict | None = None, *, effectiv
         gap = max(0.0, w_l / (n_bars - 1) - db_long)
         return (n_bars - 1) * (gap ** 2)
 
-    sum_wi2 = 2.0 * _face_sum_wi2(w_lx, ny) + 2.0 * _face_sum_wi2(w_ly, nx)
+    along2 = getattr(mander, "long_bar_stations_local2", ())
+    along3 = getattr(mander, "long_bar_stations_local3", ())
+    if effective_legs and along2 and along3:
+        diameter = mander.long_bar_diameter
+        sum_wi2 = 2.0 * sum((b - a - diameter) ** 2 for stations in (along2, along3)
+                             for a, b in zip(stations, stations[1:]))
+    else:
+        sum_wi2 = 2.0 * _face_sum_wi2(w_lx, ny) + 2.0 * _face_sum_wi2(w_ly, nx)
 
     s_prime = max(0.0, s - tie_dia)
 

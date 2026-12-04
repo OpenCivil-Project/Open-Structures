@@ -33,6 +33,9 @@ NON-parallel joint offsets they differ from native by ~1e-6.
 """
 
 import json
+from core.opensees_port.os_integration import MechanismError, canonical, emit as emit_fiber, signed_hinge_option
+from core.opensees_port.os_bond import assigned_ends, connection_settings
+from core.opensees_port.os_equilibrium import StaticBalance
 import time
 import numpy as np
 import openseespy.opensees as ops
@@ -110,6 +113,7 @@ class OpenCivilToOpenSees:
         self.diaphragm_master_nodes = {}                               
         self.element_mass_kg = {}                                                             
         self.element_local_axes = {}                                                                 
+        self.segment_axes = {}
         self.split_info = {}                                                              
 
         self.unsupported = []                                                         
@@ -134,10 +138,11 @@ class OpenCivilToOpenSees:
         self._primary_alg = 'Newton'
 
     def build_model(self, case_name=None):
-        """case_name (optional): the case about to run. Only used to find ground displacements
-        (those restrained DOFs must be driven, not fixed)."""
+        """Build geometry and constraints for the requested case and its prerequisite loads."""
         if case_name is not None:
+            from core.opensees_port.os_case_scope import case_patterns
             self.case_name = case_name
+            self.chain_patterns = case_patterns(self.load_cases, case_name)
         if self._nl_builder is not None and self._nl_builder.fiber_mesh_mode == "uniaxial":
             from core.opensees_port.os_fiber_mesh import normalize_active_dofs
             self.active_dofs = list(normalize_active_dofs((self.d.get("info") or {}).get("active_dofs")))
@@ -152,6 +157,17 @@ class OpenCivilToOpenSees:
     def _collect_imposed(self):
         self.imposed = {}
         lc = self.load_cases.get(self.case_name) if self.case_name else None
+        if self._nl_builder is not None:
+            # Remove fixed SPs only for DOFs actually driven in this chain.
+            for load in self.d.get("loads",[]):
+                if load.get("type")!="ground_displacement" or load.get("pattern") not in getattr(self,"chain_patterns",set()): continue
+                nid=load["node_id"]
+                for i,key in enumerate(("ux","uy","uz","rx","ry","rz")):
+                    if load.get(key,0):
+                        if not (self.nodes[nid]["restraints"][i] or not self.active_dofs[i]):
+                            raise MechanismError("unsupported_equilibrium",f"imposed displacement on free DOF {nid}:{i+1}")
+                        self.imposed[(nid,i+1)]=0.
+            return
         if not lc or lc.get('type') not in ('Linear Static',):
             return
         scales = {}
@@ -186,7 +202,7 @@ class OpenCivilToOpenSees:
             fix = []
             for i in range(6):
                 fixed = bool(r[i]) or not self.active_dofs[i]
-                if fixed and (nid, i + 1) in self.imposed:
+                if fixed and (nid, i + 1) in self.imposed and self._nl_builder is None:
                     fixed = False                                                                      
                 fix.append(1 if fixed else 0)
             if any(fix):
@@ -199,11 +215,11 @@ class OpenCivilToOpenSees:
         Translation block and rotation block are each diagonalised (eigenvectors become the
         zeroLength -orient axes), so coupled (off-diagonal) springs inside a block are exact.
         Translation<->rotation coupling cannot be represented and is reported."""
-        K = np.array(n['spring_matrix'], dtype=float)
-        K = 0.5 * (K + K.T)
-        kmax = float(np.max(np.abs(K))) if K.size else 0.0
-        if kmax <= 0.0:
+        from core.opensees_port.os_integration import joint_spring_stiffness
+        K = joint_spring_stiffness(n["spring_matrix"])
+        if K is None:
             return
+        kmax = float(np.max(np.abs(K)))
         if float(np.max(np.abs(K[:3, 3:]))) > 1e-9 * kmax:
             self.unsupported.append(
                 f"node {nid}: spring has translation-rotation coupling terms; they are dropped "
@@ -254,7 +270,7 @@ class OpenCivilToOpenSees:
     def _build_diaphragms(self):
         """Native convention: master = node with the smallest id in the group, exact
         elimination of slave perp1/perp2/rot about the diaphragm axis. No extra node."""
-        from error_definitions import SolverException
+        from core.solver.linear_static.error_definitions import SolverException
         constraint_axis = {c['name']: c.get('axis', 'Z') for c in self.d.get('constraints', [])}
         groups = {c: [] for c in constraint_axis}
         for nid, n in self.nodes.items():
@@ -313,8 +329,9 @@ class OpenCivilToOpenSees:
         node at the shape's boundaries instead.
         """
         pts = set()
+        scope = getattr(self, "chain_patterns", None)
         for load in self.d.get('loads', []):
-            if load.get('element_id') != eid:
+            if (scope is not None and load.get("pattern") not in scope) or load.get('element_id') != eid:
                 continue
             ltype = load.get('type')
             if ltype == 'member_point':
@@ -525,6 +542,8 @@ class OpenCivilToOpenSees:
             E, G = sp['E'], sp['G']
             L_total, L_clear = g['L_total'], g['L_clear']
             if L_clear <= 1e-9:
+                if self._nl_builder and self.sections[el['sec_name']].get('reinforcement'):
+                    raise MechanismError('invalid_integration','rigid end zones consume the entire member',member=eid,segment_length_m=L_clear)
                 self.unsupported.append(f"element {eid}: rigid end zones consume the whole member")
                 continue
             scale_ax = L_clear / L_total                                                                  
@@ -565,6 +584,8 @@ class OpenCivilToOpenSees:
                 ops.geomTransf(self._transf_kind, tag, *vecxz.tolist())
                 return tag
 
+            self._member_id = eid
+            self._member_beam_nodes = (bi, bj)
             if not split_ts:
                 transf_tag = make_transf()
                 self._emit_beam(eid, bi, bj, E, G, A, J, I33, I22, As3, As2, transf_tag, el['sec_name'])
@@ -601,10 +622,13 @@ class OpenCivilToOpenSees:
             }
 
     def _check_unsupported_data(self):
+        scope = getattr(self, "chain_patterns", None)
         for load in self.d.get('loads', []):
+            if scope is not None and load.get("pattern") not in scope:
+                continue
             ltype = load.get('type')
             pat = load.get('pattern')
-            if ltype in ('nodal', 'member_dist', 'member_point'):
+            if ltype in ('nodal', 'member_dist', 'member_point', 'ground_displacement'):
                                                                                        
                 continue
             self.unsupported.append(
@@ -613,6 +637,8 @@ class OpenCivilToOpenSees:
             if self.d.get(name):
                 self.unsupported.append(f"{len(self.d[name])} {name} entries skipped (not supported in v1)")
         for lp in self.load_patterns.values():
+            if scope is not None and lp["name"] not in scope:
+                continue
             if lp.get('auto_lateral', 'None') != 'None':
                 self.unsupported.append(
                     f"load pattern '{lp['name']}': auto-lateral '{lp['auto_lateral']}' not converted")
@@ -709,6 +735,21 @@ class OpenCivilToOpenSees:
             if load.get('pattern') != pattern_name:
                 continue
             ltype = load.get('type')
+            if ltype=="ground_displacement" and self._nl_builder is not None:
+                for i,key in enumerate(("ux","uy","uz","rx","ry","rz")):
+                    if load.get(key,0):
+                        identity=(load["node_id"],i+1)
+                        if identity in self._driven:
+                            raise MechanismError("unsupported_equilibrium",f"multiple imposed displacement patterns on {identity}")
+                        self._driven.add(identity)
+                        ops.remove("sp",*identity)
+                        ops.sp(*identity, float(load[key])*scale)
+            if self._nl_builder and ltype in ("member_dist","member_point") and load.get("element_id") not in self.split_info:
+                raise MechanismError("unsupported_equilibrium","member load has no constructed host",member=load.get("element_id"))
+            if self._nl_builder and ltype=="member_dist" and not self._is_simple_full_span_udl(load):
+                geometry=self.elem_geom[load["element_id"]]
+                if geometry["ri"] or geometry["rj"]:
+                    raise MechanismError("unsupported_equilibrium","trapezoidal load on a member with rigid end zones is unsupported",member=load["element_id"])
             if ltype == 'nodal':
                 self._apply_nodal_load(load, scale)
             elif ltype == 'member_dist':
@@ -764,6 +805,8 @@ class OpenCivilToOpenSees:
 
         dist = self._point_load_t(load, L_total) * L_total
         if dist < ri - 1e-9 or dist > L_total - rj + 1e-9:
+            if self._nl_builder and P_val:
+                raise MechanismError("unsupported_equilibrium","member point load inside a rigid zone has no emitted load",member=eid)
             return
         vx = g['axes'][0]
         node_tag, lever = None, np.zeros(3)
@@ -1020,7 +1063,8 @@ class OpenCivilToOpenSees:
         "path_mode": "Single Target", "disp_history": [],
         "n_int_pts": 5, "fiber_size_ratio": 16,
         "fiber_mesh_mode": "grid", "strip_bending_depth": "local3",
-        "integration": "Lobatto", "hinge_length": 0.0, "bar_slip": False, "safety_check": True,
+        "integration": "Lobatto", "hinge_length": 0.0, "safety_check": True,
+        "member_options": {}, "hinge_end": "Supported", "hinge_interior_points": 2,
         "shear_spring": None, "slip_concrete": "stiff",
         "relax_on_fail": True, "relax_ceiling": 1e-5,
         "slip_R": 0.5, "slip_b": 0.3, "slip_sy_mult": 1.0, "slip_su_mult": 35.0,
@@ -1030,10 +1074,11 @@ class OpenCivilToOpenSees:
     NL_MAX_CUTBACK_DEPTH = 6
 
     def enable_nonlinear(self, transf_kind="Linear", fiber_size_ratio=16, n_int_pts=5,
-                         hinge="radau", hinge_lp=None, bar_slip=True, slip_R=0.5,
+                         hinge="lobatto", hinge_lp=None, bar_slip=None, slip_R=0.5,
                          slip_sy_mult=1.0, slip_su_mult=35.0, slip_b=0.3,
                          shear_spring=None, slip_concrete="stiff",
-                         fiber_mesh_mode="grid", strip_bending_depth="local3"):
+                         fiber_mesh_mode="grid", strip_bending_depth="local3",
+                         member_options=None, hinge_end="Supported", hinge_interior_points=2):
                                                                                                              
         """Call BEFORE build_model(). Frame elements whose section carries
         reinforcement + nonlinear material data become forceBeamColumn
@@ -1044,20 +1089,12 @@ class OpenCivilToOpenSees:
         except ImportError:
             from os_nonlinear import NonlinearSectionBuilder
         self._transf_kind = transf_kind
+        if type(n_int_pts) is not int or not 2 <= n_int_pts <= 10:
+            raise MechanismError("invalid_integration","OpenSees Lobatto station count must be an integer from 2 to 10",member=list(self.elements))
         self._nl_builder = NonlinearSectionBuilder(
             self.d, ops=ops, fiber_size_ratio=int(fiber_size_ratio), n_int_pts=int(n_int_pts),
             fiber_mesh_mode=fiber_mesh_mode, strip_bending_depth=strip_bending_depth)
         self._nl_builder.preflight_confinement()
-        from core.opensees_port.os_nonlinear import MissingUltimateStrengthError
-        for section_name in {element.get("sec_name") for element in self.d.get("elements", [])}:
-            section = self._nl_builder.sections.get(section_name) or {}
-            reinforcement = section.get("reinforcement") or {}
-            material = self._nl_builder.materials.get(reinforcement.get("long_bar_material")) or {}
-            if material.get("fu") == 0:
-                self._nl_builder.plan_section(section_name)
-                if bar_slip:
-                    raise MissingUltimateStrengthError(
-                        f"section '{section_name}': bar slip unavailable: longitudinal fu is missing")
         self._nl_builder.slip_R = float(slip_R)
         self._nl_builder.slip_sy_mult = float(slip_sy_mult)                                                        
         self._nl_builder.slip_su_mult = float(slip_su_mult)
@@ -1065,111 +1102,181 @@ class OpenCivilToOpenSees:
         self._nl_builder.slip_concrete = str(slip_concrete)
         self._nl_builder.shear_spring = dict(shear_spring) if shear_spring else None                                     
         self._nl_shear = bool(shear_spring)
-        self._nl_hinge = str(hinge).lower()
+        try:
+            self._nl_hinge = canonical(hinge)
+        except ValueError as exc:
+            raise MechanismError("invalid_integration",str(exc),member=list(self.elements)) from exc
+        self._member_options = member_options or {}
+        if not isinstance(self._member_options,dict) or set(map(str,self._member_options))-set(map(str,self.elements)):
+            raise MechanismError("unsupported_mechanism","unknown member in OpenSees member assignments")
+        connections = connection_settings(dict(member_options=self._member_options, **({"bar_slip":bar_slip} if bar_slip is not None else {})))
+        self._member_options = connections["member_options"]
+        for eid, member in self.elements.items():
+            name = member.get("sec_name")
+            section = self._nl_builder.sections.get(name) or {}
+            material = self._nl_builder.materials.get((section.get("reinforcement") or {}).get("long_bar_material")) or {}
+            if material.get("fu") == 0:
+                self._nl_builder.plan_section(name)
+                opt = self._member_options.get(str(eid), self._member_options.get(eid, {}))
+                if assigned_ends(opt):
+                    raise MechanismError("unsupported_mechanism", "Bond_SP01 requires reported longitudinal bar ultimate strength (fu)", member=eid)
+        self._hinge_end = hinge_end
+        self._interior = hinge_interior_points
+        self.bond_receipts = []
+        if connections.get("bar_slip"):
+            raise MechanismError("unsupported_mechanism","This case requested Bond_SP01 without specifying a connection. Review Member assignments: assign a frame end and its footing/joint data, or confirm that no ends have bar slip.")
+        if any(assigned_ends(opt) for opt in self._member_options.values()) and slip_concrete not in ("stiff","scaled","full"):
+            raise MechanismError("unsupported_mechanism","unknown concrete slip-section law")
         self._nl_hinge_lp = hinge_lp
-        self._nl_bar_slip = bool(bar_slip)
-        self._nl_builder.hinge_add_sp = (str(hinge).lower() == "radau") and not bool(bar_slip)
         self.slip_elements = []
         self.spring_nodes = []                                                                          
         self.nl_elements = []
 
-    def _slip_nodes(self, ni, nj, sec_name):
-        """If bar_slip is on and exactly one end of this member is a fully-translation-restrained support
-        node, create a coincident free node + a Bond_SP01 zeroLengthSection between support and member, and
-        return the (possibly replaced) member end nodes.  Otherwise returns (ni, nj) unchanged."""
-        if not (getattr(self, "_nl_bar_slip", False) or getattr(self, "_nl_shear", False)):
-            return ni, nj
-        fixed = lambda n: all(self.nodes[n].get('restraints', [False] * 6)[:3]) if n in self.nodes else False
-        if fixed(ni) == fixed(nj):
-            return ni, nj                                                                         
-        sup, free_end = (ni, nj) if fixed(ni) else (nj, ni)
-        p_i, p_j = np.array([self.nodes[ni][k] for k in 'xyz']), np.array([self.nodes[nj][k] for k in 'xyz'])
-        x_ax = (p_j - p_i) / np.linalg.norm(p_j - p_i)                                                       
-        y_ax = np.cross(np.asarray(self._cur_vecxz, float), x_ax); y_ax /= np.linalg.norm(y_ax)
-        sp = self.nodes[sup]
-        orient = (*x_ax.tolist(), *y_ax.tolist())
-        cur = sup
-        _rec = {"support": sup, "slip": None, "shear": None}
-        if getattr(self, "_nl_bar_slip", False):
-            new_node = self._next_free_node_tag; self._next_free_node_tag += 1
-            ops.node(new_node, sp['x'], sp['y'], sp['z'])
-            if self._nl_builder.fiber_mesh_mode == "uniaxial" and not all(self.active_dofs):
-                ops.fix(new_node, *[0 if active else 1 for active in self.active_dofs])
-            z_tag = self._next_free_ele_tag; self._next_free_ele_tag += 1
-            if not self._nl_builder.add_slip_spring(
-                    z_tag, cur, new_node, sec_name, orient,
-                    local_axes=getattr(self, "_cur_local_axes", None)):
-                self.unsupported.append(f"member at node {sup} (section '{sec_name}'): bar slip not converted")
-                return ni, nj
-            self.slip_elements.append(z_tag)
-            cur = new_node
-            _rec["slip"] = new_node
-        if getattr(self, "_nl_shear", False):                                                                             
-            n2 = self._next_free_node_tag; self._next_free_node_tag += 1
-            ops.node(n2, sp['x'], sp['y'], sp['z'])
-            if self._nl_builder.fiber_mesh_mode == "uniaxial" and not all(self.active_dofs):
-                ops.fix(n2, *[0 if active else 1 for active in self.active_dofs])
-            s_tag = self._next_free_ele_tag; self._next_free_ele_tag += 1
-            if self._nl_builder.add_shear_spring(s_tag, cur, n2, sec_name, getattr(self, '_cur_L', 1.0), orient):
-                self.slip_elements.append(s_tag)
-                cur = n2
-                _rec["shear"] = n2
-        if _rec["slip"] is not None or _rec["shear"] is not None:
-            getattr(self, "spring_nodes", []).append(_rec)
-        return (cur, nj) if sup == ni else (ni, cur)
+    def configure_nonlinear(self, kind, block):
+        b = {**self.NL_DEFAULT_BLOCK, **block}
+        self.enable_nonlinear(kind, b["fiber_size_ratio"], b["n_int_pts"], hinge=b["integration"],
+            hinge_lp=b["hinge_length"], bar_slip=b.get("bar_slip"), shear_spring=b["shear_spring"],
+            slip_concrete=b["slip_concrete"], slip_R=b["slip_R"], slip_b=b["slip_b"],
+            slip_sy_mult=b["slip_sy_mult"], slip_su_mult=b["slip_su_mult"],
+            fiber_mesh_mode=b["fiber_mesh_mode"], strip_bending_depth=b["strip_bending_depth"],
+            member_options=b["member_options"], hinge_end=b["hinge_end"], hinge_interior_points=b["hinge_interior_points"])
+
+    def _member_ends(self, ni, nj, sec, opt):
+        eid = self._member_id
+        el = self.elements[eid]
+        assignments = assigned_ends(opt)
+        if set(assignments)-{"I","J"}:
+            raise ValueError("end assignment must be I or J")
+        result, slip_ends = [ni,nj], []
+        x, _, z = self._cur_local_axes
+        for k,end in enumerate(("I","J")):
+            node = el[("n1_id","n2_id")[k]]
+            if result[k] != self._member_beam_nodes[k]:
+                continue
+            slip = end in assignments
+            fixed = all(self.nodes[node].get("restraints",[False]*6)[:3])
+            other = el[("n2_id","n1_id")[k]]
+            shear = self._nl_shear and fixed and not all(self.nodes[other].get("restraints",[False]*6)[:3])
+            if not (slip or shear): continue
+            if any(el.get("rel_"+end.lower(),[])) or result[k]!=node or node in self._diaph_slave_ids:
+                raise ValueError(f"end {end}: a series spring at a release, rigid offset or diaphragm slave is unsupported")
+            cur = node
+            rec = {"support":node,"slip":None,"shear":None}
+            for mode,enabled in (("slip",slip),("shear",shear)):
+                if not enabled: continue
+                new = self._next_free_node_tag; self._next_free_node_tag+=1
+                ops.node(new,*ops.nodeCoord(cur))
+                # The coincident bond interface supplies all six components; its retained end
+                # may have the usual SPs that suppress motion outside the active plane.
+                if mode!="slip" and not all(self.active_dofs):
+                    ops.fix(new,*[int(not d) for d in self.active_dofs])
+                if mode=="slip":
+                    mask=[r for active,r in zip(self.active_dofs,self.nodes[node].get("restraints",[False]*6)) if active]
+                    if any(n==node for n,_ in self.imposed):
+                        raise ValueError("bond gauge retained nodes with imposed support movement are unsupported")
+                    if not mask or (any(mask) and not all(mask)):
+                        raise ValueError("bar slip at a joint with mixed restraints in active directions is unsupported by the unit-gauge interface")
+                etag=self._next_free_ele_tag; self._next_free_ele_tag+=1
+                # Local x always follows member I to J: reverse connectivity at J.
+                a,b=(cur,new) if k==0 else (new,cur)
+                if mode=="slip":
+                    record=self._nl_builder.add_slip_spring(self,etag,a,b,sec,self._cur_local_axes,assignments[end])
+                    self.bond_receipts.append(dict(member=eid,end=end,**record))
+                    slip_ends.append(end)
+                elif not self._nl_builder.add_shear_spring(etag,a,b,sec,self._cur_L,(*x,*(-z))):
+                    raise ValueError(f"end {end}: requested shear spring could not be emitted")
+                self.slip_elements.append(etag)
+                rec[mode]=new
+                cur=new
+            result[k]=cur
+            self.spring_nodes.append(rec)
+        return *result,slip_ends
 
     def _emit_beam(self, tag, ni, nj, E, G, A, J, I33, I22, As3, As2, transf_tag, sec_name):
-        if self._nl_builder is not None:
+        axes=self._cur_local_axes
+        self.segment_axes[tag]=axes
+        builder=self._nl_builder
+        if builder is not None:
+            eid=self._member_id
+            el=self.elements[eid]
+            opt=self._member_options.get(str(eid),self._member_options.get(eid,{}))
             try:
-                ni_eff, nj_eff = self._slip_nodes(ni, nj, sec_name)
-                if getattr(self, "_nl_hinge", "lobatto") == "radau":
-                    lp = self._nl_hinge_lp
-                    ok = self._nl_builder.add_hinge_element(
-                        tag, ni_eff, nj_eff, transf_tag, sec_name,
-                        getattr(self, "_cur_L", 1.0), lp, lp,
-                        local_axes=getattr(self, "_cur_local_axes", None))
-                    if ok and lp and getattr(self, "_nl_bar_slip", False) and (ni_eff, nj_eff) != (ni, nj):
-                        try:
-                            try:
-                                from core.opensees_port.os_nonlinear import hinge_length as _hl
-                            except ImportError:
-                                from os_nonlinear import hinge_length as _hl
-                            _pl = self._nl_builder.built_for_element(tag)["plan"]
-                            _auto = _hl(getattr(self, "_cur_L", 1.0), _pl.slip["fy"], _pl.slip["fu"])
-                            if lp > 1.25 * _auto:
-                                self._nl_builder._warn(
-                                    f"hinge length {lp:g} m is manual while bar slip is ON; the automatic value is "
-                                    f"{_auto:.3g} m. The slip spring already supplies the strain-penetration rotation, "
-                                    f"so a large manual Lp double-counts it (too soft/ductile). Set hinge length to 0 "
-                                    f"(automatic) unless you calibrated it with slip on.")
-                        except Exception:
-                            pass
-                else:
-                    ok = self._nl_builder.add_element(
-                        tag, ni_eff, nj_eff, transf_tag, sec_name,
-                        local_axes=getattr(self, "_cur_local_axes", None))
-                if ok:
+                requested=canonical(opt.get("integration",self._nl_hinge))
+                allow_signed = signed_hinge_option(opt)
+            except (AttributeError,ValueError) as exc:
+                raise MechanismError("invalid_integration",str(exc),member=eid,element=tag) from exc
+            ends=assigned_ends(opt)
+            section=builder.sections.get(sec_name) or {}
+            try:
+                plan=builder.plan_section(sec_name)
+                if plan is None and (ends or opt.get("integration")=="CantileverRadau"):
+                    raise MechanismError("unsupported_mechanism","assigned member mechanism requires a convertible fiber section",member=eid,element=tag)
+            except Exception as exc:
+                from core.opensees_port.os_nonlinear import ConfinementError, MissingUltimateStrengthError
+                nl=(self.materials.get(section.get("mat_name"),{}).get("nonlinear") or {})
+                if (ends or requested=="CantileverRadau" or isinstance(exc,(ConfinementError,MissingUltimateStrengthError))
+                    or nl.get("os_confinement_model","Mander")!="Mander" or nl.get("os_concrete_model")=="ConfinementEnvelope"):
+                    raise
+                plan=None
+                self.unsupported.append(f"member {eid}: fiber section unavailable: {exc}")
+            if plan is not None:
+                initial_i,initial_j=(np.asarray(ops.nodeCoord(n),dtype=float) for n in (ni,nj))
+                if getattr(self,"_use_installation_chord", False):
+                    # A newly activated beam's transformation references the committed installation chord.
+                    initial_i = initial_i + np.asarray(ops.nodeDisp(ni)[:3])
+                    initial_j = initial_j + np.asarray(ops.nodeDisp(nj)[:3])
+                L=float(np.linalg.norm(initial_j-initial_i))
+                nodes=[el["n1_id"],el["n2_id"]]
+                at=[ni==self._member_beam_nodes[0],nj==self._member_beam_nodes[1]]
+                rule=requested; end=None; root_node=None; physical_span=self._cur_L
+                try:
+                    if requested=="CantileverRadau":
+                        end,root_node,physical_span=self._cantilever_end(el,opt.get("hinge_end",self._hinge_end))
+                        k=("I","J").index(end)
+                        if nodes[k]!=root_node or not at[k]: rule="Lobatto"
+                    ni_eff,nj_eff,slip=self._member_ends(ni,nj,sec_name,opt)
+                except Exception as exc:
+                    raise MechanismError("unsupported_mechanism",str(exc),member=eid,element=tag) from exc
+                lens=[0.,0.]
+                try:
+                    user_lp=float(opt.get("hinge_length",self._nl_hinge_lp) or 0.) if rule!="Lobatto" else 0.
+                    span=float(opt.get("shear_span_m",physical_span)) if end else physical_span
+                except (TypeError,ValueError) as exc:
+                    raise MechanismError("invalid_integration","hinge length and shear span must be numeric metres",member=eid,element=tag) from exc
+                if not np.isfinite(user_lp) or user_lp<0 or not np.isfinite(span) or span<=0:
+                    raise MechanismError("invalid_integration","invalid hinge length or shear span",member=eid,element=tag)
+                mode="distributed"
+                if rule!="Lobatto":
+                    for k,side in enumerate(("I","J")):
+                        if end and side!=end: continue
+                        if user_lp:
+                            lens[k]=user_lp; mode="explicit"
+                        elif plan.slip:
+                            from core.opensees_port.os_nonlinear import hinge_length
+                            bar=plan.slip
+                            lens[k]=hinge_length(span if end else L,bar["fy"],bar["fu"])
+                            if side not in slip: lens[k]+=.022*bar["fy"]/1e6*bar["db"]
+                            mode="empirical"
+                        elif end:
+                            raise MechanismError("invalid_integration","empirical single hinge needs bar diameter and fy/fu or an explicit length",member=eid,element=tag)
+                        else:
+                            lens[k]=.08*L; mode="existing 0.08L convention: fu missing"
+                rec=dict(member=eid,element=tag,member_nodes=nodes,segment_nodes=[ni_eff,nj_eff],
+                         local_x=axes[0].tolist(),requested_rule=requested,emitted_rule=rule,
+                         supported_end=end,physical_support_node=root_node,physical_span_m=physical_span,segment_length_m=L,member_clear_length_m=self._cur_L,
+                         segment_origin_m=initial_i.tolist(),shear_span_m=span,hinge_lengths_m=lens,
+                         hinge_length_source=mode,length_evidence=opt.get("length_source"),separate_slip_ends=slip)
+                if allow_signed and rule == "HingeRadau":
+                    rec["allow_signed_hinge_radau"] = True
+                if emit_fiber(builder,tag,ni_eff,nj_eff,transf_tag,sec_name,axes,rec,opt.get("hinge_interior_points",self._interior)):
                     self.nl_elements.append(tag)
                     return
-                if (ni_eff, nj_eff) != (ni, nj):                                                              
-                    self.unsupported.append(f"element {tag}: slip nodes created but element not convertible")
-                self.unsupported.append(
-                    f"element {tag} (section '{sec_name}'): no convertible reinforcement/nonlinear "
-                    f"data -- kept ELASTIC")
-            except Exception as e:
-                from core.opensees_port.os_nonlinear import MissingUltimateStrengthError
-                if isinstance(e, MissingUltimateStrengthError):
-                    raise
-                section = self._nl_builder.sections.get(sec_name) or {}
-                material = self._nl_builder.materials.get(section.get('mat_name')) or {}
-                nonlinear = material.get('nonlinear') or {}
-                if (nonlinear.get('os_confinement_model', 'Mander') != 'Mander' or
-                        nonlinear.get('os_concrete_model') == 'ConfinementEnvelope'):
-                    raise
-                self.unsupported.append(
-                    f"element {tag} (section '{sec_name}'): fiber section build failed "
-                    f"({type(e).__name__}: {e}) -- kept ELASTIC")
-        ops.element('ElasticTimoshenkoBeam', tag, ni, nj, E, G, A, J, I33, I22, As3, As2, transf_tag)
+            if section.get("reinforcement"): self.unsupported.append(f"member {eid} (section '{sec_name}'): no convertible fiber section; kept elastic")
+        ops.element('ElasticTimoshenkoBeam',tag,ni,nj,E,G,A,J,I33,I22,As3,As2,transf_tag)
+
+    def _cantilever_end(self, el, selection):
+        from core.opensees_port.os_integration import cantilever_end
+        return cantilever_end(el, selection, self.nodes, self.elements, self.active_dofs, self._cur_L)
 
     def rigid_slave_tags(self):
         return {a for lst in self.rigid_slaves.values() for a in lst}
@@ -1287,6 +1394,8 @@ class OpenCivilToOpenSees:
                         continue
                     ok = ops.analyze(1)
                     perf["analyze_n"] += 1
+                    if hasattr(self,"recovery"):
+                        self.recovery.append(dict(case=self.active_case,size=size,algorithm=list(a),test=t,tolerance=tv,status=int(ok)))
                     if ok == 0:
                         if tv > tol:
                             self._relaxed.append({"cmd": float(getattr(self, "_cur_cmd", 0.0)),
@@ -1311,6 +1420,9 @@ class OpenCivilToOpenSees:
         t0 = time.perf_counter()
         ok = ops.analyze(1)
         perf["analyze_n"] += 1
+        if ok or depth:
+            if hasattr(self,"recovery"):
+                self.recovery.append(dict(case=getattr(self,"active_case",None),cutback_depth=depth,size=size,primary_status=int(ok),algorithm=self._primary_alg))
         if ok != 0:
             perf["fail_n"] += 1
             if self._primary_alg != "Newton":
@@ -1329,8 +1441,7 @@ class OpenCivilToOpenSees:
         if depth > 0:
             self._set_test()
         if ok == 0:
-            on_ok(size)
-            return 0
+            return on_ok(size) or 0
         if depth >= self.NL_MAX_CUTBACK_DEPTH:
             return ok
         half = size / 2.0
@@ -1351,6 +1462,11 @@ class OpenCivilToOpenSees:
         progress_callback = _opensees_progress(progress_callback)
         info = {"history": None, "states": [], "failed": None, "steps": 0,
                 "control_node": None, "control_dof": None}
+        self.recovery=[]
+        self._driven = set()
+        balance=StaticBalance(self,ops)
+        info["equilibrium"]=balance.report
+        info["verified_cases"]=[]
         self._relaxed = []
         self._perf = {"analyze_n": 0, "analyze_s": 0.0, "fail_n": 0, "capture_n": 0, "capture_s": 0.0,
                       "t_start": time.perf_counter()}
@@ -1411,6 +1527,8 @@ class OpenCivilToOpenSees:
         n_cases = len(chain)
 
         for ci, name in enumerate(chain):
+            self.active_case=name
+            case_start_count=balance.report["checked_increments"]
             lc = self.load_cases[name]
             nlp = lc.get('nl_params') or {}
             blk = dict(self.NL_DEFAULT_BLOCK)
@@ -1421,10 +1539,22 @@ class OpenCivilToOpenSees:
             span_pct = 70 / n_cases
 
             for pat_name, mult in lc.get('loads', []):
+                if mult == 0:
+                    continue
+                if pat_name not in self.load_patterns:
+                    raise MechanismError("unsupported_equilibrium",f"unknown load pattern {pat_name}",case=name)
                 self._apply_self_weight_pattern(pat_name, ts_tag, pat_tag, mult)
                 self._apply_explicit_loads(pat_name, mult)
                 ts_tag += 1
                 pat_tag += 1
+
+            if self.unsupported:
+                raise MechanismError("unsupported_equilibrium","load or structural conversion needs review: "+"; ".join(self.unsupported),case=name)
+            def prepare_balance():
+                try:
+                    balance.prepare()
+                except Exception as exc:
+                    raise MechanismError("unsupported_equilibrium",str(exc),case=name) from exc
 
             if is_last:
                                                                          
@@ -1450,7 +1580,12 @@ class OpenCivilToOpenSees:
                 set_int = lambda size: ops.integrator('LoadControl', size)
                 accepted = {"n": 0, "fraction": 0.0}
 
+                prepare_balance()
                 def on_load_ok(size):
+                    _,failure=balance.increment(case=name,target_index=ti+1,target=tgt,target_units="load factor",increment=accepted["n"]+1)
+                    if failure:
+                        info["failed"]=failure
+                        return -99
                     accepted["n"] += 1
                     accepted["fraction"] += size                                                                       
                     info["steps"] += 1
@@ -1468,13 +1603,13 @@ class OpenCivilToOpenSees:
                         r = self._robust_step(set_int, dlam, on_load_ok)
                         k += 1
                         if r != 0:
+                            if info["failed"]: return info
                             if is_last:
                                 info["failed"] = {"case": name, "step": k, "status": int(r), "target_index": ti + 1}
                                 _finish()
                                 return info
-                            raise SolverException(
-                                "E301", f"OpenSees: case '{name}' did not converge (load step {k}, status {r}); "
-                                        f"cannot continue the chain.")
+                            info["failed"]={"case":name,"step":k,"status":int(r),"target_index":ti+1}
+                            return info
                     lam_cur = tgt
             else:
                 node = nlp.get('disp_control_node_id')
@@ -1487,6 +1622,8 @@ class OpenCivilToOpenSees:
                     raise SolverException("E104", f"Case '{name}': monitored joint {node} does not exist.")
                 dof = self._dof_index(nlp.get('disp_control_dof', 'U1'))
 
+                if dof>3 and self._transf_kind!="Linear":
+                    raise MechanismError("unsupported_equilibrium","finite-rotation global moment balance is not available for rotational control",case=name)
                 if not lc.get('loads'):
                                                                                                 
                     ops.timeSeries('Linear', ts_tag)
@@ -1507,7 +1644,8 @@ class OpenCivilToOpenSees:
                 if step <= 0.0:
                     raise SolverException("E104", f"Case '{name}': step size must be positive.")
 
-                cur = 0.0
+                initial_u=float(ops.nodeDisp(node,dof))
+                cur = initial_u
                 total = 0
                 for t in targets:
                     total += max(1, int(np.ceil(abs(t - cur) / step - 1e-9))) if abs(t - cur) > 1e-15 else 0
@@ -1522,22 +1660,22 @@ class OpenCivilToOpenSees:
                 self._setup_solution(blk)
                 hist = {"u": [], "base": []}
                 done = {"n": 0}
-                state = {"cmd": 0.0}
+                state = {"cmd": initial_u}
 
                 def on_ok(size, node=node, dof=dof, hist=hist, done=done, state=state, total=total):
+                    base,failure=balance.increment(case=name,target_index=k+1,target=t,target_units="m" if dof<=3 else "rad",
+                        increment=done["n"]+1,commanded_disp=float(ops.nodeDisp(node,dof)))
+                    if failure:
+                        info["failed"]=failure
+                        return -99
                     state["cmd"] += size
                     done["n"] += 1
                     hist["u"].append(float(ops.nodeDisp(node, dof)))
-                    hist["base"].append(self._base_reaction_vec())
+                    hist["base"].append(base)
                     if is_last and monitor["m"] is not None:
                         monitor["m"].capture(done["n"], hist["u"][-1], hist["base"][-1])
                     if is_last:
                         _tick(done["n"], min(1.0, done["n"] / max(total, 1)))
-                    if blk.get("safety_check", True) and state["fz0"] is not None:
-                        fz = hist["base"][-1][2]
-                        if abs(fz - state["fz0"]) > 1e-3 * max(abs(state["fz0"]), 1e-9):
-                            state["unsafe"] = (done["n"], fz, state["fz0"])
-
                 set_int = lambda size, node=node, dof=dof: ops.integrator('DisplacementControl', node, dof, size)
                 progress_callback(f"Case '{name}': displacement control on joint {node}, "
                                   f"{len(targets)} target(s), ~{total} steps...", base_pct)
@@ -1554,12 +1692,7 @@ class OpenCivilToOpenSees:
                         _msg = f"drift/event monitor unavailable ({type(_e).__name__}: {_e})"
                         info["monitor_error"] = _msg
                         progress_callback(f"  [!] {_msg}", base_pct)
-                state["fz0"] = None
-                state["unsafe"] = None
-                if blk.get("safety_check", True):
-                    _fz0 = self._base_reaction_vec()[2]
-                    if abs(_fz0) > 1e-9:
-                        state["fz0"] = _fz0
+                prepare_balance()
                 info["history"] = hist
                 failed = False
                 for k, t in enumerate(targets):
@@ -1571,13 +1704,9 @@ class OpenCivilToOpenSees:
                     for _ in range(n):
                         self._cur_cmd = state["cmd"]
                         r = self._robust_step(set_int, du, on_ok)
-                        if r == 0 and state["unsafe"] is not None:
-                            _n, _fz, _fz0 = state["unsafe"]
-                            progress_callback(
-                                f"  [!] SAFETY CHECK: vertical reaction {_fz:.6g} differs from the "
-                                f"starting value {_fz0:.6g} by more than 0.1% at step {_n}; stopped. "
-                                f"Results up to this step are kept.", base_pct)
-                            r = -99
+                        if info["failed"]:
+                            info["steps"]=done["n"]
+                            return info
                         if r != 0:
                             info["failed"] = {"case": name, "target_index": k + 1,
                                               "commanded_disp": state["cmd"], "status": int(r)}
@@ -1601,9 +1730,15 @@ class OpenCivilToOpenSees:
                     if is_last:
                         _finish()
                         return info
-                    raise SolverException(
-                        "E301", f"OpenSees: case '{name}' did not converge; cannot continue the chain.")
+                    return info
 
+            if balance.report["checked_increments"]==case_start_count:
+                _,failure=balance.increment(case=name,target_index=0,target=0.,target_units="initial state",increment=0)
+                if failure:
+                    info["failed"]=failure
+                    return info
+            info["verified_cases"].append({"case":name,"role":"target" if is_last else "internal preload",
+                    "status":"balanced","checked_increments":balance.report["checked_increments"]-case_start_count})
             if not is_last:
                 ops.loadConst('-time', 0.0)
         _finish()
@@ -1626,6 +1761,8 @@ class OpenCivilToOpenSees:
 
         ts_tag, pat_tag = 1, 1
         for pat_name, mult in lc['loads']:
+            if mult == 0:
+                continue
             self._apply_self_weight_pattern(pat_name, ts_tag, pat_tag, mult)
             self._apply_explicit_loads(pat_name, mult)
             ts_tag += 1
@@ -1740,7 +1877,7 @@ def opensees_modal_backend(oc_data, node_index, M_diag, is_free, num_modes, case
         def progress_callback(msg, pct):
             pass
     conv = OpenCivilToOpenSees(oc_data)
-    conv.build_model()
+    conv.build_model(case_name)
     progress_callback("OpenSees model built for modal analysis...", 36)
 
     total = len(M_diag)
@@ -1955,6 +2092,62 @@ def run_opensees_linear_static(oc_data, output_json_path, case_name, progress_ca
     return True
 
 def run_opensees_nonlinear_static(oc_data, output_json_path, case_name, progress_callback=None):
+    from core.opensees_port.os_recovery import checked_recovery
+    case = next((c for c in oc_data.get("load_cases", []) if c["name"] == case_name), {})
+    enabled = (case.get("opensees") or {}).get("equilibrium_recovery", False)
+    if type(enabled) is not bool:
+        raise ValueError("equilibrium_recovery must be true or false")
+    if enabled:
+        return checked_recovery(oc_data, output_json_path, case_name, progress_callback)
+    return _run_static_attempt(oc_data, output_json_path, case_name, progress_callback)
+
+
+def _run_static_attempt(oc_data, output_json_path, case_name, progress_callback=None):
+    from pathlib import Path
+    from core.compact_json import write_json as write_compact
+    path=Path(output_json_path)
+    log=path.with_suffix(".opensees.log")
+    ops.logFile(str(log), "-noEcho")
+    try:
+        ok=_nonlinear_static(oc_data,str(path),case_name,progress_callback)
+    except MechanismError as error:
+        error.record.setdefault("case", case_name)
+        if progress_callback:
+            progress_callback(f"OpenSees {error.record['case']}: {error}", 98)
+        payload={"status":"INVALID","info":{"engine":"opensees","type":"Nonlinear Static","case_name":case_name,
+                 "analysis_outcome":error.record["outcome"],"failed_steps":[error.record],"warnings":[str(error)]}}
+        path.write_text(json.dumps(payload,indent=2),encoding="utf8")
+        ok=False
+    finally:
+        import os
+        ops.logFile(os.devnull)  # release the case log and restore console echo
+    engine_warnings=[]; validity=[]
+    if log.exists():
+        with log.open(encoding="utf8",errors="replace") as lines:
+            for line in lines:
+                if any(s in line.lower() for s in ("warning","unknown","not supported","failed","invalid")):
+                    message=line.strip()
+                    if any(s in message.lower() for s in ("input values in ksi","unknown","not supported","not implemented","ignoring","invalid material")) and message not in validity:
+                        validity.append(message)
+                    if message not in engine_warnings and len(engine_warnings)<100: engine_warnings.append(message)
+    payload=json.loads(path.read_text(encoding="utf8"))
+    meta=payload["info"]
+    meta.update(engine_log=str(log),engine_warnings=engine_warnings)
+    # Convergence/cutback messages accompany rejected numerical attempts. A
+    # missing load/material or incompatible unit warning invalidates the model.
+    if validity:
+        meta.update(analysis_outcome="unsupported_equilibrium",opensees_history=None)
+        meta.setdefault("failed_steps",[]).append(dict(case=case_name,outcome="unsupported_equilibrium",reason=validity))
+        meta["warnings"].extend(validity)
+        ok=False
+    if not ok: payload["status"]="INCOMPLETE" if meta.get("analysis_outcome")=="incomplete" else "INVALID"
+    with path.open("w",encoding="utf8") as stream:
+        write_compact(payload,stream,n_items=1000000)
+    if ok and progress_callback:
+        progress_callback("Static analysis complete; equilibrium checked.",100)
+    return ok
+
+def _nonlinear_static(oc_data, output_json_path, case_name, progress_callback=None):
     """
     Runs one Nonlinear Static case through OpenSees (openseespy) -- v1: it runs,
     and writes displacements / reactions / base reaction in the same JSON shape
@@ -2005,24 +2198,13 @@ def run_opensees_nonlinear_static(oc_data, output_json_path, case_name, progress
 
     progress_callback("Building OpenSees model...", 10)
     conv = OpenCivilToOpenSees(oc_data)
-    radau = str(target_blk.get('integration', 'Lobatto')).lower().startswith('hinge')
-    lp_user = float(target_blk.get('hinge_length') or 0.0)
-    conv.enable_nonlinear(kinds[worst], target_blk['fiber_size_ratio'], target_blk['n_int_pts'],
-                          hinge="radau" if radau else "lobatto",
-                          hinge_lp=lp_user if (radau and lp_user > 0.0) else None,
-                          bar_slip=bool(target_blk.get('bar_slip', False)),
-                          shear_spring=target_blk.get('shear_spring') or None,
-                          slip_concrete=target_blk.get('slip_concrete', 'stiff'),
-                          slip_R=float(target_blk.get('slip_R', 0.5)), slip_b=float(target_blk.get('slip_b', 0.3)),
-                          slip_sy_mult=float(target_blk.get('slip_sy_mult', 1.0)), slip_su_mult=float(target_blk.get('slip_su_mult', 35.0)),
-                          fiber_mesh_mode=target_blk.get('fiber_mesh_mode', 'grid'),
-                          strip_bending_depth=target_blk.get('strip_bending_depth', 'local3'))
-    if radau:
-        progress_callback("INTEGRATION: HingeRadau, Lp = "
-                          + (f"{lp_user:g} m (user)" if lp_user > 0.0 else "automatic"), 11)
-    conv.build_model()
+    conv.configure_nonlinear(kinds[worst], target_blk)
+    progress_callback(f"INTEGRATION: {conv._nl_hinge}",11)
+    conv.build_model(case_name)
 
     progress_callback(f"OPENSEES NONLINEAR STATIC  | chain: {' -> '.join(chain)}", 12)
+    if len(chain) > 1:
+        progress_callback(f"Preload and target use the elements and integration from '{case_name}' in one OpenSees domain.",12)
     progress_callback(f"GEOMETRIC NONLINEARITY: {['None', 'P-Delta', 'Large Displacements'][worst]}", 12)
     progress_callback(f"FIBER ELEMENTS (forceBeamColumn): {len(conv.nl_elements)} of {len(conv.elements)}", 12)
     if conv._nl_builder is not None and conv._nl_builder.warnings:
@@ -2040,10 +2222,13 @@ def run_opensees_nonlinear_static(oc_data, output_json_path, case_name, progress
                                            max_states=int(tnl.get('max_saved_states', 100) or 0))
 
     progress_callback("Extracting results...", 92)
-    results = conv.get_results_dict()
-
+    failed=info.get("failed")
+    invalid=bool(failed and failed.get("outcome"))
+    # The engine has committed the rejected increment; never display that state.
+    results=({"displacements":{},"reactions":{},"base_reaction":{}} if invalid else conv.get_results_dict())
     try:
-        from core.units import unit_registry
+        from core.units import make_unit_converter
+        unit_registry=make_unit_converter(oc_data.get("info",{}).get("units") or "Model display units")
         to_len, to_force = unit_registry.to_display_length, unit_registry.to_display_force
         len_name, force_name = unit_registry.length_unit_name, unit_registry.force_unit_name
     except Exception:
@@ -2066,13 +2251,19 @@ def run_opensees_nonlinear_static(oc_data, output_json_path, case_name, progress
         dof = info["control_dof"]
         u = info["history"]["u"]
         V = [-b[dof - 1] for b in info["history"]["base"]]                                     
+        rotation=dof>3
+        if rotation:
+            to_force=lambda v: unit_registry.to_display_force(v)*unit_registry.to_display_length(1.)
+            to_len=lambda v:v
+            len_name,force_name="rad",force_name+"_"+len_name
         hist_meta = {"control_node": info["control_node"], "control_dof": dof,
-                     "u_m": u, "V_N": V, "base_reaction": info["history"]["base"]}
+                     ("rotation_rad" if rotation else "u_m"):u, ("moment_Nm" if rotation else "V_N"):V,
+                     "base_reaction": info["history"]["base"]}
         csv_path = (output_json_path[:-len("_results.json")] + "_history.csv"
                     if output_json_path.endswith("_results.json") else output_json_path + ".history.csv")
         try:
             with open(csv_path, 'w') as f:
-                f.write(f"step,u_{len_name},V_{force_name},u_m,V_N,u_slip_m,u_shear_m,u_flex_m\n")
+                f.write(f"step,u_{len_name},V_{force_name},{'rotation_rad,moment_Nm' if rotation else 'u_m,V_N'},u_slip_m,u_shear_m,u_flex_m\n")
                 for i, (ui, vi) in enumerate(zip(u, V), start=1):
                     _d = drift_by_step.get(i)
                     _dd = ",".join(f"{x:.9g}" for x in _d) if _d else ",,"
@@ -2102,18 +2293,28 @@ def run_opensees_nonlinear_static(oc_data, output_json_path, case_name, progress
         ctrl_dof = ("U1", "U2", "U3")[best_d]
 
     failed = info.get("failed")
+    receipts = list(conv._nl_builder.integration_receipts.values())
     meta_info = {
         "version": "OpenSees (openseespy)",
         "type": "Nonlinear Static",
         "case_name": case_name,
         "engine": "opensees",
         "chain": chain,
+        "element_settings_case": case_name,
         "geom_nonlin": ['None', 'P-Delta', 'Large Displacements'][worst],
         "dofs": len(conv.nodes) * 6,
         "steps_accepted": info["steps"],
+        "analysis_outcome": failed.get("outcome","incomplete") if failed else "complete",
+        "opensees_equilibrium":info["equilibrium"],
+        "verified_cases":info["verified_cases"],
+        "opensees_integration":receipts,
+        "opensees_bond_interfaces":conv.bond_receipts,
+        "opensees_material_commands":conv._nl_builder.material_commands,
+        "opensees_bond_formulation":"SI model with native ksi/in Bond_SP01 unit gauges, v1" if conv.bond_receipts else None,
         "fiber_elements": len(conv.nl_elements),
         "failed_steps": [failed] if failed else [],
-        "relaxed_steps": info.get("relaxed_steps", []),
+        "relaxed_steps": list(conv._relaxed),
+        "numerical_recovery":conv.recovery,
         "time_elapsed": f"{time.time() - start_time:.4f} sec",
         "history_csv": csv_path,
         "disp_control": bool(saved_states),
@@ -2131,19 +2332,20 @@ def run_opensees_nonlinear_static(oc_data, output_json_path, case_name, progress
         "opensees_hinge_history": info["hinge_history"] or None,
         "opensees_drift_history": drift_rec,
         "opensees_damage_events": events,
-        "warnings": (list(conv.unsupported)
+        "warnings": (list(conv.unsupported) + list(conv._nl_builder.warnings)
                      + ([f"[monitor] {info['monitor_error']}"] if info.get("monitor_error") else [])
                      + ([f"[monitor] {w}" for w in mon.warnings] if mon is not None else [])),
     }
     progress_callback("Writing results to disk...", 96)
+    if invalid:
+        info["hinge_states"] = {}
     writer = ResultWriter(output_json_path)
     writer.write_results(results, meta_info, saved_states=saved_states,
                          hinge_states=info["hinge_states"])
 
     if failed:
-        progress_callback(f"[!] STOPPED EARLY: OpenSees failed to converge in case '{failed['case']}' "
-                          f"(status {failed['status']}); results are up to the last converged step.", 98)
-    progress_callback("A N A L Y S I S   C O M P L E T E (OpenSees)", 100)
+        progress_callback(f"OpenSees stopped in {failed['case']}: {failed}",98)
+        return False
     return True
 
 if __name__ == '__main__':

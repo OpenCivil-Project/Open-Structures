@@ -82,9 +82,17 @@ class ManderConfinementData:
     tie_paths: list = field(default_factory=list)
     tie_supported_x: list = field(default_factory=list)
     tie_supported_y: list = field(default_factory=list)
+    # Used by the OpenSees frame adapter when a face has explicit bar gaps.
+    long_bar_stations_local2: list[float] = field(default_factory=list)
+    long_bar_stations_local3: list[float] = field(default_factory=list)
+    long_bar_diameter: float = 0.0
 
     def to_dict(self):
-        return dict(self.__dict__)
+        data = dict(self.__dict__)
+        for key in ("long_bar_stations_local2", "long_bar_stations_local3", "long_bar_diameter"):
+            if not data[key]:
+                del data[key]
+        return data
 
     @staticmethod
     def from_dict(d):
@@ -224,8 +232,23 @@ class ReinforcementData:
     bottom_bar_size: str = ""
     bottom_bar_count: int = 0
 
+    # OpenSees rectangular columns: clear_cover is measured inward along local
+    # 2 (width b). An absent local-3 override shares that cover on all faces.
+    # Both distances end at the OUTSIDE of the tie. Native uses clear_cover.
+    clear_cover_local3: float | None = None
+    # OpenSees rectangular columns: centre-to-centre gaps in metres. Each
+    # list applies to both opposite faces, starting at the negative local end.
+    long_bar_gaps_local2: list[float] = field(default_factory=list)
+    long_bar_gaps_local3: list[float] = field(default_factory=list)
+
     def to_dict(self):
-        return dict(self.__dict__)
+        data = dict(self.__dict__)
+        if self.clear_cover_local3 is None:
+            del data["clear_cover_local3"]
+        for key in ("long_bar_gaps_local2", "long_bar_gaps_local3"):
+            if data[key] == []:
+                del data[key]
+        return data
 
     @staticmethod
     def from_dict(d):

@@ -23,6 +23,8 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QPointF
 from PyQt6.QtGui import QGuiApplication, QPainter, QPen, QColor
 from core.properties import ReinforcementData
+from core.reinforcement_geometry import (RJ_LAYOUT, RJ_NOTE, STALE_HOOPS_NOTE, hoop_paths_span_core,
+                                         j_hook_stations, longitudinal_bar_gaps)
 from core.mander_model import effective_leg_count, EFFECTIVE_LEGS_HELP
 from app.ui.theme import apply_dialog_style
 from app.ui.details_panel import DetailsPanel
@@ -278,7 +280,7 @@ class TieHoopGeometryDialog(QDialog):
 class AdvancedTieGeometryDialog(QDialog):
     """Transactional editor shared by preview geometry and section reinforcement."""
     def __init__(self, paths, supported_x, supported_y, scale, core_dims, counts,
-                 calculator, length_scale=1.0, length_unit="m", parent=None, circular=False):
+                 calculator, length_scale=1.0, length_unit="m", parent=None, circular=False, j_hooks=False):
         super().__init__(parent)
         apply_dialog_style(self)
         self.setWindowTitle("Advanced Tie Geometry")
@@ -298,6 +300,8 @@ class AdvancedTieGeometryDialog(QDialog):
         self.note.setWordWrap(True)
         if circular:
             self.note.setText("Circular geometry comes from the section's hoop diameter and spacing.")
+        if j_hooks:
+            self.note.setText(RJ_NOTE + " Enter the documented face-bar numbers, including corners.")
         root.addWidget(self.note)
         self.geometry_button = QPushButton("Edit hoop coordinates...")
         self.geometry_button.clicked.connect(self._edit_paths)
@@ -315,16 +319,18 @@ class AdvancedTieGeometryDialog(QDialog):
         for edit in (self.supported_x, self.supported_y):
             edit.setToolTip("One-based bar numbers separated by commas. Include both face corner bars. "
                             "SR needs these for explicit hoops or nonuniform supports.")
-            edit.setEnabled(calculator == "SaatciogluRazvi" and not circular)
+            edit.setEnabled((j_hooks or calculator == "SaatciogluRazvi") and not circular)
         form.addRow("Supported bars on vertical face", self.supported_x)
         form.addRow("Supported bars on horizontal face", self.supported_y)
         for edit in (self.supported_x, self.supported_y):
-            form.setRowVisible(edit, calculator == "SaatciogluRazvi" and not circular)
+            form.setRowVisible(edit, (j_hooks or calculator == "SaatciogluRazvi") and not circular)
         self.scale_edit = QLineEdit(str(scale))
         form.addRow("Transverse steel ratio scale", self.scale_edit)
         self.scale_edit.setToolTip("Multiplier on the calculated transverse steel ratio. The default is 1.")
         root.addLayout(form)
-        if calculator == "Mander" or circular:
+        if j_hooks:
+            self.paths_edit.clear()
+        if calculator == "Mander" or circular or j_hooks:
             for widget in (self.geometry_button, self.raw_toggle, self.paths_edit):
                 widget.setEnabled(False)
                 widget.hide()
@@ -373,7 +379,7 @@ def _rebar_materials(model):
 
 class ReinforcementDialog(QDialog):
     def __init__(self, model, config: str, reinforcement: ReinforcementData | None = None, parent=None,
-                 core_dims=None, confinement_model="Mander"):
+                 core_dims=None, confinement_model="Mander", rectangular_section=True):
         super().__init__(parent)
         apply_dialog_style(self)
         self.setWindowTitle("Reinforcement Data")
@@ -381,6 +387,10 @@ class ReinforcementDialog(QDialog):
         self.resize(760, 700)
 
         self.model = model
+        self.directional_covers = rectangular_section and config == "rectangular" and getattr(model, "analysis_engine", "native") == "opensees"
+        self._saved_cover3 = getattr(reinforcement, "clear_cover_local3", None)
+        self._saved_bar_gaps = {axis: getattr(reinforcement, f"long_bar_gaps_local{axis}", []) for axis in (2, 3)}
+        self._saved_layout = getattr(reinforcement, "tie_layout", "rect")
         self.config = config                                                                         
         self.core_dims = core_dims
         self.confinement_model = confinement_model
@@ -501,8 +511,23 @@ class ReinforcementDialog(QDialog):
         long_form.setVerticalSpacing(6)
 
         self.col_cover = QLineEdit("0.04")
-        long_form.addRow("Clear cover [m]", self.col_cover)
+        long_form.addRow("Cover normal to local 2 faces (width b) [m]" if self.directional_covers
+                         else "Clear cover [m]", self.col_cover)
         self.col_cover.setToolTip("Distance to the outside face of the transverse reinforcement, in metres.")
+        if self.directional_covers:
+            self.shared_cover = QCheckBox("Use the same cover in both directions")
+            self.shared_cover.setChecked(True)
+            self.col_cover3 = QLineEdit(self.col_cover.text())
+            self.col_cover3.setToolTip("Distance inward from either ±local 3 face to the outside of the tie.")
+            long_form.addRow(self.shared_cover)
+            long_form.addRow("Cover normal to local 3 faces (depth h) [m]", self.col_cover3)
+            self.col_cover3.setEnabled(False)
+            self.shared_cover.toggled.connect(self.col_cover3.setDisabled)
+            def sync_cover(*_):
+                if self.shared_cover.isChecked():
+                    self.col_cover3.setText(self.col_cover.text())
+            self.shared_cover.toggled.connect(sync_cover)
+            self.col_cover.textChanged.connect(sync_cover)
 
         if self.config == "rectangular":
             self.col_n3 = QLineEdit("3")
@@ -517,6 +542,14 @@ class ReinforcementDialog(QDialog):
         self.col_bar_size.addItems(self.rebar_ids)
         self.col_bar_size.setCurrentText("#9")
         long_form.addRow("Bar size", self.col_bar_size)
+        if self.directional_covers:
+            self.col_bar_gaps = {}
+            for axis in (2, 3):
+                edit = self.col_bar_gaps[axis] = QLineEdit()
+                edit.setPlaceholderText("Even spacing")
+                edit.setToolTip("Optional centre-to-centre gaps for both opposite faces, starting at the negative "
+                                "local end. Include gaps next to the corners. Separate metres by spaces or commas.")
+                long_form.addRow(f"Bar gaps along local {axis} [m]", edit)
 
         bars_column.addWidget(long_group)
         bars_column.addStretch()
@@ -548,8 +581,10 @@ class ReinforcementDialog(QDialog):
         self.col_tie_layout = QComboBox()
         self.col_tie_layout.addItem("Rectangular hoop + cross-ties", "rect")
         if self.config == "rectangular":
-            self.col_tie_layout.addItem("Rectangular + octagonal ties", "rect_octagonal")
-            self.col_tie_layout.addItem("Interlocking hoops", "rect_interlocking")
+            self.col_tie_layout.addItem("Rectangular + octagonal ties (RO)", "rect_octagonal")
+            self.col_tie_layout.addItem("Interlocking hoops (RI)", "rect_interlocking")
+            if self.directional_covers:
+                self.col_tie_layout.addItem("Rectangular ties with J-hooks (RJ)", RJ_LAYOUT)
         os_form.addRow("Tie Layout:", self.col_tie_layout)
         self.col_rho_scale = QLineEdit("1.0")
         self.os_group.setToolTip("These are the section reinforcement inputs used by the OpenSees analysis.")
@@ -623,13 +658,19 @@ class ReinforcementDialog(QDialog):
             return
         layout = self.col_tie_layout.currentData() or "rect"
         wording = {"rect": "Straight Tie Legs", "rect_octagonal": "Supported Bars per Face",
-                   "rect_interlocking": "Tie Legs Crossing Cut"}[layout]
+                   "rect_interlocking": "Tie Legs Crossing Cut", RJ_LAYOUT: "Perimeter legs + open shanks"}[layout]
         self.lbl_col_ties3.setText(f"{wording} in 3-dir")
         self.lbl_col_ties2.setText(f"{wording} in 2-dir")
         if hasattr(self, "col_geometry_note"):
             self._sync_geometry_note()
 
     def _sync_geometry_note(self, *_):
+        if self.col_tie_layout.currentData() == RJ_LAYOUT:
+            self.col_geometry_details.setText(RJ_NOTE)
+            self.col_geometry_note.setText("Enter both sets of supported bars in Advanced tie geometry." if
+                self.confinement_model == "ModifiedKentPark" else "RJ needs Modified Kent–Park on the assigned concrete material.")
+            self.col_geometry_note.show()
+            return
         if self.confinement_model == "Mander":
             note = "Mander uses tie layout and counts; explicit hoops and supported-bar numbers are ignored."
         elif self.config == "circular":
@@ -657,6 +698,8 @@ class ReinforcementDialog(QDialog):
             if self.col_tie_paths.toPlainText().strip():
                 messages.append("Custom hoop coordinates are ignored by Mander." if self.confinement_model == "Mander"
                                 else "Custom hoop geometry.")
+                if self.confinement_model != "Mander" and self._hoops_stale():
+                    messages.append(STALE_HOOPS_NOTE)
             elif self.col_tie_layout.currentData() == "rect_interlocking" and self.confinement_model != "Mander":
                 messages.append("Interlocking hoops need coordinates in Advanced tie geometry.")
             if self.confinement_model == "SaatciogluRazvi" and self.col_tie_layout.currentData() == "rect_interlocking":
@@ -671,6 +714,22 @@ class ReinforcementDialog(QDialog):
         self.col_geometry_note.setText(" ".join(messages))
         self.col_geometry_note.setVisible(bool(messages))
 
+    def _hoops_stale(self):
+        """Stored hoops that no longer reach the core edges (section resized after entry)."""
+        try:
+            dims = self.core_dims() if callable(self.core_dims) else self.core_dims
+            paths = parse_tie_paths(self.col_tie_paths.toPlainText())
+            return bool(paths and dims and all(math.isfinite(v) and v > 0 for v in dims)
+                        and not hoop_paths_span_core(paths, *dims))
+        except Exception:
+            return False
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # The caller's core-size callback only works once this dialog is returned, so refresh the note here.
+        if hasattr(self, "col_geometry_note"):
+            self._sync_geometry_note()
+
     def _open_advanced_tie_geometry(self):
         try:
             dims = self.core_dims() if callable(self.core_dims) else self.core_dims
@@ -681,7 +740,8 @@ class ReinforcementDialog(QDialog):
                 parse_tie_supported(self.col_supported_x.text(), counts[0]),
                 parse_tie_supported(self.col_supported_y.text(), counts[1]),
                 float(self.col_rho_scale.text()), dims, counts,
-                self.confinement_model, parent=self, circular=self.config == "circular")
+                self.confinement_model, parent=self, circular=self.config == "circular",
+                j_hooks=self.col_tie_layout.currentData() == RJ_LAYOUT)
         except ValueError as exc:
             QMessageBox.warning(self, "Tie Geometry", str(exc))
             return
@@ -757,6 +817,9 @@ class ReinforcementDialog(QDialog):
 
         if r.design_type == "column":
             self.col_cover.setText(str(r.clear_cover))
+            if self.directional_covers and r.clear_cover_local3 is not None:
+                self.shared_cover.setChecked(False)
+                self.col_cover3.setText(str(r.clear_cover_local3))
             self.col_bar_size.setCurrentText(r.long_bar_size or "#9")
             self.col_tie_size.setCurrentText(r.tie_bar_size or "#4")
             self.col_tie_spacing.setText(str(r.tie_spacing))
@@ -771,6 +834,9 @@ class ReinforcementDialog(QDialog):
             if self.config == "rectangular":
                 self.col_n3.setText(str(r.num_bars_3dir))
                 self.col_n2.setText(str(r.num_bars_2dir))
+                if self.directional_covers:
+                    for axis, edit in self.col_bar_gaps.items():
+                        edit.setText(" ".join(repr(gap) for gap in self._saved_bar_gaps[axis]))
                 self.col_ties3.setText(str(r.num_ties_3dir))
                 self.col_ties2.setText(str(r.num_ties_2dir))
             else:
@@ -785,6 +851,28 @@ class ReinforcementDialog(QDialog):
             self.beam_bot_count.setText(str(r.bottom_bar_count))
             self.beam_tie_size.setCurrentText(r.tie_bar_size or "#3")
             self.beam_tie_spacing.setText(str(r.tie_spacing))
+
+    def column_covers(self):
+        c2 = float(self.col_cover.text())
+        c3 = float(self.col_cover3.text()) if self.directional_covers and not self.shared_cover.isChecked() else c2
+        if any(not math.isfinite(c) or c < 0 for c in (c2, c3)):
+            raise ValueError("Clear cover must be finite and nonnegative")
+        return c2, c3
+
+    def _column_bar_gaps(self, data):
+        if not self.directional_covers:
+            return self._saved_bar_gaps
+        gaps = {axis: [float(x) for x in edit.text().replace(",", " ").split()]
+                for axis, edit in self.col_bar_gaps.items()}
+        if not any(gaps.values()):
+            return gaps
+        diameter = next(bar["diameter"] for bar in self.model.rebar_sizes if bar["id"] == data.long_bar_size)
+        tie_diameter = next(bar["diameter"] for bar in self.model.rebar_sizes if bar["id"] == data.tie_bar_size)
+        core = self.core_dims() if callable(self.core_dims) else self.core_dims
+        for i, (axis, values) in enumerate(gaps.items()):
+            span = None if core is None else core[i] - tie_diameter - diameter
+            longitudinal_bar_gaps(values, getattr(data, f"num_bars_{axis}dir"), span, diameter, axis=axis)
+        return gaps
 
     def _save(self):
         if not self.combo_long_mat.currentText() or not self.combo_tie_mat.currentText():
@@ -804,16 +892,25 @@ class ReinforcementDialog(QDialog):
 
             if design_type == "column":
                 data.clear_cover = float(self.col_cover.text() or 0)
+                if self.directional_covers:
+                    data.clear_cover, c3 = self.column_covers()
+                    data.clear_cover_local3 = None if self.shared_cover.isChecked() else c3
+                elif self.config == "rectangular":
+                    data.clear_cover_local3 = self._saved_cover3
                 data.long_bar_size = self.col_bar_size.currentText()
                 data.tie_bar_size = self.col_tie_size.currentText()
                 data.tie_spacing = float(self.col_tie_spacing.text() or 0)
-                data.tie_layout = self.col_tie_layout.currentData() or "rect"
+                preserve_rj = (self._saved_layout == RJ_LAYOUT and self.config == "rectangular"
+                               and getattr(self.model, "analysis_engine", "native") != "opensees")
+                data.tie_layout = self._saved_layout if preserve_rj else self.col_tie_layout.currentData() or "rect"
                 data.rho_s_scale = float(self.col_rho_scale.text() or 1.0)
                 if not math.isfinite(data.rho_s_scale) or data.rho_s_scale < 0:
                     raise ValueError("Tie ratio scale factor must be finite and nonnegative")
                 if self.config == "rectangular":
                     data.num_bars_3dir = int(self.col_n3.text() or 0)
                     data.num_bars_2dir = int(self.col_n2.text() or 0)
+                    for axis, gaps in self._column_bar_gaps(data).items():
+                        setattr(data, f"long_bar_gaps_local{axis}", list(gaps))
                     if getattr(self.model, "analysis_engine", "native") == "opensees":
                         def read_legs(edit, direction):
                             text = edit.text()
@@ -829,6 +926,11 @@ class ReinforcementDialog(QDialog):
                     data.tie_paths = parse_tie_paths(self.col_tie_paths.toPlainText())
                     data.tie_supported_x = parse_tie_supported(self.col_supported_x.text(), data.num_bars_3dir)
                     data.tie_supported_y = parse_tie_supported(self.col_supported_y.text(), data.num_bars_2dir)
+                    if data.tie_layout == RJ_LAYOUT and not preserve_rj:
+                        if self.confinement_model != "ModifiedKentPark":
+                            raise ValueError("Select Modified Kent–Park on the concrete material before assigning RJ")
+                        j_hook_stations(data.num_bars_3dir, data.num_bars_2dir, data.num_ties_3dir,
+                                        data.num_ties_2dir, data.tie_supported_x, data.tie_supported_y, data.tie_paths)
                 else:
                     data.num_bars_circ = int(self.col_ncirc.text() or 0)
             else:

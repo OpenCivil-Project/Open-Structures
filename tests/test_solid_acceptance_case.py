@@ -10,6 +10,7 @@ import io
 import json
 from pathlib import Path
 import tempfile
+from tests.scratch_paths import workspace_scratch
 import time
 import unittest
 
@@ -41,14 +42,14 @@ class ActualUserBeamIntegrationTests(unittest.TestCase):
         plan=plan_solid_case(dm,'GRAV')
         self.assertEqual(plan.options.max_iterations,40)
         self.assertEqual(plan.options.relative_force_tolerance,1e-4)
-        messages=[]; live=root/'.agent'/'acceptance_elastic_live.txt'
+        messages=[]; live=workspace_scratch()/'acceptance_elastic_live.txt'
         live.write_text('Reduced4increment/case actual-user elastic integration started\n',encoding='utf-8')
         def progress(message,percent):
             messages.append(message)
             with live.open('a',encoding='utf-8') as stream:
                 stream.write(f'{time.monotonic()-started:.3f}s {message}\n')
             print(message,flush=True)
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as directory:
             result_path=Path(directory)/'actual_beam_reduced.json'
             success,dm,records,u=run_solid_analysis(str(source),'GRAV-3',existing_dm=dm,
                 nonlinear=True,nonlinear_options=plan.options,load_factors=[.25,.5,.75,1.],
@@ -103,7 +104,7 @@ class ActualUserBeamIntegrationTests(unittest.TestCase):
                     'mesh_target_size':.6,'support_mapping':'exact_adjusted_end_caps_fragmented_joint_interfaces',
                     'embedded_segments':len(dm.solid_solver.bars),'elapsed_seconds':time.monotonic()-started,
                     'cases':summaries}
-            (root/'.agent'/'acceptance_elastic_reduced.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
+            (workspace_scratch()/'acceptance_elastic_reduced.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
         self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(),initial_hash)
         self.assertTrue(any('accepted' in message for message in messages))
 

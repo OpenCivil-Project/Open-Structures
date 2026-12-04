@@ -263,6 +263,7 @@ class MCanvas3D(FrameLoadDisplayMixin, AreaLoadDisplayMixin, gl.GLViewWidget):
         self._opensees_overlay_items = []
         self._opensees_overlay_plan = None
         self._opensees_overlay_labels = []
+        self._section_warning_legend = None
         self._local_axis_items = []
         self._local_axis_labels = []
         self.show_slabs = True
@@ -2298,6 +2299,9 @@ void main() {
         self._opensees_overlay_plan = None
         self._opensees_overlay_labels = []
         if not getattr(self, 'show_opensees_sections', False) or not self.current_model:
+            warning_legend = getattr(self, '_section_warning_legend', None)
+            if warning_legend is not None:
+                warning_legend.hide()
             return
         if getattr(self, 'view_deflected', False):
             self._opensees_overlay_plan = {'messages': [
@@ -4524,6 +4528,7 @@ void main() {
     def _frame_display_legend_rows(self):
         """Keep normal mesh inspection to a small set of names and color keys."""
         from graphic.opensees_section_overlay import OVERLAY_COLORS
+        from graphic.section_warning_legend import display_length
         rows = []
         plan = getattr(self, '_opensees_overlay_plan', None) or {}
 
@@ -4543,7 +4548,45 @@ void main() {
                 mesh = (detail.get('preview') or {}).get('fiber_mesh') or {}
                 count = detail.get('fiber_count', mesh.get('fiber_count', 0))
                 rows.append([(f"Frame {detail['element_id']} / {detail['section_name']}", None)])
-                rows.append([(f"{count} fibers / section  |  {len(detail.get('stations', []))} stations", None)])
+                issue = detail.get('integration_error')
+                if issue:
+                    rows.append([(f"{issue['rule']}  ·  0 stations", None)])
+                    rows.append([(f"{count} fibers  ·  midspan section for inspection", None)])
+                    if 'hinge_lengths_m' in issue:
+                        li, lj = issue['hinge_lengths_m']
+                        ends = (f"I and J: {display_length(li)}" if li == lj else
+                                f"I: {display_length(li)}   J: {display_length(lj)}")
+                        rows.append([(f"Lp   {ends}", None)])
+                else:
+                    stations = detail.get('stations', [])
+                    rule = detail.get('integration')
+                    if rule:
+                        rows.append([('Integration', None), (rule, None)])
+                        rows.append([('Fibers / section', None), (str(count), None)])
+                        families = [f"{sum(s.get('family') == family for s in stations)} {name}"
+                                    for family, name in (('Radau', 'end Radau'), ('Gauss', 'interior Gauss'), ('Lobatto', 'Lobatto'))
+                                    if any(s.get('family') == family for s in stations)]
+                        rows.append([(f"Stations ({len(stations)})", None), (' + '.join(families) or str(len(stations)), None)])
+                    else:
+                        rows.append([(f"{count} fibers / section  |  {len(stations)} stations", None)])
+                    regions = [r for r in detail.get('hinge_regions', ()) if 'quadrature_length' in r]
+                    if regions:
+                        groups = {}
+                        for region in regions:
+                            groups.setdefault(region['segment_index'], []).append(region)
+                        for index, ends in groups.items():
+                            prefix = f"Segment {index + 1}  ·  " if len(detail['segments']) > 1 else ""
+                            dimensions = {}
+                            for r in ends:
+                                dimensions.setdefault((r['length'], r['length_source'], r['quadrature_length']), []).append(r['member_end'])
+                            for (lp, source, span), sides in dimensions.items():
+                                end = ' and '.join(sides)
+                                if detail.get('physical_support_node') is not None:
+                                    end = f"Support {end} (node {detail['physical_support_node']})"
+                                rows.append([(f"{prefix}Lp · {end}", None), (f"{display_length(lp)} ({source})", None)])
+                                rows.append([('4 Lp span', None), (display_length(span) + (' per end' if len(sides) > 1 else ''), None)])
+                            rem = ends[0]['interior_length']
+                            rows.append([('Overlap' if rem < 0 else 'Gauss span', None), (display_length(abs(rem)), None)])
                 for name, key, color in (
                     ('Depth', 'depth_vector', 'depth'),
                     ('Strips', 'strip_vector', 'strip'),
@@ -4560,10 +4603,16 @@ void main() {
             if frames:
                 rows.append([(name, OVERLAY_COLORS[key]) for name, key in (
                     ('Core', 'core'), ('Cover', 'cover'), ('Rebar', 'rebar'))])
-                keys = [('Stations', OVERLAY_COLORS['stations'])]
+                families = {s.get('family') for f in frames for s in f.get('stations', ())}
+                keys = [('End Radau', OVERLAY_COLORS['radau'])] if 'Radau' in families else []
+                if 'Gauss' in families:
+                    keys.append(('Interior Gauss', OVERLAY_COLORS['stations']))
+                if 'Lobatto' in families or None in families:
+                    keys.append(('Lobatto' if 'Lobatto' in families else 'Stations', OVERLAY_COLORS['stations']))
                 if any(frame.get('hinge_regions') for frame in frames):
-                    keys.append(('Lp', OVERLAY_COLORS['regions']))
-                rows.append(keys)
+                    keys.append(('4 Lp span', OVERLAY_COLORS['regions']))
+                if keys:
+                    rows.append(keys)
         if getattr(self, 'show_local_axes', False):
             if not rows:
                 rows.append([('Local axes', None)])
@@ -4572,19 +4621,26 @@ void main() {
         return rows
 
     def _draw_frame_display_overlay(self, painter, mvp, w, h):
-        """Short direction labels and a compact color key for optional overlays."""
+        """Draw direction labels, station keys and the full integration messages."""
         from PyQt6.QtGui import QFont, QFontMetrics
         show_axes = bool(getattr(self, 'show_local_axes', False))
         show_sections = bool(getattr(self, 'show_opensees_sections', False))
         if not show_axes and not show_sections:
+            warning_legend = getattr(self, '_section_warning_legend', None)
+            if warning_legend is not None:
+                warning_legend.hide()
             return
         font = QFont('Segoe UI', 9)
         painter.setFont(font)
+        from graphic.opensees_section_overlay import draw_section_annotations
         label_sources = []
+        annotations = []
         if show_axes:
             label_sources.extend(getattr(self, '_local_axis_labels', []))
         if show_sections:
-            label_sources.extend(getattr(self, '_opensees_overlay_labels', []))
+            section_labels = getattr(self, '_opensees_overlay_labels', [])
+            label_sources.extend(label for label in section_labels if 'section_corners' not in label)
+            annotations = [label for label in section_labels if 'section_corners' in label]
         for label in label_sources:
             screen = self._project_to_screen(*label['position'], mvp, w, h)
             if screen and 0 <= screen[0] < w and 0 <= screen[1] < h:
@@ -4594,18 +4650,40 @@ void main() {
                 painter.setPen(color)
                 painter.drawText(int(screen[0]) + 5, int(screen[1]) - 5, label['text'])
         rows = self._frame_display_legend_rows()
+        warning_legend = getattr(self, '_section_warning_legend', None)
+        if show_sections:
+            if warning_legend is None:
+                from graphic.section_warning_legend import SectionWarningLegend
+                self._section_warning_legend = warning_legend = SectionWarningLegend(self)
+            plan = getattr(self, '_opensees_overlay_plan', None) or {}
+            messages = warning_legend.messages_for(plan)
+            detail = next((f for f in plan.get('frames', ()) if f.get('detailed') and f.get('integration')), None)
+            if messages or detail:
+                left = False
+                if detail and w >= 660:
+                    midpoint = (np.asarray(detail['origin']) + detail['end']) / 2
+                    screen = self._project_to_screen(*midpoint, mvp, w, h)
+                    left = screen is not None and screen[0] > w * .55
+                warning_legend.paint(painter, rows, w, h, left=left)
+                if annotations:
+                    draw_section_annotations(painter, annotations, self._project_to_screen,
+                                             mvp, w, h, warning_legend.panel)
+                return
+        if warning_legend is not None and (not show_sections or not warning_legend.panel.isEmpty()):
+            warning_legend.hide()
         if not rows or w < 260 or h < 200:
             return
         metrics = QFontMetrics(font)
         width = min(305, max(220, w // 3))
-        x, y = w - width - 12, min(132, h // 4)
+        x = w - width - 12
         row_height = metrics.height() + 6
-        shown_rows = rows[:max(1, (h - y - 30) // row_height)]
+        shown_rows = rows[:max(1, (h - 30) // row_height)]
         total = len(shown_rows) * row_height + 16
+        y = h - total - 12
         painter.save()
         painter.setPen(QPen(QColor(125, 135, 145, 160), 1))
-        painter.setBrush(QColor(250, 252, 255, 235))
-        painter.drawRoundedRect(QRect(x, y, width, total), 7, 7)
+        painter.setBrush(QColor(255, 255, 255, 246))
+        painter.drawRoundedRect(QRect(x, y, width, total), 0, 0)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         row_y = y + 8
         for row in shown_rows:
@@ -6157,6 +6235,10 @@ void main() {
             self._update_beam_col_preview(event.pos().x(), event.pos().y())
 
     def wheelEvent(self, event):
+        warning_legend = getattr(self, '_section_warning_legend', None)
+        if (warning_legend is not None and self.show_opensees_sections and self.current_model
+                and warning_legend.scroll_wheel(event)):
+            return
         delta = event.angleDelta().y()
         pos   = event.position()
         self._snap_screen_xy = None
@@ -8651,6 +8733,9 @@ void main() {
             print(f"Accel overlay error: {e}")
 
         # Paint the overlays into the framebuffer so they also appear in captures.
+        warning_legend = getattr(self, '_section_warning_legend', None)
+        if warning_legend is not None and (not self.show_opensees_sections or not self.current_model):
+            warning_legend.hide()
         if self.current_model:
             painter = QPainter(self)
             try:

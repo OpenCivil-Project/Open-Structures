@@ -55,7 +55,7 @@ class UniaxialRunnerTests(unittest.TestCase):
                     converter.build_model()
                 self.assertEqual(converter.active_dofs, expected)
 
-    def test_auxiliary_nodes_lock_inactive_dofs_only_for_opted_in_mesh(self):
+    def test_shear_node_locks_inactive_dofs_and_bond_gauge_has_no_extra_sp(self):
         axes = OS_OP.element_local_axes((0., 0., 0.), (0., 0., 3.), 0.)
         for mode in ("grid", "uniaxial"):
             with self.subTest(mode=mode):
@@ -65,36 +65,38 @@ class UniaxialRunnerTests(unittest.TestCase):
                 calls = []
                 converter._nl_builder = SimpleNamespace(
                     fiber_mesh_mode=mode,
-                    add_slip_spring=lambda *args, **kwargs: calls.append((args, kwargs)) or True,
+                    add_slip_spring=lambda *args: calls.append(args) or {"bars":[]},
                     add_shear_spring=lambda *args, **kwargs: True,
                 )
-                converter._nl_bar_slip = converter._nl_shear = True
+                converter._nl_shear = True
+                converter._member_id=1;converter._member_beam_nodes=[1,2];converter.bond_receipts=[]
                 converter._cur_local_axes, converter._cur_vecxz = axes, axes[1]
                 converter._cur_L = 3.
                 converter.slip_elements, converter.spring_nodes = [], []
                 ops = RecordingOps()
+                ops.nodeCoord=lambda tag: [0.,0.,0.]
                 with patch.object(OS_OP, "ops", ops):
-                    nodes = converter._slip_nodes(1, 2, data["sections"][0]["name"])
-                self.assertNotEqual(nodes, (1, 2))
-                self.assertIs(calls[0][1]["local_axes"], axes)
+                    ni,nj,ends=converter._member_ends(1,2,data["sections"][0]["name"],
+                        data["load_cases"][-1]["opensees"]["member_options"]["1"])
+                self.assertNotEqual(ni,1);self.assertEqual(nj,2);self.assertEqual(ends,["I"])
+                self.assertIs(calls[0][-2], axes)
                 fixes = [args for name, args in ops.calls if name == "fix"]
-                self.assertEqual(len(fixes), 2 if mode == "uniaxial" else 0)
-                for fix in fixes:
-                    self.assertEqual(fix[1:], (0, 1, 0, 1, 0, 1))
+                self.assertEqual(fixes,[(converter.spring_nodes[0]["shear"],0,1,0,1,0,1)])
 
     def test_member_emission_passes_effective_local_axes(self):
         data = cyclic_column_model()
-        axes = OS_OP.element_local_axes((0., 0., 0.), (0., 0., 3.), 90.)
+        data["elements"][0]["beta"]=90.
         converter = OS_OP.OpenCivilToOpenSees(data)
-        converter._cur_local_axes = axes
-        calls = []
-        converter._nl_builder = SimpleNamespace(
-            add_element=lambda *args, **kwargs: calls.append((args, kwargs)) or True,
-        )
-        converter._nl_hinge = "lobatto"
-        converter._emit_beam(7, 1, 2, 1., 1., 1., 1., 1., 1., 1., 1., 1, "C")
-        self.assertIs(calls[0][1]["local_axes"], axes)
-        self.assertEqual(converter.nl_elements, [7])
+        converter.configure_nonlinear("Linear",{"integration":"Lobatto","fiber_mesh_mode":"uniaxial"})
+        axes=np.asarray(converter._element_geometry(1)["axes"])
+        try:
+            with patch.object(OS_OP,"emit_fiber",wraps=OS_OP.emit_fiber) as emit:
+                converter.build_model()
+            self.assertEqual(len(converter.nl_elements),1)
+            np.testing.assert_allclose(emit.call_args.args[6],axes)
+            self.assertTrue(converter._nl_builder.integration_receipts[converter.nl_elements[0]]["verified"])
+        finally:
+            OS_OP.ops.wipe()
 
     def test_recorder_uses_each_emitted_variant_and_draws_isolated_strip_cells(self):
         cells = {
@@ -109,6 +111,7 @@ class UniaxialRunnerTests(unittest.TestCase):
                  for tag, depth in ((10, "local3"), (11, "local2"))}
         builder = SimpleNamespace(
             _built={"Shared": built[10]},
+            integration_receipts={tag:{"emitted_rule":"Lobatto","hinge_lengths_m":[0.,0.]} for tag in built},
             built_for_element=lambda tag: built[tag],
             fiber_cells_for_built=lambda info: [cells[info["tag"]]],
         )
@@ -142,7 +145,8 @@ class UniaxialRunnerTests(unittest.TestCase):
 
     def test_default_recorded_metadata_and_fibers_have_no_new_mesh_fields(self):
         built = {"plan": SimpleNamespace(cap_cells=[]), "mesh": {"policy": {"mode": "grid"}}}
-        builder = SimpleNamespace(_built={"C": built}, built_for_element=lambda tag: built)
+        builder = SimpleNamespace(_built={"C": built}, built_for_element=lambda tag: built,
+                                  integration_receipts={1:{"emitted_rule":"Lobatto","hinge_lengths_m":[0.,0.]}})
         converter = SimpleNamespace(_nl_builder=builder, nl_elements=[1],
                                     elements={1: {"sec_name": "C"}}, split_info={1: {"ele_tags": [1]}})
 

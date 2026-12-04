@@ -53,7 +53,7 @@ _ENUMS = {
     (ReinforcementData, "confinement_type"): {"ties", "spiral"},
 }
 for _cls in (ManderConfinementData, ReinforcementData):
-    _ENUMS[_cls, "tie_layout"] = {"rect", "rect_octagonal", "rect_interlocking"}
+    _ENUMS[_cls, "tie_layout"] = {"rect", "rect_octagonal", "rect_interlocking", "rect_j_hooks"}
 
 
 def _number(value, label, *, positive=False, nonnegative=False):
@@ -167,9 +167,9 @@ class FamilyRegistry:
                       if isinstance(item, property) and not name.startswith("_"))
         return result
 
-    def writable_fields(self, family, obj):
+    def writable_fields(self, family, obj, model=None):
         if family in adapter_cases.families:
-            return adapter_cases.writable_fields(family, obj)
+            return adapter_cases.writable_fields(family, obj, model)
         if isinstance(obj, _NESTED):
             result = {field.name for field in fields(obj)}
             # These require dedicated workflow/catalog/topology validation. Saved
@@ -475,7 +475,13 @@ class FamilyRegistry:
                     raise ValueError(f"{name} references an undefined bar size")
             depth = getattr(obj, "d", getattr(obj, "h", math.inf))
             width = getattr(obj, "b", depth)
-            if reinf.clear_cover * 2 >= min(depth, width):
+            if (getattr(model, "analysis_engine", "native") == "opensees"
+                    and isinstance(obj, RectangularSection) and reinf.design_type == "column"):
+                from core.reinforcement_geometry import rectangular_covers
+                c2, c3 = rectangular_covers(reinf)
+                if 2*c2 >= width or 2*c3 >= depth:
+                    raise ValueError("Directional covers must leave a positive reinforced core in both axes")
+            elif reinf.clear_cover * 2 >= min(depth, width):
                 raise ValueError("clear_cover must leave a positive reinforced core")
             for name in ("num_ties_3dir", "num_ties_2dir"):
                 self._validate_legs(getattr(reinf, name), model)

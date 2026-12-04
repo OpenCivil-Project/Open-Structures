@@ -8,8 +8,8 @@ saved .mf file, in this process, with no UI. Prints
 
 Put this file in the project root (the folder that contains core/ and app/), then:
 
-    python -u profile_solve.py "C:\\path\\to\\model.mf" DEAD --no-profile     <- true wall-clock stages
-    python -u profile_solve.py "C:\\path\\to\\model.mf" DEAD                  <- same, with cProfile (runs slower)
+    python -u profile_solve.py "Example_Project/model.mf" DEAD --no-profile     <- true wall-clock stages
+    python -u profile_solve.py "Example_Project/model.mf" DEAD                  <- same, with cProfile (runs slower)
 
 The .mf is the file the app already saved for the run. Results are written to your temp
 folder and deleted afterwards - your real *_results.json files are not touched.

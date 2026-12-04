@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 
 from core.mander_model import bar_area_m2, effective_leg_count
-from core.reinforcement_geometry import rectangular_octagonal_paths
+from core.reinforcement_geometry import RJ_LAYOUT, j_hook_stations, rectangular_octagonal_paths
 
 
 MODELS = {
@@ -315,7 +315,11 @@ def _supported_spacing(geometry, axis, span):
         increment = (bars - 1) // (legs - 1)
         stations = list(range(0, bars, increment))
     # Use the largest actual unsupported gap when support gaps are unequal.
-    gap = max(b - a for a, b in zip(stations, stations[1:])) * span / (bars - 1)
+    centres = getattr(geometry, "long_bar_stations_local" + ("3" if axis == "x" else "2"), ())
+    if centres:
+        gap = max(centres[b] - centres[a] for a, b in zip(stations, stations[1:]))
+    else:
+        gap = max(b - a for a, b in zip(stations, stations[1:])) * span / (bars - 1)
     return gap, stations
 
 
@@ -341,6 +345,21 @@ supported bar indices resolve irregular SR support spacing.
     if shape == "Confined_Rect":
         bc = _number(geometry.x_leg_spacing, "x core dimension")
         hc = _number(geometry.y_leg_spacing, "y core dimension")
+        if geometry.tie_layout == RJ_LAYOUT:
+            if model != "ModifiedKentPark":
+                raise ValueError("RJ supports Modified Kent–Park by geometric steel volume only; hook anchorage pressure is unreported")
+            sx, sy = j_hook_stations(geometry.num_long_x, geometry.num_long_y,
+                                     geometry.num_x_legs, geometry.num_y_legs,
+                                     geometry.tie_supported_x, geometry.tie_supported_y, geometry.tie_paths)
+            # Per pitch: one perimeter plus ONE span per open shank. Never
+            # close the shanks or count the unmeasured bend/return lengths.
+            rho_x = (2 + len(sx)) * area / (hc * spacing)
+            rho_y = (2 + len(sy)) * area / (bc * spacing)
+            result = modified_kent_park(fc, rho_x + rho_y, fyh, min(bc, hc), spacing)
+            result.update(bc=bc, hc=hc, rho_x=rho_x, rho_y=rho_y, tie_layout=RJ_LAYOUT,
+                          perimeter_m=2*(bc+hc), open_shank_length_m=len(sx)*bc + len(sy)*hc,
+                          supported_x=list(geometry.tie_supported_x), supported_y=list(geometry.tie_supported_y))
+            return result
         rho_x, rho_y, rho_s, paths = _rectangular_ratios(geometry, bc, hc, area, spacing)
         if model == "ModifiedKentPark":
             result = modified_kent_park(fc, rho_s, fyh, min(bc, hc), spacing)

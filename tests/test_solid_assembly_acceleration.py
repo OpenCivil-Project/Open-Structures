@@ -6,6 +6,7 @@ import os
 import pstats
 import sys
 import tempfile
+from tests.scratch_paths import workspace_scratch
 import unittest
 import numpy as np
 
@@ -214,7 +215,7 @@ class SolidAssemblyAccelerationTests(unittest.TestCase):
             self.assertLessEqual(len(observer._parallel_profile_stats.stats), initial+10)
         else:
             self.assertIsNone(observer._parallel_profile_stats)
-        with tempfile.TemporaryDirectory(dir=root) as directory:
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as directory:
             paths = observer.finish_profile(Path(directory) / 'partial_results.json')
             self.assertTrue(all(Path(path).is_file() for path in paths))
             stats = pstats.Stats(paths[0])

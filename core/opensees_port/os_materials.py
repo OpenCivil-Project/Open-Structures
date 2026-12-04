@@ -142,6 +142,17 @@ def _confinement_envelope(ops, tag, c, p):
     points = c.get("envelope_points")
     if not points:
         raise ValueError("ConfinementEnvelope needs the calculated reference envelope")
+    if len(points) > 64 and callable(getattr(ops, "version", None)):
+        # Native parsers predating upstream 673444ff used two fixed arrays of
+        # 64 doubles. Never send a long table to an unqualified native parser.
+        # Pure command recorders have no OpenSees runtime.
+        version = str(ops.version())
+        import re
+        match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:\.\d+)?", version)
+        if not match or tuple(map(int, match.groups())) < (3, 8, 0):
+            raise ValueError(f"ConfinementEnvelope has {len(points)} points. OpenSees {version} "
+                             "is not qualified for ElasticMultiLinear tables over 64 points. "
+                             "Use OpenSees 3.8.0 or newer; the full envelope was preserved.")
     ops.uniaxialMaterial("ElasticMultiLinear", tag, "-strain",
                          *(point[0] for point in points), "-stress",
                          *(point[1] for point in points))

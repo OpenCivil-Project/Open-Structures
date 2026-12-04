@@ -1,0 +1,935 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>V4: every Gill attempt</title><style>html{scroll-behavior:smooth}body{font:16px/1.5 system-ui,sans-serif;background:#fff;color:#1b2633;max-width:1140px;margin:auto;padding:20px}h1,h2,h3{line-height:1.2}h2{border-top:2px solid #a6bac7;padding-top:20px}a{color:#14527a}nav a{margin-right:1.2em}.intro{max-width:83ch}.tablewrap{overflow-x:auto}table{border-collapse:collapse;width:100%;margin:12px 0 24px}th,td{padding:8px 9px;vertical-align:top;text-align:left;border-bottom:1px solid #d9e0e4}th{background:#eaf1f4}.numeric{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}.win{background:#e9f4ed}.phase td{background:#f2f5f6;font-weight:650}.small{font-size:.88em;color:#435464}.result{white-space:nowrap}summary{cursor:pointer;color:#28546c;font-size:.85em}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f7f8;padding:6px;max-width:68ch;font-size:.8em}input{font:inherit;padding:4px 8px;max-width:100%}button{font:inherit}tr[hidden]{display:none}@media print{nav,.filter{display:none}td,th{font-size:10px}h2{break-before:page}}</style></head><body><h1>Every V4 attempt for Gill #1, #2 and #3</h1>
+<p class="intro">Each row starts from the specimen&#39;s original baseline. Only the listed inputs change. Concrete and steel laws are equations. Steel hardening onset and ultimate strain are settings of those equations, not measured yield or ultimate strengths. Percent values in the change column are strains; the last two columns are errors against the experiment.</p>
+<p class="intro">Attempts 2&ndash;21 change one setting each. V4 ranks the complete, scored single changes by force error plus energy error and keeps one value per setting type. Attempts 22&ndash;57 try all 36 pairs of those nine values. Attempts 58&ndash;60 try the first three triples in that order. Results of a pair do not decide the next pair. A timeout has no score. A passing attempt has both errors at or below 15%; the passing attempt with the lowest sum is selected.</p>
+<nav aria-label="Specimens"><a href="#g3">Gill #3</a><a href="#g1">Gill #1</a><a href="#g2">Gill #2</a></nav>
+<section id="g3"><h2>Gill #3: 60 attempts</h2>
+<p><b>Selected: attempt <a href="#g3-a59">59</a></b> &middot; force error 5.30% &middot; energy error 3.93%. <a href="../../validation/V4/v4_20261129/results/003/outcome.json">Saved selection</a>.</p>
+<p><b>Baseline:</b> Concrete04 concrete, ReinforcingSteel steel, Mander confinement. The one-end CantileverRadau rule, geometry, measured strengths and loading history stay fixed. <a href="../../validation/V4/v4_20261129/specimens/003_gill_et_al_1979_no_3_rectangular/preparation_audit.json">Preparation record</a>.</p>
+<label class="filter">Filter the Gill #3 table: <input type="search" data-specimen="3" placeholder="e.g. Steel02, 22 or timeout"></label>
+<div class="tablewrap"><table><thead><tr><th>No.</th><th>Every change from baseline</th><th>Concrete / steel laws</th><th>Outcome</th><th class="numeric">Force error</th><th class="numeric">Energy error</th></tr></thead><tbody>
+<tr class="phase"><td colspan="6">1: baseline</td></tr>
+<tr id="g3-a1" data-g="3" data-search="1 baseline timeout concrete04 reinforcingsteel" class=""><td>1</td><td>Baseline; all original settings.<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.02314373357671632, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Timeout</td><td class="numeric">&mdash;</td><td class="numeric">&mdash;</td></tr>
+<tr class="phase"><td colspan="6">2-21: one change per attempt</td></tr>
+<tr id="g3-a2" data-g="3" data-search="2 single scored miss concrete01 reinforcingsteel concrete law concrete01" class=""><td>2</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete01<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete01&quot;, 1, -21400000.0, -0.002, -4280000.0, -0.005]
+[&quot;Concrete01&quot;, 2, -32501567.944473263, -0.007187648572183768, -6500313.588894653, -0.02314373357671632]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete01<br>ReinforcingSteel</td><td class="result">Scored miss</td><td class="numeric">6.33%</td><td class="numeric">15.27%</td></tr>
+<tr id="g3-a3" data-g="3" data-search="3 single pass concrete02 reinforcingsteel concrete law concrete02" class=""><td>3</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -21400000.0, -0.002, -4280000.0, -0.005, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;Concrete02&quot;, 2, -32501567.944473263, -0.007187648572183768, -6500313.588894653, -0.02314373357671632, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">5.27%</td><td class="numeric">7.60%</td></tr>
+<tr id="g3-a4" data-g="3" data-search="4 single pass concrete07 reinforcingsteel concrete law concrete07" class=""><td>4</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete07<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete07&quot;, 1, -21400000.0, -0.002, 21400000000.0, 2880896.342937385, 0.0001346213244363264, 2.0, 2.3, 2.0]
+[&quot;Concrete07&quot;, 2, -32501567.944473263, -0.007187648572183768, 21400000000.0, 2880896.342937385, 0.0001346213244363264, 2.0, 2.3, 1.267912508631807]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete07<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">6.50%</td><td class="numeric">7.62%</td></tr>
+<tr id="g3-a5" data-g="3" data-search="5 single pass concretecm reinforcingsteel concrete law concretecm" class=""><td>5</td><td><b>Concrete law</b>: Concrete04 &rarr; ConcreteCM<details><summary>OpenSees material commands</summary><pre>[&quot;ConcreteCM&quot;, 1, -21400000.0, -0.002, 21400000000.0, 2.0, 2.3, 2880896.342937385, 0.0001346213244363264, 1.2, 10000.0]
+[&quot;ConcreteCM&quot;, 2, -32501567.944473263, -0.007187648572183768, 21400000000.0, 1.267912508631807, 2.3, 2880896.342937385, 0.0001346213244363264, 1.2, 10000.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>ConcreteCM<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">6.36%</td><td class="numeric">6.99%</td></tr>
+<tr id="g3-a6" data-g="3" data-search="6 single pass concrete04 steel02 steel law steel02" class=""><td>6</td><td><b>Steel law</b>: ReinforcingSteel &rarr; Steel02<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.02314373357671632, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Steel02&quot;, 3, 375000000.0, 200000000000.0, 0.01478581560283688, 18.5, 0.925, 0.15, 0.0, 1.0, 0.0, 1.0]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>Steel02</td><td class="result">Pass</td><td class="numeric">7.15%</td><td class="numeric">9.83%</td></tr>
+<tr id="g3-a7" data-g="3" data-search="7 single scored miss concrete04 elasticpp steel law elasticpp" class=""><td>7</td><td><b>Steel law</b>: ReinforcingSteel &rarr; ElasticPP<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.02314373357671632, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ElasticPP&quot;, 3, 200000000000.0, 0.001875]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ElasticPP</td><td class="result">Scored miss</td><td class="numeric">10.24%</td><td class="numeric">15.69%</td></tr>
+<tr id="g3-a8" data-g="3" data-search="8 single pass concrete04 reinforcingsteel steel hardening starts at 0.8%" class=""><td>8</td><td><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.02314373357671632, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11357839626.313417, 0.008, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.81%</td><td class="numeric">8.03%</td></tr>
+<tr id="g3-a9" data-g="3" data-search="9 single scored miss concrete04 reinforcingsteel steel hardening starts at 2.5%" class=""><td>9</td><td><b>Steel hardening starts at</b>: 1.5% &rarr; 2.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.02314373357671632, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 13139749478.292812, 0.025, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Scored miss</td><td class="numeric">8.68%</td><td class="numeric">20.69%</td></tr>
+<tr id="g3-a10" data-g="3" data-search="10 single scored miss concrete04 reinforcingsteel steel strain at ultimate strength 6%" class=""><td>10</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 6%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.02314373357671632, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 16878606120.578684, 0.015, 0.06]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Scored miss</td><td class="numeric">8.35%</td><td class="numeric">16.60%</td></tr>
+<tr id="g3-a11" data-g="3" data-search="11 single pass concrete04 reinforcingsteel steel strain at ultimate strength 12%" class=""><td>11</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 12%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.02314373357671632, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 9833341524.763962, 0.015, 0.12]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.52%</td><td class="numeric">11.56%</td></tr>
+<tr id="g3-a12" data-g="3" data-search="12 single pass concrete04 reinforcingsteel concrete strain at peak compression 0.18%" class=""><td>12</td><td><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.18%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.0018, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.006468883714965391, -0.023210853469594853, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.44%</td><td class="numeric">12.89%</td></tr>
+<tr id="g3-a13" data-g="3" data-search="13 single pass concrete04 reinforcingsteel concrete strain at peak compression 0.25%" class=""><td>13</td><td><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.25%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.0025, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.00898456071522971, -0.023429383516685467, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.08%</td><td class="numeric">13.46%</td></tr>
+<tr id="g3-a14" data-g="3" data-search="14 single pass concrete04 reinforcingsteel cover concrete end strain 0.4%" class=""><td>14</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.004, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.02314373357671632, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">6.68%</td><td class="numeric">13.06%</td></tr>
+<tr id="g3-a15" data-g="3" data-search="15 single pass concrete04 reinforcingsteel cover concrete end strain 0.8%" class=""><td>15</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.8%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.008, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.02314373357671632, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.84%</td><td class="numeric">12.58%</td></tr>
+<tr id="g3-a16" data-g="3" data-search="16 single scored miss concrete04 reinforcingsteel concrete confinement law modifiedkentpark" class=""><td>16</td><td><b>Concrete confinement law</b>: Mander &rarr; ModifiedKentPark<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -27710503.504167326, -0.0025897666826324604, -0.022931510512501974, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Scored miss</td><td class="numeric">31.71%</td><td class="numeric">18.86%</td></tr>
+<tr id="g3-a17" data-g="3" data-search="17 single pass concrete04 reinforcingsteel concrete confinement law saatcioglurazvi" class=""><td>17</td><td><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -33599462.92372225, -0.0077006836092160065, -0.21378367534304557, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.11%</td><td class="numeric">13.79%</td></tr>
+<tr id="g3-a18" data-g="3" data-search="18 single timeout concrete04 reinforcingsteel confined core end strain -1.5%" class=""><td>18</td><td><b>Confined core end strain</b>: calculated from confinement &rarr; -1.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.015, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Timeout</td><td class="numeric">&mdash;</td><td class="numeric">&mdash;</td></tr>
+<tr id="g3-a19" data-g="3" data-search="19 single timeout concrete04 reinforcingsteel confined core end strain -2.5%" class=""><td>19</td><td><b>Confined core end strain</b>: calculated from confinement &rarr; -2.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.025, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Timeout</td><td class="numeric">&mdash;</td><td class="numeric">&mdash;</td></tr>
+<tr id="g3-a20" data-g="3" data-search="20 single pass concrete04 reinforcingsteel confined core end strain -3.5%" class=""><td>20</td><td><b>Confined core end strain</b>: calculated from confinement &rarr; -3.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.035, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.74%</td><td class="numeric">13.13%</td></tr>
+<tr id="g3-a21" data-g="3" data-search="21 single pass concrete04 reinforcingsteel concrete tension no tension" class=""><td>21</td><td><b>Concrete tension</b>: material law default &rarr; no tension<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.02314373357671632, 21400000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.63%</td><td class="numeric">13.35%</td></tr>
+<tr class="phase"><td colspan="6">22-57: two changes per attempt</td></tr>
+<tr id="g3-a22" data-g="3" data-search="22 combination pass concrete02 reinforcingsteel concrete law concrete02 steel hardening starts at 0.8%" class=""><td>22</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -21400000.0, -0.002, -4280000.0, -0.005, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;Concrete02&quot;, 2, -32501567.944473263, -0.007187648572183768, -6500313.588894653, -0.02314373357671632, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11357839626.313417, 0.008, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">5.42%</td><td class="numeric">3.92%</td></tr>
+<tr id="g3-a23" data-g="3" data-search="23 combination pass concrete02 steel02 concrete law concrete02 steel law steel02" class=""><td>23</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Steel law</b>: ReinforcingSteel &rarr; Steel02<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -21400000.0, -0.002, -4280000.0, -0.005, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;Concrete02&quot;, 2, -32501567.944473263, -0.007187648572183768, -6500313.588894653, -0.02314373357671632, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;Steel02&quot;, 3, 375000000.0, 200000000000.0, 0.01478581560283688, 18.5, 0.925, 0.15, 0.0, 1.0, 0.0, 1.0]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete02<br>Steel02</td><td class="result">Pass</td><td class="numeric">6.52%</td><td class="numeric">5.04%</td></tr>
+<tr id="g3-a24" data-g="3" data-search="24 combination pass concrete02 reinforcingsteel concrete law concrete02 steel strain at ultimate strength 12%" class=""><td>24</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Steel strain at ultimate strength</b>: 9% &rarr; 12%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -21400000.0, -0.002, -4280000.0, -0.005, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;Concrete02&quot;, 2, -32501567.944473263, -0.007187648572183768, -6500313.588894653, -0.02314373357671632, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 9833341524.763962, 0.015, 0.12]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">5.27%</td><td class="numeric">6.25%</td></tr>
+<tr id="g3-a25" data-g="3" data-search="25 combination pass concrete02 reinforcingsteel concrete law concrete02 cover concrete end strain 0.4%" class=""><td>25</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -21400000.0, -0.002, -4280000.0, -0.004, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;Concrete02&quot;, 2, -32501567.944473263, -0.007187648572183768, -6500313.588894653, -0.02314373357671632, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">5.41%</td><td class="numeric">7.67%</td></tr>
+<tr id="g3-a26" data-g="3" data-search="26 combination pass concrete02 reinforcingsteel concrete law concrete02 concrete strain at peak compression 0.18%" class=""><td>26</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.18%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -21400000.0, -0.0018, -4280000.0, -0.005, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;Concrete02&quot;, 2, -32501567.944473263, -0.006468883714965391, -6500313.588894653, -0.023210853469594853, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">5.10%</td><td class="numeric">6.90%</td></tr>
+<tr id="g3-a27" data-g="3" data-search="27 combination pass concrete02 reinforcingsteel concrete law concrete02 confined core end strain -3.5%" class=""><td>27</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Confined core end strain</b>: calculated from confinement &rarr; -3.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -21400000.0, -0.002, -4280000.0, -0.005, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;Concrete02&quot;, 2, -32501567.944473263, -0.007187648572183768, -6500313.588894653, -0.035, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">5.36%</td><td class="numeric">8.48%</td></tr>
+<tr id="g3-a28" data-g="3" data-search="28 combination pass concrete02 reinforcingsteel concrete law concrete02 concrete tension no tension" class=""><td>28</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Concrete tension</b>: material law default &rarr; no tension<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -21400000.0, -0.002, -4280000.0, -0.005, 0.1, 0.0, 2140000000.0000002]
+[&quot;Concrete02&quot;, 2, -32501567.944473263, -0.007187648572183768, -6500313.588894653, -0.02314373357671632, 0.1, 0.0, 2140000000.0000002]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">5.39%</td><td class="numeric">8.07%</td></tr>
+<tr id="g3-a29" data-g="3" data-search="29 combination pass concrete02 reinforcingsteel concrete law concrete02 concrete confinement law saatcioglurazvi" class=""><td>29</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -21400000.0, -0.002, -4280000.0, -0.005, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;Concrete02&quot;, 2, -33599462.92372225, -0.0077006836092160065, -6719892.584744451, -0.21378367534304557, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">5.73%</td><td class="numeric">10.41%</td></tr>
+<tr id="g3-a30" data-g="3" data-search="30 combination pass concrete04 steel02 steel hardening starts at 0.8% steel law steel02" class=""><td>30</td><td><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<br><b>Steel law</b>: ReinforcingSteel &rarr; Steel02<details><summary>OpenSees material commands (same as attempt 6)</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.02314373357671632, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Steel02&quot;, 3, 375000000.0, 200000000000.0, 0.01478581560283688, 18.5, 0.925, 0.15, 0.0, 1.0, 0.0, 1.0]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>Steel02</td><td class="result">Pass</td><td class="numeric">7.15%</td><td class="numeric">9.83%</td></tr>
+<tr id="g3-a31" data-g="3" data-search="31 combination pass concrete04 reinforcingsteel steel hardening starts at 0.8% steel strain at ultimate strength 12%" class=""><td>31</td><td><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<br><b>Steel strain at ultimate strength</b>: 9% &rarr; 12%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.02314373357671632, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 9488067029.742367, 0.008, 0.12]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.56%</td><td class="numeric">7.58%</td></tr>
+<tr id="g3-a32" data-g="3" data-search="32 combination pass concrete04 reinforcingsteel steel hardening starts at 0.8% cover concrete end strain 0.4%" class=""><td>32</td><td><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<br><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.004, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.02314373357671632, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11357839626.313417, 0.008, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">6.70%</td><td class="numeric">8.31%</td></tr>
+<tr id="g3-a33" data-g="3" data-search="33 combination pass concrete04 reinforcingsteel steel hardening starts at 0.8% concrete strain at peak compression 0.18%" class=""><td>33</td><td><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<br><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.18%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.0018, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.006468883714965391, -0.023210853469594853, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11357839626.313417, 0.008, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.48%</td><td class="numeric">7.81%</td></tr>
+<tr id="g3-a34" data-g="3" data-search="34 combination pass concrete04 reinforcingsteel steel hardening starts at 0.8% confined core end strain -3.5%" class=""><td>34</td><td><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<br><b>Confined core end strain</b>: calculated from confinement &rarr; -3.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.035, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11357839626.313417, 0.008, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.81%</td><td class="numeric">8.03%</td></tr>
+<tr id="g3-a35" data-g="3" data-search="35 combination pass concrete04 reinforcingsteel steel hardening starts at 0.8% concrete tension no tension" class=""><td>35</td><td><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<br><b>Concrete tension</b>: material law default &rarr; no tension<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.02314373357671632, 21400000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11357839626.313417, 0.008, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.70%</td><td class="numeric">8.30%</td></tr>
+<tr id="g3-a36" data-g="3" data-search="36 combination pass concrete04 reinforcingsteel steel hardening starts at 0.8% concrete confinement law saatcioglurazvi" class=""><td>36</td><td><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<br><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -33599462.92372225, -0.0077006836092160065, -0.21378367534304557, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11357839626.313417, 0.008, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.29%</td><td class="numeric">8.58%</td></tr>
+<tr id="g3-a37" data-g="3" data-search="37 combination pass concrete04 steel02 steel law steel02 steel strain at ultimate strength 12%" class=""><td>37</td><td><b>Steel law</b>: ReinforcingSteel &rarr; Steel02<br><b>Steel strain at ultimate strength</b>: 9% &rarr; 12%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.02314373357671632, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Steel02&quot;, 3, 375000000.0, 200000000000.0, 0.01103068783068783, 18.5, 0.925, 0.15, 0.0, 1.0, 0.0, 1.0]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>Steel02</td><td class="result">Pass</td><td class="numeric">7.20%</td><td class="numeric">9.48%</td></tr>
+<tr id="g3-a38" data-g="3" data-search="38 combination pass concrete04 steel02 steel law steel02 cover concrete end strain 0.4%" class=""><td>38</td><td><b>Steel law</b>: ReinforcingSteel &rarr; Steel02<br><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.004, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.02314373357671632, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Steel02&quot;, 3, 375000000.0, 200000000000.0, 0.01478581560283688, 18.5, 0.925, 0.15, 0.0, 1.0, 0.0, 1.0]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>Steel02</td><td class="result">Pass</td><td class="numeric">6.49%</td><td class="numeric">10.23%</td></tr>
+<tr id="g3-a39" data-g="3" data-search="39 combination pass concrete04 steel02 steel law steel02 concrete strain at peak compression 0.18%" class=""><td>39</td><td><b>Steel law</b>: ReinforcingSteel &rarr; Steel02<br><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.18%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.0018, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.006468883714965391, -0.023210853469594853, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Steel02&quot;, 3, 375000000.0, 200000000000.0, 0.01478581560283688, 18.5, 0.925, 0.15, 0.0, 1.0, 0.0, 1.0]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>Steel02</td><td class="result">Pass</td><td class="numeric">6.98%</td><td class="numeric">9.53%</td></tr>
+<tr id="g3-a40" data-g="3" data-search="40 combination pass concrete04 steel02 steel law steel02 confined core end strain -3.5%" class=""><td>40</td><td><b>Steel law</b>: ReinforcingSteel &rarr; Steel02<br><b>Confined core end strain</b>: calculated from confinement &rarr; -3.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.035, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Steel02&quot;, 3, 375000000.0, 200000000000.0, 0.01478581560283688, 18.5, 0.925, 0.15, 0.0, 1.0, 0.0, 1.0]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>Steel02</td><td class="result">Pass</td><td class="numeric">7.15%</td><td class="numeric">9.83%</td></tr>
+<tr id="g3-a41" data-g="3" data-search="41 combination pass concrete04 steel02 steel law steel02 concrete tension no tension" class=""><td>41</td><td><b>Steel law</b>: ReinforcingSteel &rarr; Steel02<br><b>Concrete tension</b>: material law default &rarr; no tension<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.02314373357671632, 21400000000.0, 0.0, 0.0]
+[&quot;Steel02&quot;, 3, 375000000.0, 200000000000.0, 0.01478581560283688, 18.5, 0.925, 0.15, 0.0, 1.0, 0.0, 1.0]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>Steel02</td><td class="result">Pass</td><td class="numeric">7.04%</td><td class="numeric">10.09%</td></tr>
+<tr id="g3-a42" data-g="3" data-search="42 combination scored miss concrete04 steel02 steel law steel02 concrete confinement law saatcioglurazvi" class=""><td>42</td><td><b>Steel law</b>: ReinforcingSteel &rarr; Steel02<br><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -33599462.92372225, -0.0077006836092160065, -0.21378367534304557, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Steel02&quot;, 3, 375000000.0, 200000000000.0, 0.01478581560283688, 18.5, 0.925, 0.15, 0.0, 1.0, 0.0, 1.0]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>Steel02</td><td class="result">Scored miss</td><td class="numeric">33.55%</td><td class="numeric">39.40%</td></tr>
+<tr id="g3-a43" data-g="3" data-search="43 combination pass concrete04 reinforcingsteel steel strain at ultimate strength 12% cover concrete end strain 0.4%" class=""><td>43</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 12%<br><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.004, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.02314373357671632, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 9833341524.763962, 0.015, 0.12]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">6.44%</td><td class="numeric">11.58%</td></tr>
+<tr id="g3-a44" data-g="3" data-search="44 combination pass concrete04 reinforcingsteel steel strain at ultimate strength 12% concrete strain at peak compression 0.18%" class=""><td>44</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 12%<br><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.18%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.0018, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.006468883714965391, -0.023210853469594853, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 9833341524.763962, 0.015, 0.12]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.24%</td><td class="numeric">11.32%</td></tr>
+<tr id="g3-a45" data-g="3" data-search="45 combination pass concrete04 reinforcingsteel steel strain at ultimate strength 12% confined core end strain -3.5%" class=""><td>45</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 12%<br><b>Confined core end strain</b>: calculated from confinement &rarr; -3.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.035, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 9833341524.763962, 0.015, 0.12]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.52%</td><td class="numeric">11.56%</td></tr>
+<tr id="g3-a46" data-g="3" data-search="46 combination pass concrete04 reinforcingsteel steel strain at ultimate strength 12% concrete tension no tension" class=""><td>46</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 12%<br><b>Concrete tension</b>: material law default &rarr; no tension<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.02314373357671632, 21400000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 9833341524.763962, 0.015, 0.12]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.41%</td><td class="numeric">11.78%</td></tr>
+<tr id="g3-a47" data-g="3" data-search="47 combination pass concrete04 reinforcingsteel steel strain at ultimate strength 12% concrete confinement law saatcioglurazvi" class=""><td>47</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 12%<br><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -33599462.92372225, -0.0077006836092160065, -0.21378367534304557, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 9833341524.763962, 0.015, 0.12]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.85%</td><td class="numeric">12.19%</td></tr>
+<tr id="g3-a48" data-g="3" data-search="48 combination pass concrete04 reinforcingsteel cover concrete end strain 0.4% concrete strain at peak compression 0.18%" class=""><td>48</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<br><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.18%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.0018, -0.004, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.006468883714965391, -0.023210853469594853, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">6.62%</td><td class="numeric">12.74%</td></tr>
+<tr id="g3-a49" data-g="3" data-search="49 combination pass concrete04 reinforcingsteel cover concrete end strain 0.4% confined core end strain -3.5%" class=""><td>49</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<br><b>Confined core end strain</b>: calculated from confinement &rarr; -3.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.004, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.035, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">6.68%</td><td class="numeric">13.06%</td></tr>
+<tr id="g3-a50" data-g="3" data-search="50 combination pass concrete04 reinforcingsteel cover concrete end strain 0.4% concrete tension no tension" class=""><td>50</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<br><b>Concrete tension</b>: material law default &rarr; no tension<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.004, 21400000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.02314373357671632, 21400000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">6.63%</td><td class="numeric">13.30%</td></tr>
+<tr id="g3-a51" data-g="3" data-search="51 combination pass concrete04 reinforcingsteel cover concrete end strain 0.4% concrete confinement law saatcioglurazvi" class=""><td>51</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<br><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.004, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -33599462.92372225, -0.0077006836092160065, -0.21378367534304557, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.07%</td><td class="numeric">13.81%</td></tr>
+<tr id="g3-a52" data-g="3" data-search="52 combination pass concrete04 reinforcingsteel concrete strain at peak compression 0.18% confined core end strain -3.5%" class=""><td>52</td><td><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.18%<br><b>Confined core end strain</b>: calculated from confinement &rarr; -3.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.0018, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.006468883714965391, -0.035, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.44%</td><td class="numeric">12.89%</td></tr>
+<tr id="g3-a53" data-g="3" data-search="53 combination pass concrete04 reinforcingsteel concrete strain at peak compression 0.18% concrete tension no tension" class=""><td>53</td><td><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.18%<br><b>Concrete tension</b>: material law default &rarr; no tension<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.0018, -0.005, 21400000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.006468883714965391, -0.023210853469594853, 21400000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.32%</td><td class="numeric">13.13%</td></tr>
+<tr id="g3-a54" data-g="3" data-search="54 combination pass concrete04 reinforcingsteel concrete strain at peak compression 0.18% concrete confinement law saatcioglurazvi" class=""><td>54</td><td><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.18%<br><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.0018, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -33599462.92372225, -0.0077006836092160065, -0.21378367534304557, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.81%</td><td class="numeric">13.85%</td></tr>
+<tr id="g3-a55" data-g="3" data-search="55 combination pass concrete04 reinforcingsteel confined core end strain -3.5% concrete tension no tension" class=""><td>55</td><td><b>Confined core end strain</b>: calculated from confinement &rarr; -3.5%<br><b>Concrete tension</b>: material law default &rarr; no tension<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -32501567.944473263, -0.007187648572183768, -0.035, 21400000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.63%</td><td class="numeric">13.35%</td></tr>
+<tr id="g3-a56" data-g="3" data-search="56 combination pass concrete04 reinforcingsteel confined core end strain -3.5% concrete confinement law saatcioglurazvi" class=""><td>56</td><td><b>Confined core end strain</b>: calculated from confinement &rarr; -3.5%<br><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;Concrete04&quot;, 2, -33599462.92372225, -0.0077006836092160065, -0.035, 21400000000.0, 2880896.342937385, 0.0014808345687995904]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.11%</td><td class="numeric">13.79%</td></tr>
+<tr id="g3-a57" data-g="3" data-search="57 combination pass concrete04 reinforcingsteel concrete tension no tension concrete confinement law saatcioglurazvi" class=""><td>57</td><td><b>Concrete tension</b>: material law default &rarr; no tension<br><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -21400000.0, -0.002, -0.005, 21400000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -33599462.92372225, -0.0077006836092160065, -0.21378367534304557, 21400000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.00%</td><td class="numeric">14.07%</td></tr>
+<tr class="phase"><td colspan="6">58-60: three changes per attempt</td></tr>
+<tr id="g3-a58" data-g="3" data-search="58 combination pass concrete02 steel02 concrete law concrete02 steel hardening starts at 0.8% steel law steel02" class=""><td>58</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<br><b>Steel law</b>: ReinforcingSteel &rarr; Steel02<details><summary>OpenSees material commands (same as attempt 23)</summary><pre>[&quot;Concrete02&quot;, 1, -21400000.0, -0.002, -4280000.0, -0.005, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;Concrete02&quot;, 2, -32501567.944473263, -0.007187648572183768, -6500313.588894653, -0.02314373357671632, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;Steel02&quot;, 3, 375000000.0, 200000000000.0, 0.01478581560283688, 18.5, 0.925, 0.15, 0.0, 1.0, 0.0, 1.0]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete02<br>Steel02</td><td class="result">Pass</td><td class="numeric">6.52%</td><td class="numeric">5.04%</td></tr>
+<tr id="g3-a59" data-g="3" data-search="59 combination pass (selected) concrete02 reinforcingsteel concrete law concrete02 steel hardening starts at 0.8% steel strain at ultimate strength 12%" class="win"><td>59</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<br><b>Steel strain at ultimate strength</b>: 9% &rarr; 12%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -21400000.0, -0.002, -4280000.0, -0.005, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;Concrete02&quot;, 2, -32501567.944473263, -0.007187648572183768, -6500313.588894653, -0.02314373357671632, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 9488067029.742367, 0.008, 0.12]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Pass (selected)</td><td class="numeric">5.30%</td><td class="numeric">3.93%</td></tr>
+<tr id="g3-a60" data-g="3" data-search="60 combination pass concrete02 reinforcingsteel concrete law concrete02 steel hardening starts at 0.8% cover concrete end strain 0.4%" class=""><td>60</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<br><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -21400000.0, -0.002, -4280000.0, -0.004, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;Concrete02&quot;, 2, -32501567.944473263, -0.007187648572183768, -6500313.588894653, -0.02314373357671632, 0.1, 2880896.342937385, 2140000000.0000002]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11357839626.313417, 0.008, 0.09]
+[&quot;Elastic&quot;, 4, 2247743055.5555563]
+[&quot;Elastic&quot;, 5, 2247743055.5555563]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">5.56%</td><td class="numeric">4.15%</td></tr>
+</tbody></table></div></section>
+<section id="g1"><h2>Gill #1: 60 attempts</h2>
+<p><b>Selected: attempt <a href="#g1-a26">26</a></b> &middot; force error 11.05% &middot; energy error 7.55%. <a href="../../validation/V4/v4_20261129/results/001/outcome.json">Saved selection</a>.</p>
+<p><b>Baseline:</b> Concrete04 concrete, ReinforcingSteel steel, Mander confinement. The one-end CantileverRadau rule, geometry, measured strengths and loading history stay fixed. <a href="../../validation/V4/v4_20261129/specimens/001_gill_et_al_1979_no_1_rectangular/preparation_audit.json">Preparation record</a>.</p>
+<label class="filter">Filter the Gill #1 table: <input type="search" data-specimen="1" placeholder="e.g. Steel02, 22 or timeout"></label>
+<div class="tablewrap"><table><thead><tr><th>No.</th><th>Every change from baseline</th><th>Concrete / steel laws</th><th>Outcome</th><th class="numeric">Force error</th><th class="numeric">Energy error</th></tr></thead><tbody>
+<tr class="phase"><td colspan="6">1: baseline</td></tr>
+<tr id="g1-a1" data-g="1" data-search="1 baseline pass concrete04 reinforcingsteel" class=""><td>1</td><td>Baseline; all original settings.<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.020153262694132066, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.08%</td><td class="numeric">11.56%</td></tr>
+<tr class="phase"><td colspan="6">2-21: one change per attempt</td></tr>
+<tr id="g1-a2" data-g="1" data-search="2 single pass concrete01 reinforcingsteel concrete law concrete01" class=""><td>2</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete01<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete01&quot;, 1, -23100000.0, -0.002, -4620000.0, -0.005]
+[&quot;Concrete01&quot;, 2, -32733901.430112835, -0.006170520099615946, -6546780.286022567, -0.020153262694132066]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete01<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">11.59%</td><td class="numeric">8.91%</td></tr>
+<tr id="g1-a3" data-g="1" data-search="3 single scored miss concrete02 reinforcingsteel concrete law concrete02" class=""><td>3</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -23100000.0, -0.002, -4620000.0, -0.005, 0.1, 2993137.9648915282, 2310000000.0]
+[&quot;Concrete02&quot;, 2, -32733901.430112835, -0.006170520099615946, -6546780.286022567, -0.020153262694132066, 0.1, 2993137.9648915282, 2310000000.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Scored miss</td><td class="numeric">13.04%</td><td class="numeric">15.42%</td></tr>
+<tr id="g1-a4" data-g="1" data-search="4 single scored miss concrete07 reinforcingsteel concrete law concrete07" class=""><td>4</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete07<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete07&quot;, 1, -23100000.0, -0.002, 23100000000.0, 2993137.9648915282, 0.00012957307207322634, 2.0, 2.3, 2.0]
+[&quot;Concrete07&quot;, 2, -32733901.430112835, -0.006170520099615946, 23100000000.0, 2993137.9648915282, 0.00012957307207322634, 2.0, 2.3, 1.298109082302609]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete07<br>ReinforcingSteel</td><td class="result">Scored miss</td><td class="numeric">13.83%</td><td class="numeric">24.54%</td></tr>
+<tr id="g1-a5" data-g="1" data-search="5 single timeout concretecm reinforcingsteel concrete law concretecm" class=""><td>5</td><td><b>Concrete law</b>: Concrete04 &rarr; ConcreteCM<details><summary>OpenSees material commands</summary><pre>[&quot;ConcreteCM&quot;, 1, -23100000.0, -0.002, 23100000000.0, 2.0, 2.3, 2993137.9648915282, 0.00012957307207322634, 1.2, 10000.0]
+[&quot;ConcreteCM&quot;, 2, -32733901.430112835, -0.006170520099615946, 23100000000.0, 1.298109082302609, 2.3, 2993137.9648915282, 0.00012957307207322634, 1.2, 10000.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>ConcreteCM<br>ReinforcingSteel</td><td class="result">Timeout</td><td class="numeric">&mdash;</td><td class="numeric">&mdash;</td></tr>
+<tr id="g1-a6" data-g="1" data-search="6 single timeout concrete04 steel02 steel law steel02" class=""><td>6</td><td><b>Steel law</b>: ReinforcingSteel &rarr; Steel02<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.020153262694132066, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Steel02&quot;, 3, 375000000.0, 200000000000.0, 0.01478581560283688, 18.5, 0.925, 0.15, 0.0, 1.0, 0.0, 1.0]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>Steel02</td><td class="result">Timeout</td><td class="numeric">&mdash;</td><td class="numeric">&mdash;</td></tr>
+<tr id="g1-a7" data-g="1" data-search="7 single scored miss concrete04 elasticpp steel law elasticpp" class=""><td>7</td><td><b>Steel law</b>: ReinforcingSteel &rarr; ElasticPP<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.020153262694132066, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ElasticPP&quot;, 3, 200000000000.0, 0.001875]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ElasticPP</td><td class="result">Scored miss</td><td class="numeric">20.47%</td><td class="numeric">37.94%</td></tr>
+<tr id="g1-a8" data-g="1" data-search="8 single scored miss concrete04 reinforcingsteel steel hardening starts at 0.8%" class=""><td>8</td><td><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.020153262694132066, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11357839626.313417, 0.008, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Scored miss</td><td class="numeric">12.04%</td><td class="numeric">20.07%</td></tr>
+<tr id="g1-a9" data-g="1" data-search="9 single pass concrete04 reinforcingsteel steel hardening starts at 2.5%" class=""><td>9</td><td><b>Steel hardening starts at</b>: 1.5% &rarr; 2.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.020153262694132066, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 13139749478.292812, 0.025, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.55%</td><td class="numeric">13.63%</td></tr>
+<tr id="g1-a10" data-g="1" data-search="10 single pass concrete04 reinforcingsteel steel strain at ultimate strength 6%" class=""><td>10</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 6%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.020153262694132066, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 16878606120.578684, 0.015, 0.06]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">11.49%</td><td class="numeric">10.81%</td></tr>
+<tr id="g1-a11" data-g="1" data-search="11 single pass concrete04 reinforcingsteel steel strain at ultimate strength 12%" class=""><td>11</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 12%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.020153262694132066, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 9833341524.763962, 0.015, 0.12]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.47%</td><td class="numeric">12.31%</td></tr>
+<tr id="g1-a12" data-g="1" data-search="12 single pass concrete04 reinforcingsteel concrete strain at peak compression 0.18%" class=""><td>12</td><td><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.18%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.0018, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.005553468089654351, -0.020204562665573817, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.53%</td><td class="numeric">11.83%</td></tr>
+<tr id="g1-a13" data-g="1" data-search="13 single pass concrete04 reinforcingsteel concrete strain at peak compression 0.25%" class=""><td>13</td><td><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.25%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.0025, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.007713150124519933, -0.020480201390979755, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">11.84%</td><td class="numeric">11.34%</td></tr>
+<tr id="g1-a14" data-g="1" data-search="14 single pass concrete04 reinforcingsteel cover concrete end strain 0.4%" class=""><td>14</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.004, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.020153262694132066, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.81%</td><td class="numeric">10.27%</td></tr>
+<tr id="g1-a15" data-g="1" data-search="15 single pass concrete04 reinforcingsteel cover concrete end strain 0.8%" class=""><td>15</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.8%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.008, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.020153262694132066, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.03%</td><td class="numeric">12.54%</td></tr>
+<tr id="g1-a16" data-g="1" data-search="16 single scored miss concrete04 reinforcingsteel concrete confinement law modifiedkentpark" class=""><td>16</td><td><b>Concrete confinement law</b>: Mander &rarr; ModifiedKentPark<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -27675858.972008795, -0.0023961782659747874, -0.01772757691602638, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Scored miss</td><td class="numeric">21.35%</td><td class="numeric">19.35%</td></tr>
+<tr id="g1-a17" data-g="1" data-search="17 single pass concrete04 reinforcingsteel concrete confinement law saatcioglurazvi" class=""><td>17</td><td><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -33493896.0228988, -0.006499522087834979, -0.13095967956220816, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">11.98%</td><td class="numeric">11.39%</td></tr>
+<tr id="g1-a18" data-g="1" data-search="18 single pass concrete04 reinforcingsteel confined core end strain -1.5%" class=""><td>18</td><td><b>Confined core end strain</b>: calculated from confinement &rarr; -1.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.015, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.08%</td><td class="numeric">11.56%</td></tr>
+<tr id="g1-a19" data-g="1" data-search="19 single pass concrete04 reinforcingsteel confined core end strain -2.5%" class=""><td>19</td><td><b>Confined core end strain</b>: calculated from confinement &rarr; -2.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.025, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.04%</td><td class="numeric">11.56%</td></tr>
+<tr id="g1-a20" data-g="1" data-search="20 single pass concrete04 reinforcingsteel confined core end strain -3.5%" class=""><td>20</td><td><b>Confined core end strain</b>: calculated from confinement &rarr; -3.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.035, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.04%</td><td class="numeric">11.56%</td></tr>
+<tr id="g1-a21" data-g="1" data-search="21 single pass concrete04 reinforcingsteel concrete tension no tension" class=""><td>21</td><td><b>Concrete tension</b>: material law default &rarr; no tension<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.020153262694132066, 23100000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">11.78%</td><td class="numeric">11.27%</td></tr>
+<tr class="phase"><td colspan="6">22-57: two changes per attempt</td></tr>
+<tr id="g1-a22" data-g="1" data-search="22 combination pass concrete01 reinforcingsteel concrete law concrete01 steel strain at ultimate strength 6%" class=""><td>22</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete01<br><b>Steel strain at ultimate strength</b>: 9% &rarr; 6%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete01&quot;, 1, -23100000.0, -0.002, -4620000.0, -0.005]
+[&quot;Concrete01&quot;, 2, -32733901.430112835, -0.006170520099615946, -6546780.286022567, -0.020153262694132066]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 16878606120.578684, 0.015, 0.06]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete01<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">10.99%</td><td class="numeric">8.17%</td></tr>
+<tr id="g1-a23" data-g="1" data-search="23 combination pass concrete01 reinforcingsteel concrete law concrete01 concrete tension no tension" class=""><td>23</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete01<br><b>Concrete tension</b>: material law default &rarr; no tension<details><summary>OpenSees material commands (same as attempt 2)</summary><pre>[&quot;Concrete01&quot;, 1, -23100000.0, -0.002, -4620000.0, -0.005]
+[&quot;Concrete01&quot;, 2, -32733901.430112835, -0.006170520099615946, -6546780.286022567, -0.020153262694132066]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete01<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">11.59%</td><td class="numeric">8.91%</td></tr>
+<tr id="g1-a24" data-g="1" data-search="24 combination pass concrete01 reinforcingsteel concrete law concrete01 cover concrete end strain 0.4%" class=""><td>24</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete01<br><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete01&quot;, 1, -23100000.0, -0.002, -4620000.0, -0.004]
+[&quot;Concrete01&quot;, 2, -32733901.430112835, -0.006170520099615946, -6546780.286022567, -0.020153262694132066]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete01<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">11.59%</td><td class="numeric">8.59%</td></tr>
+<tr id="g1-a25" data-g="1" data-search="25 combination pass concrete01 reinforcingsteel concrete law concrete01 concrete strain at peak compression 0.25%" class=""><td>25</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete01<br><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.25%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete01&quot;, 1, -23100000.0, -0.0025, -4620000.0, -0.005]
+[&quot;Concrete01&quot;, 2, -32733901.430112835, -0.007713150124519933, -6546780.286022567, -0.020480201390979755]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete01<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">11.27%</td><td class="numeric">7.81%</td></tr>
+<tr id="g1-a26" data-g="1" data-search="26 combination pass (selected) concrete01 reinforcingsteel concrete law concrete01 concrete confinement law saatcioglurazvi" class="win"><td>26</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete01<br><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete01&quot;, 1, -23100000.0, -0.002, -4620000.0, -0.005]
+[&quot;Concrete01&quot;, 2, -33493896.0228988, -0.006499522087834979, -6698779.20457976, -0.13095967956220816]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete01<br>ReinforcingSteel</td><td class="result">Pass (selected)</td><td class="numeric">11.05%</td><td class="numeric">7.55%</td></tr>
+<tr id="g1-a27" data-g="1" data-search="27 combination pass concrete01 reinforcingsteel concrete law concrete01 confined core end strain -2.5%" class=""><td>27</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete01<br><b>Confined core end strain</b>: calculated from confinement &rarr; -2.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete01&quot;, 1, -23100000.0, -0.002, -4620000.0, -0.005]
+[&quot;Concrete01&quot;, 2, -32733901.430112835, -0.006170520099615946, -6546780.286022567, -0.025]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete01<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">11.42%</td><td class="numeric">8.60%</td></tr>
+<tr id="g1-a28" data-g="1" data-search="28 combination pass concrete01 reinforcingsteel concrete law concrete01 steel hardening starts at 2.5%" class=""><td>28</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete01<br><b>Steel hardening starts at</b>: 1.5% &rarr; 2.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete01&quot;, 1, -23100000.0, -0.002, -4620000.0, -0.005]
+[&quot;Concrete01&quot;, 2, -32733901.430112835, -0.006170520099615946, -6546780.286022567, -0.020153262694132066]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 13139749478.292812, 0.025, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete01<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.56%</td><td class="numeric">9.58%</td></tr>
+<tr id="g1-a29" data-g="1" data-search="29 combination scored miss concrete01 elasticpp concrete law concrete01 steel law elasticpp" class=""><td>29</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete01<br><b>Steel law</b>: ReinforcingSteel &rarr; ElasticPP<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete01&quot;, 1, -23100000.0, -0.002, -4620000.0, -0.005]
+[&quot;Concrete01&quot;, 2, -32733901.430112835, -0.006170520099615946, -6546780.286022567, -0.020153262694132066]
+[&quot;ElasticPP&quot;, 3, 200000000000.0, 0.001875]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete01<br>ElasticPP</td><td class="result">Scored miss</td><td class="numeric">20.15%</td><td class="numeric">35.79%</td></tr>
+<tr id="g1-a30" data-g="1" data-search="30 combination pass concrete04 reinforcingsteel steel strain at ultimate strength 6% concrete tension no tension" class=""><td>30</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 6%<br><b>Concrete tension</b>: material law default &rarr; no tension<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.020153262694132066, 23100000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 16878606120.578684, 0.015, 0.06]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">11.18%</td><td class="numeric">10.57%</td></tr>
+<tr id="g1-a31" data-g="1" data-search="31 combination pass concrete04 reinforcingsteel steel strain at ultimate strength 6% cover concrete end strain 0.4%" class=""><td>31</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 6%<br><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.004, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.020153262694132066, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 16878606120.578684, 0.015, 0.06]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.64%</td><td class="numeric">10.44%</td></tr>
+<tr id="g1-a32" data-g="1" data-search="32 combination pass concrete04 reinforcingsteel steel strain at ultimate strength 6% concrete strain at peak compression 0.25%" class=""><td>32</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 6%<br><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.25%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.0025, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.007713150124519933, -0.020480201390979755, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 16878606120.578684, 0.015, 0.06]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">11.26%</td><td class="numeric">10.63%</td></tr>
+<tr id="g1-a33" data-g="1" data-search="33 combination pass concrete04 reinforcingsteel steel strain at ultimate strength 6% concrete confinement law saatcioglurazvi" class=""><td>33</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 6%<br><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -33493896.0228988, -0.006499522087834979, -0.13095967956220816, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 16878606120.578684, 0.015, 0.06]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">11.40%</td><td class="numeric">10.77%</td></tr>
+<tr id="g1-a34" data-g="1" data-search="34 combination pass concrete04 reinforcingsteel steel strain at ultimate strength 6% confined core end strain -2.5%" class=""><td>34</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 6%<br><b>Confined core end strain</b>: calculated from confinement &rarr; -2.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.025, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 16878606120.578684, 0.015, 0.06]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">11.49%</td><td class="numeric">10.81%</td></tr>
+<tr id="g1-a35" data-g="1" data-search="35 combination scored miss concrete04 reinforcingsteel steel strain at ultimate strength 6% steel hardening starts at 2.5%" class=""><td>35</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 6%<br><b>Steel hardening starts at</b>: 1.5% &rarr; 2.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.020153262694132066, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 20294923134.38588, 0.025, 0.06]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Scored miss</td><td class="numeric">12.59%</td><td class="numeric">24.64%</td></tr>
+<tr id="g1-a36" data-g="1" data-search="36 combination scored miss concrete04 elasticpp steel strain at ultimate strength 6% steel law elasticpp" class=""><td>36</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 6%<br><b>Steel law</b>: ReinforcingSteel &rarr; ElasticPP<details><summary>OpenSees material commands (same as attempt 7)</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.020153262694132066, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ElasticPP&quot;, 3, 200000000000.0, 0.001875]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ElasticPP</td><td class="result">Scored miss</td><td class="numeric">20.47%</td><td class="numeric">37.94%</td></tr>
+<tr id="g1-a37" data-g="1" data-search="37 combination pass concrete04 reinforcingsteel concrete tension no tension cover concrete end strain 0.4%" class=""><td>37</td><td><b>Concrete tension</b>: material law default &rarr; no tension<br><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.004, 23100000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.020153262694132066, 23100000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.55%</td><td class="numeric">10.04%</td></tr>
+<tr id="g1-a38" data-g="1" data-search="38 combination pass concrete04 reinforcingsteel concrete tension no tension concrete strain at peak compression 0.25%" class=""><td>38</td><td><b>Concrete tension</b>: material law default &rarr; no tension<br><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.25%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.0025, -0.005, 23100000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.007713150124519933, -0.020480201390979755, 23100000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">11.67%</td><td class="numeric">11.09%</td></tr>
+<tr id="g1-a39" data-g="1" data-search="39 combination pass concrete04 reinforcingsteel concrete tension no tension concrete confinement law saatcioglurazvi" class=""><td>39</td><td><b>Concrete tension</b>: material law default &rarr; no tension<br><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -33493896.0228988, -0.006499522087834979, -0.13095967956220816, 23100000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">11.74%</td><td class="numeric">11.34%</td></tr>
+<tr id="g1-a40" data-g="1" data-search="40 combination pass concrete04 reinforcingsteel concrete tension no tension confined core end strain -2.5%" class=""><td>40</td><td><b>Concrete tension</b>: material law default &rarr; no tension<br><b>Confined core end strain</b>: calculated from confinement &rarr; -2.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.025, 23100000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">11.78%</td><td class="numeric">11.27%</td></tr>
+<tr id="g1-a41" data-g="1" data-search="41 combination pass concrete04 reinforcingsteel concrete tension no tension steel hardening starts at 2.5%" class=""><td>41</td><td><b>Concrete tension</b>: material law default &rarr; no tension<br><b>Steel hardening starts at</b>: 1.5% &rarr; 2.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.020153262694132066, 23100000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 13139749478.292812, 0.025, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.29%</td><td class="numeric">13.83%</td></tr>
+<tr id="g1-a42" data-g="1" data-search="42 combination scored miss concrete04 elasticpp concrete tension no tension steel law elasticpp" class=""><td>42</td><td><b>Concrete tension</b>: material law default &rarr; no tension<br><b>Steel law</b>: ReinforcingSteel &rarr; ElasticPP<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.020153262694132066, 23100000000.0, 0.0, 0.0]
+[&quot;ElasticPP&quot;, 3, 200000000000.0, 0.001875]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ElasticPP</td><td class="result">Scored miss</td><td class="numeric">20.26%</td><td class="numeric">37.81%</td></tr>
+<tr id="g1-a43" data-g="1" data-search="43 combination pass concrete04 reinforcingsteel cover concrete end strain 0.4% concrete strain at peak compression 0.25%" class=""><td>43</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<br><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.25%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.0025, -0.004, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.007713150124519933, -0.020480201390979755, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.67%</td><td class="numeric">9.69%</td></tr>
+<tr id="g1-a44" data-g="1" data-search="44 combination pass concrete04 reinforcingsteel cover concrete end strain 0.4% concrete confinement law saatcioglurazvi" class=""><td>44</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<br><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.004, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -33493896.0228988, -0.006499522087834979, -0.13095967956220816, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.68%</td><td class="numeric">10.12%</td></tr>
+<tr id="g1-a45" data-g="1" data-search="45 combination pass concrete04 reinforcingsteel cover concrete end strain 0.4% confined core end strain -2.5%" class=""><td>45</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<br><b>Confined core end strain</b>: calculated from confinement &rarr; -2.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.004, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.025, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.81%</td><td class="numeric">10.27%</td></tr>
+<tr id="g1-a46" data-g="1" data-search="46 combination pass concrete04 reinforcingsteel cover concrete end strain 0.4% steel hardening starts at 2.5%" class=""><td>46</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<br><b>Steel hardening starts at</b>: 1.5% &rarr; 2.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.004, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.020153262694132066, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 13139749478.292812, 0.025, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">13.82%</td><td class="numeric">13.61%</td></tr>
+<tr id="g1-a47" data-g="1" data-search="47 combination timeout concrete04 elasticpp cover concrete end strain 0.4% steel law elasticpp" class=""><td>47</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<br><b>Steel law</b>: ReinforcingSteel &rarr; ElasticPP<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.004, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.020153262694132066, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ElasticPP&quot;, 3, 200000000000.0, 0.001875]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ElasticPP</td><td class="result">Timeout</td><td class="numeric">&mdash;</td><td class="numeric">&mdash;</td></tr>
+<tr id="g1-a48" data-g="1" data-search="48 combination pass concrete04 reinforcingsteel concrete strain at peak compression 0.25% concrete confinement law saatcioglurazvi" class=""><td>48</td><td><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.25%<br><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.0025, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -33493896.0228988, -0.006499522087834979, -0.13095967956220816, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.03%</td><td class="numeric">11.72%</td></tr>
+<tr id="g1-a49" data-g="1" data-search="49 combination pass concrete04 reinforcingsteel concrete strain at peak compression 0.25% confined core end strain -2.5%" class=""><td>49</td><td><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.25%<br><b>Confined core end strain</b>: calculated from confinement &rarr; -2.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.0025, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.007713150124519933, -0.025, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">11.84%</td><td class="numeric">11.34%</td></tr>
+<tr id="g1-a50" data-g="1" data-search="50 combination pass concrete04 reinforcingsteel concrete strain at peak compression 0.25% steel hardening starts at 2.5%" class=""><td>50</td><td><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.25%<br><b>Steel hardening starts at</b>: 1.5% &rarr; 2.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.0025, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.007713150124519933, -0.020480201390979755, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 13139749478.292812, 0.025, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.36%</td><td class="numeric">14.41%</td></tr>
+<tr id="g1-a51" data-g="1" data-search="51 combination scored miss concrete04 elasticpp concrete strain at peak compression 0.25% steel law elasticpp" class=""><td>51</td><td><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.25%<br><b>Steel law</b>: ReinforcingSteel &rarr; ElasticPP<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.0025, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.007713150124519933, -0.020480201390979755, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ElasticPP&quot;, 3, 200000000000.0, 0.001875]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ElasticPP</td><td class="result">Scored miss</td><td class="numeric">20.15%</td><td class="numeric">37.44%</td></tr>
+<tr id="g1-a52" data-g="1" data-search="52 combination pass concrete04 reinforcingsteel concrete confinement law saatcioglurazvi confined core end strain -2.5%" class=""><td>52</td><td><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<br><b>Confined core end strain</b>: calculated from confinement &rarr; -2.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -33493896.0228988, -0.006499522087834979, -0.025, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">11.98%</td><td class="numeric">11.39%</td></tr>
+<tr id="g1-a53" data-g="1" data-search="53 combination pass concrete04 reinforcingsteel concrete confinement law saatcioglurazvi steel hardening starts at 2.5%" class=""><td>53</td><td><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<br><b>Steel hardening starts at</b>: 1.5% &rarr; 2.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -33493896.0228988, -0.006499522087834979, -0.13095967956220816, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 13139749478.292812, 0.025, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.45%</td><td class="numeric">13.78%</td></tr>
+<tr id="g1-a54" data-g="1" data-search="54 combination scored miss concrete04 elasticpp concrete confinement law saatcioglurazvi steel law elasticpp" class=""><td>54</td><td><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<br><b>Steel law</b>: ReinforcingSteel &rarr; ElasticPP<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -33493896.0228988, -0.006499522087834979, -0.13095967956220816, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ElasticPP&quot;, 3, 200000000000.0, 0.001875]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ElasticPP</td><td class="result">Scored miss</td><td class="numeric">20.24%</td><td class="numeric">37.81%</td></tr>
+<tr id="g1-a55" data-g="1" data-search="55 combination pass concrete04 reinforcingsteel confined core end strain -2.5% steel hardening starts at 2.5%" class=""><td>55</td><td><b>Confined core end strain</b>: calculated from confinement &rarr; -2.5%<br><b>Steel hardening starts at</b>: 1.5% &rarr; 2.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.025, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 13139749478.292812, 0.025, 0.09]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.55%</td><td class="numeric">13.63%</td></tr>
+<tr id="g1-a56" data-g="1" data-search="56 combination scored miss concrete04 elasticpp confined core end strain -2.5% steel law elasticpp" class=""><td>56</td><td><b>Confined core end strain</b>: calculated from confinement &rarr; -2.5%<br><b>Steel law</b>: ReinforcingSteel &rarr; ElasticPP<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.025, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ElasticPP&quot;, 3, 200000000000.0, 0.001875]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ElasticPP</td><td class="result">Scored miss</td><td class="numeric">20.47%</td><td class="numeric">37.94%</td></tr>
+<tr id="g1-a57" data-g="1" data-search="57 combination scored miss concrete04 elasticpp steel hardening starts at 2.5% steel law elasticpp" class=""><td>57</td><td><b>Steel hardening starts at</b>: 1.5% &rarr; 2.5%<br><b>Steel law</b>: ReinforcingSteel &rarr; ElasticPP<details><summary>OpenSees material commands (same as attempt 7)</summary><pre>[&quot;Concrete04&quot;, 1, -23100000.0, -0.002, -0.005, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;Concrete04&quot;, 2, -32733901.430112835, -0.006170520099615946, -0.020153262694132066, 23100000000.0, 2993137.9648915282, 0.0014253037928054896]
+[&quot;ElasticPP&quot;, 3, 200000000000.0, 0.001875]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete04<br>ElasticPP</td><td class="result">Scored miss</td><td class="numeric">20.47%</td><td class="numeric">37.94%</td></tr>
+<tr class="phase"><td colspan="6">58-60: three changes per attempt</td></tr>
+<tr id="g1-a58" data-g="1" data-search="58 combination pass concrete01 reinforcingsteel concrete law concrete01 steel strain at ultimate strength 6% concrete tension no tension" class=""><td>58</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete01<br><b>Steel strain at ultimate strength</b>: 9% &rarr; 6%<br><b>Concrete tension</b>: material law default &rarr; no tension<details><summary>OpenSees material commands (same as attempt 22)</summary><pre>[&quot;Concrete01&quot;, 1, -23100000.0, -0.002, -4620000.0, -0.005]
+[&quot;Concrete01&quot;, 2, -32733901.430112835, -0.006170520099615946, -6546780.286022567, -0.020153262694132066]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 16878606120.578684, 0.015, 0.06]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete01<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">10.99%</td><td class="numeric">8.17%</td></tr>
+<tr id="g1-a59" data-g="1" data-search="59 combination pass concrete01 reinforcingsteel concrete law concrete01 steel strain at ultimate strength 6% cover concrete end strain 0.4%" class=""><td>59</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete01<br><b>Steel strain at ultimate strength</b>: 9% &rarr; 6%<br><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete01&quot;, 1, -23100000.0, -0.002, -4620000.0, -0.004]
+[&quot;Concrete01&quot;, 2, -32733901.430112835, -0.006170520099615946, -6546780.286022567, -0.020153262694132066]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 16878606120.578684, 0.015, 0.06]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete01<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">11.00%</td><td class="numeric">8.46%</td></tr>
+<tr id="g1-a60" data-g="1" data-search="60 combination pass concrete01 reinforcingsteel concrete law concrete01 steel strain at ultimate strength 6% concrete strain at peak compression 0.25%" class=""><td>60</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete01<br><b>Steel strain at ultimate strength</b>: 9% &rarr; 6%<br><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.25%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete01&quot;, 1, -23100000.0, -0.0025, -4620000.0, -0.005]
+[&quot;Concrete01&quot;, 2, -32733901.430112835, -0.007713150124519933, -6546780.286022567, -0.020480201390979755]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 16878606120.578684, 0.015, 0.06]
+[&quot;Elastic&quot;, 4, 2426302083.333334]
+[&quot;Elastic&quot;, 5, 2426302083.333334]</pre></details></td><td>Concrete01<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">10.72%</td><td class="numeric">8.10%</td></tr>
+</tbody></table></div></section>
+<section id="g2"><h2>Gill #2: 60 attempts</h2>
+<p><b>Selected: attempt <a href="#g2-a23">23</a></b> &middot; force error 8.28% &middot; energy error 4.91%. <a href="../../validation/V4/v4_20261129/results/002/outcome.json">Saved selection</a>.</p>
+<p><b>Baseline:</b> Concrete04 concrete, ReinforcingSteel steel, Mander confinement. The one-end CantileverRadau rule, geometry, measured strengths and loading history stay fixed. <a href="../../validation/V4/v4_20261129/specimens/002_gill_et_al_1979_no_2_rectangular/preparation_audit.json">Preparation record</a>.</p>
+<label class="filter">Filter the Gill #2 table: <input type="search" data-specimen="2" placeholder="e.g. Steel02, 22 or timeout"></label>
+<div class="tablewrap"><table><thead><tr><th>No.</th><th>Every change from baseline</th><th>Concrete / steel laws</th><th>Outcome</th><th class="numeric">Force error</th><th class="numeric">Energy error</th></tr></thead><tbody>
+<tr class="phase"><td colspan="6">1: baseline</td></tr>
+<tr id="g2-a1" data-g="2" data-search="1 baseline pass concrete04 reinforcingsteel" class=""><td>1</td><td>Baseline; all original settings.<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.018819045559970347, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.75%</td><td class="numeric">7.01%</td></tr>
+<tr class="phase"><td colspan="6">2-21: one change per attempt</td></tr>
+<tr id="g2-a2" data-g="2" data-search="2 single pass concrete01 reinforcingsteel concrete law concrete01" class=""><td>2</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete01<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete01&quot;, 1, -41400000.0, -0.002, -8280000.0, -0.005]
+[&quot;Concrete01&quot;, 2, -57597696.05998852, -0.00591248697101172, -11519539.211997705, -0.018819045559970347]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete01<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.08%</td><td class="numeric">7.27%</td></tr>
+<tr id="g2-a3" data-g="2" data-search="3 single pass concrete02 reinforcingsteel concrete law concrete02" class=""><td>3</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -41400000.0, -0.002, -8280000.0, -0.005, 0.1, 4007014.5200323383, 4140000000.0000005]
+[&quot;Concrete02&quot;, 2, -57597696.05998852, -0.00591248697101172, -11519539.211997705, -0.018819045559970347, 0.1, 4007014.5200323383, 4140000000.0000005]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.80%</td><td class="numeric">5.97%</td></tr>
+<tr id="g2-a4" data-g="2" data-search="4 single scored miss concrete07 reinforcingsteel concrete law concrete07" class=""><td>4</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete07<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete07&quot;, 1, -41400000.0, -0.002, 41400000000.0, 4007014.5200323383, 9.678779033894536e-05, 2.0, 2.3, 2.0]
+[&quot;Concrete07&quot;, 2, -57597696.05998852, -0.00591248697101172, 41400000000.0, 4007014.5200323383, 9.678779033894536e-05, 2.0, 2.3, 1.307714084685442]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete07<br>ReinforcingSteel</td><td class="result">Scored miss</td><td class="numeric">9.36%</td><td class="numeric">21.98%</td></tr>
+<tr id="g2-a5" data-g="2" data-search="5 single scored miss concretecm reinforcingsteel concrete law concretecm" class=""><td>5</td><td><b>Concrete law</b>: Concrete04 &rarr; ConcreteCM<details><summary>OpenSees material commands</summary><pre>[&quot;ConcreteCM&quot;, 1, -41400000.0, -0.002, 41400000000.0, 2.0, 2.3, 4007014.5200323383, 9.678779033894536e-05, 1.2, 10000.0]
+[&quot;ConcreteCM&quot;, 2, -57597696.05998852, -0.00591248697101172, 41400000000.0, 1.307714084685442, 2.3, 4007014.5200323383, 9.678779033894536e-05, 1.2, 10000.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>ConcreteCM<br>ReinforcingSteel</td><td class="result">Scored miss</td><td class="numeric">9.65%</td><td class="numeric">22.53%</td></tr>
+<tr id="g2-a6" data-g="2" data-search="6 single pass concrete04 steel02 steel law steel02" class=""><td>6</td><td><b>Steel law</b>: ReinforcingSteel &rarr; Steel02<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.018819045559970347, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Steel02&quot;, 3, 375000000.0, 200000000000.0, 0.01478581560283688, 18.5, 0.925, 0.15, 0.0, 1.0, 0.0, 1.0]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>Steel02</td><td class="result">Pass</td><td class="numeric">9.92%</td><td class="numeric">11.08%</td></tr>
+<tr id="g2-a7" data-g="2" data-search="7 single scored miss concrete04 elasticpp steel law elasticpp" class=""><td>7</td><td><b>Steel law</b>: ReinforcingSteel &rarr; ElasticPP<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.018819045559970347, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ElasticPP&quot;, 3, 200000000000.0, 0.001875]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ElasticPP</td><td class="result">Scored miss</td><td class="numeric">13.98%</td><td class="numeric">33.49%</td></tr>
+<tr id="g2-a8" data-g="2" data-search="8 single pass concrete04 reinforcingsteel steel hardening starts at 0.8%" class=""><td>8</td><td><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.018819045559970347, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11357839626.313417, 0.008, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.70%</td><td class="numeric">11.15%</td></tr>
+<tr id="g2-a9" data-g="2" data-search="9 single scored miss concrete04 reinforcingsteel steel hardening starts at 2.5%" class=""><td>9</td><td><b>Steel hardening starts at</b>: 1.5% &rarr; 2.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.018819045559970347, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 13139749478.292812, 0.025, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Scored miss</td><td class="numeric">10.07%</td><td class="numeric">16.33%</td></tr>
+<tr id="g2-a10" data-g="2" data-search="10 single pass concrete04 reinforcingsteel steel strain at ultimate strength 6%" class=""><td>10</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 6%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.018819045559970347, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 16878606120.578684, 0.015, 0.06]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.57%</td><td class="numeric">7.78%</td></tr>
+<tr id="g2-a11" data-g="2" data-search="11 single pass concrete04 reinforcingsteel steel strain at ultimate strength 12%" class=""><td>11</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 12%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.018819045559970347, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 9833341524.763962, 0.015, 0.12]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.91%</td><td class="numeric">7.16%</td></tr>
+<tr id="g2-a12" data-g="2" data-search="12 single pass concrete04 reinforcingsteel concrete strain at peak compression 0.18%" class=""><td>12</td><td><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.18%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.0018, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.005321238273910548, -0.018835243134225542, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.81%</td><td class="numeric">6.68%</td></tr>
+<tr id="g2-a13" data-g="2" data-search="13 single pass concrete04 reinforcingsteel concrete strain at peak compression 0.25%" class=""><td>13</td><td><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.25%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.0025, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00739060871376465, -0.019197002486864966, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.63%</td><td class="numeric">7.28%</td></tr>
+<tr id="g2-a14" data-g="2" data-search="14 single pass concrete04 reinforcingsteel cover concrete end strain 0.4%" class=""><td>14</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.4%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.004, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.018819045559970347, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.91%</td><td class="numeric">7.01%</td></tr>
+<tr id="g2-a15" data-g="2" data-search="15 single pass concrete04 reinforcingsteel cover concrete end strain 0.8%" class=""><td>15</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.8%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.008, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.018819045559970347, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.57%</td><td class="numeric">5.01%</td></tr>
+<tr id="g2-a16" data-g="2" data-search="16 single pass concrete04 reinforcingsteel concrete confinement law modifiedkentpark" class=""><td>16</td><td><b>Concrete confinement law</b>: Mander &rarr; ModifiedKentPark<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -48845782.33433148, -0.0023596996296778496, -0.02633734700299446, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">12.28%</td><td class="numeric">7.77%</td></tr>
+<tr id="g2-a17" data-g="2" data-search="17 single pass concrete04 reinforcingsteel concrete confinement law saatcioglurazvi" class=""><td>17</td><td><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -54513565.06182794, -0.0051675277927120625, -0.1667151375277336, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.81%</td><td class="numeric">7.41%</td></tr>
+<tr id="g2-a18" data-g="2" data-search="18 single pass concrete04 reinforcingsteel confined core end strain -1.5%" class=""><td>18</td><td><b>Confined core end strain</b>: calculated from confinement &rarr; -1.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.015, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.75%</td><td class="numeric">7.01%</td></tr>
+<tr id="g2-a19" data-g="2" data-search="19 single pass concrete04 reinforcingsteel confined core end strain -2.5%" class=""><td>19</td><td><b>Confined core end strain</b>: calculated from confinement &rarr; -2.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.025, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.75%</td><td class="numeric">7.01%</td></tr>
+<tr id="g2-a20" data-g="2" data-search="20 single pass concrete04 reinforcingsteel confined core end strain -3.5%" class=""><td>20</td><td><b>Confined core end strain</b>: calculated from confinement &rarr; -3.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.035, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.75%</td><td class="numeric">7.01%</td></tr>
+<tr id="g2-a21" data-g="2" data-search="21 single pass concrete04 reinforcingsteel concrete tension no tension" class=""><td>21</td><td><b>Concrete tension</b>: material law default &rarr; no tension<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.018819045559970347, 41400000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.47%</td><td class="numeric">7.02%</td></tr>
+<tr class="phase"><td colspan="6">22-57: two changes per attempt</td></tr>
+<tr id="g2-a22" data-g="2" data-search="22 combination pass concrete02 reinforcingsteel cover concrete end strain 0.8% concrete law concrete02" class=""><td>22</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.8%<br><b>Concrete law</b>: Concrete04 &rarr; Concrete02<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -41400000.0, -0.002, -8280000.0, -0.008, 0.1, 4007014.5200323383, 4140000000.0000005]
+[&quot;Concrete02&quot;, 2, -57597696.05998852, -0.00591248697101172, -11519539.211997705, -0.018819045559970347, 0.1, 4007014.5200323383, 4140000000.0000005]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.44%</td><td class="numeric">7.13%</td></tr>
+<tr id="g2-a23" data-g="2" data-search="23 combination pass (selected) concrete04 reinforcingsteel cover concrete end strain 0.8% concrete tension no tension" class="win"><td>23</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.8%<br><b>Concrete tension</b>: material law default &rarr; no tension<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.008, 41400000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.018819045559970347, 41400000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass (selected)</td><td class="numeric">8.28%</td><td class="numeric">4.91%</td></tr>
+<tr id="g2-a24" data-g="2" data-search="24 combination pass concrete04 reinforcingsteel cover concrete end strain 0.8% concrete strain at peak compression 0.18%" class=""><td>24</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.8%<br><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.18%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.0018, -0.008, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.005321238273910548, -0.018835243134225542, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.58%</td><td class="numeric">5.62%</td></tr>
+<tr id="g2-a25" data-g="2" data-search="25 combination pass concrete04 reinforcingsteel cover concrete end strain 0.8% confined core end strain -1.5%" class=""><td>25</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.8%<br><b>Confined core end strain</b>: calculated from confinement &rarr; -1.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.008, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.015, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.57%</td><td class="numeric">5.01%</td></tr>
+<tr id="g2-a26" data-g="2" data-search="26 combination pass concrete04 reinforcingsteel cover concrete end strain 0.8% steel strain at ultimate strength 12%" class=""><td>26</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.8%<br><b>Steel strain at ultimate strength</b>: 9% &rarr; 12%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.008, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.018819045559970347, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 9833341524.763962, 0.015, 0.12]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.69%</td><td class="numeric">6.05%</td></tr>
+<tr id="g2-a27" data-g="2" data-search="27 combination pass concrete04 reinforcingsteel cover concrete end strain 0.8% concrete confinement law saatcioglurazvi" class=""><td>27</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.8%<br><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.008, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -54513565.06182794, -0.0051675277927120625, -0.1667151375277336, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.53%</td><td class="numeric">5.28%</td></tr>
+<tr id="g2-a28" data-g="2" data-search="28 combination pass concrete04 reinforcingsteel cover concrete end strain 0.8% steel hardening starts at 0.8%" class=""><td>28</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.8%<br><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.008, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.018819045559970347, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11357839626.313417, 0.008, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.98%</td><td class="numeric">12.73%</td></tr>
+<tr id="g2-a29" data-g="2" data-search="29 combination pass concrete04 steel02 cover concrete end strain 0.8% steel law steel02" class=""><td>29</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.8%<br><b>Steel law</b>: ReinforcingSteel &rarr; Steel02<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.008, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.018819045559970347, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Steel02&quot;, 3, 375000000.0, 200000000000.0, 0.01478581560283688, 18.5, 0.925, 0.15, 0.0, 1.0, 0.0, 1.0]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>Steel02</td><td class="result">Pass</td><td class="numeric">9.54%</td><td class="numeric">10.60%</td></tr>
+<tr id="g2-a30" data-g="2" data-search="30 combination pass concrete02 reinforcingsteel concrete law concrete02 concrete tension no tension" class=""><td>30</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Concrete tension</b>: material law default &rarr; no tension<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -41400000.0, -0.002, -8280000.0, -0.005, 0.1, 0.0, 4140000000.0000005]
+[&quot;Concrete02&quot;, 2, -57597696.05998852, -0.00591248697101172, -11519539.211997705, -0.018819045559970347, 0.1, 0.0, 4140000000.0000005]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.53%</td><td class="numeric">5.83%</td></tr>
+<tr id="g2-a31" data-g="2" data-search="31 combination pass concrete02 reinforcingsteel concrete law concrete02 concrete strain at peak compression 0.18%" class=""><td>31</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.18%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -41400000.0, -0.0018, -8280000.0, -0.005, 0.1, 4007014.5200323383, 4140000000.0000005]
+[&quot;Concrete02&quot;, 2, -57597696.05998852, -0.005321238273910548, -11519539.211997705, -0.018835243134225542, 0.1, 4007014.5200323383, 4140000000.0000005]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.05%</td><td class="numeric">6.61%</td></tr>
+<tr id="g2-a32" data-g="2" data-search="32 combination pass concrete02 reinforcingsteel concrete law concrete02 confined core end strain -1.5%" class=""><td>32</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Confined core end strain</b>: calculated from confinement &rarr; -1.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -41400000.0, -0.002, -8280000.0, -0.005, 0.1, 4007014.5200323383, 4140000000.0000005]
+[&quot;Concrete02&quot;, 2, -57597696.05998852, -0.00591248697101172, -11519539.211997705, -0.015, 0.1, 4007014.5200323383, 4140000000.0000005]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.87%</td><td class="numeric">6.32%</td></tr>
+<tr id="g2-a33" data-g="2" data-search="33 combination scored miss concrete02 reinforcingsteel concrete law concrete02 steel strain at ultimate strength 12%" class=""><td>33</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Steel strain at ultimate strength</b>: 9% &rarr; 12%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -41400000.0, -0.002, -8280000.0, -0.005, 0.1, 4007014.5200323383, 4140000000.0000005]
+[&quot;Concrete02&quot;, 2, -57597696.05998852, -0.00591248697101172, -11519539.211997705, -0.018819045559970347, 0.1, 4007014.5200323383, 4140000000.0000005]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 9833341524.763962, 0.015, 0.12]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Scored miss</td><td class="numeric">53.95%</td><td class="numeric">93.05%</td></tr>
+<tr id="g2-a34" data-g="2" data-search="34 combination pass concrete02 reinforcingsteel concrete law concrete02 concrete confinement law saatcioglurazvi" class=""><td>34</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -41400000.0, -0.002, -8280000.0, -0.005, 0.1, 4007014.5200323383, 4140000000.0000005]
+[&quot;Concrete02&quot;, 2, -54513565.06182794, -0.0051675277927120625, -10902713.012365589, -0.1667151375277336, 0.1, 4007014.5200323383, 4140000000.0000005]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.96%</td><td class="numeric">5.80%</td></tr>
+<tr id="g2-a35" data-g="2" data-search="35 combination pass concrete02 reinforcingsteel concrete law concrete02 steel hardening starts at 0.8%" class=""><td>35</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -41400000.0, -0.002, -8280000.0, -0.005, 0.1, 4007014.5200323383, 4140000000.0000005]
+[&quot;Concrete02&quot;, 2, -57597696.05998852, -0.00591248697101172, -11519539.211997705, -0.018819045559970347, 0.1, 4007014.5200323383, 4140000000.0000005]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11357839626.313417, 0.008, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.84%</td><td class="numeric">14.68%</td></tr>
+<tr id="g2-a36" data-g="2" data-search="36 combination pass concrete02 steel02 concrete law concrete02 steel law steel02" class=""><td>36</td><td><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Steel law</b>: ReinforcingSteel &rarr; Steel02<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -41400000.0, -0.002, -8280000.0, -0.005, 0.1, 4007014.5200323383, 4140000000.0000005]
+[&quot;Concrete02&quot;, 2, -57597696.05998852, -0.00591248697101172, -11519539.211997705, -0.018819045559970347, 0.1, 4007014.5200323383, 4140000000.0000005]
+[&quot;Steel02&quot;, 3, 375000000.0, 200000000000.0, 0.01478581560283688, 18.5, 0.925, 0.15, 0.0, 1.0, 0.0, 1.0]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete02<br>Steel02</td><td class="result">Pass</td><td class="numeric">9.22%</td><td class="numeric">11.05%</td></tr>
+<tr id="g2-a37" data-g="2" data-search="37 combination pass concrete04 reinforcingsteel concrete tension no tension concrete strain at peak compression 0.18%" class=""><td>37</td><td><b>Concrete tension</b>: material law default &rarr; no tension<br><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.18%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.0018, -0.005, 41400000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.005321238273910548, -0.018835243134225542, 41400000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.54%</td><td class="numeric">6.71%</td></tr>
+<tr id="g2-a38" data-g="2" data-search="38 combination pass concrete04 reinforcingsteel concrete tension no tension confined core end strain -1.5%" class=""><td>38</td><td><b>Concrete tension</b>: material law default &rarr; no tension<br><b>Confined core end strain</b>: calculated from confinement &rarr; -1.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.015, 41400000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.47%</td><td class="numeric">7.02%</td></tr>
+<tr id="g2-a39" data-g="2" data-search="39 combination pass concrete04 reinforcingsteel concrete tension no tension steel strain at ultimate strength 12%" class=""><td>39</td><td><b>Concrete tension</b>: material law default &rarr; no tension<br><b>Steel strain at ultimate strength</b>: 9% &rarr; 12%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.018819045559970347, 41400000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 9833341524.763962, 0.015, 0.12]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.64%</td><td class="numeric">7.16%</td></tr>
+<tr id="g2-a40" data-g="2" data-search="40 combination pass concrete04 reinforcingsteel concrete tension no tension concrete confinement law saatcioglurazvi" class=""><td>40</td><td><b>Concrete tension</b>: material law default &rarr; no tension<br><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -54513565.06182794, -0.0051675277927120625, -0.1667151375277336, 41400000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.54%</td><td class="numeric">7.10%</td></tr>
+<tr id="g2-a41" data-g="2" data-search="41 combination pass concrete04 reinforcingsteel concrete tension no tension steel hardening starts at 0.8%" class=""><td>41</td><td><b>Concrete tension</b>: material law default &rarr; no tension<br><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.018819045559970347, 41400000000.0, 0.0, 0.0]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11357839626.313417, 0.008, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.42%</td><td class="numeric">11.02%</td></tr>
+<tr id="g2-a42" data-g="2" data-search="42 combination pass concrete04 steel02 concrete tension no tension steel law steel02" class=""><td>42</td><td><b>Concrete tension</b>: material law default &rarr; no tension<br><b>Steel law</b>: ReinforcingSteel &rarr; Steel02<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 0.0, 0.0]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.018819045559970347, 41400000000.0, 0.0, 0.0]
+[&quot;Steel02&quot;, 3, 375000000.0, 200000000000.0, 0.01478581560283688, 18.5, 0.925, 0.15, 0.0, 1.0, 0.0, 1.0]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>Steel02</td><td class="result">Pass</td><td class="numeric">9.66%</td><td class="numeric">11.05%</td></tr>
+<tr id="g2-a43" data-g="2" data-search="43 combination pass concrete04 reinforcingsteel concrete strain at peak compression 0.18% confined core end strain -1.5%" class=""><td>43</td><td><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.18%<br><b>Confined core end strain</b>: calculated from confinement &rarr; -1.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.0018, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.005321238273910548, -0.015, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.81%</td><td class="numeric">6.68%</td></tr>
+<tr id="g2-a44" data-g="2" data-search="44 combination pass concrete04 reinforcingsteel concrete strain at peak compression 0.18% steel strain at ultimate strength 12%" class=""><td>44</td><td><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.18%<br><b>Steel strain at ultimate strength</b>: 9% &rarr; 12%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.0018, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.005321238273910548, -0.018835243134225542, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 9833341524.763962, 0.015, 0.12]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.98%</td><td class="numeric">6.83%</td></tr>
+<tr id="g2-a45" data-g="2" data-search="45 combination pass concrete04 reinforcingsteel concrete strain at peak compression 0.18% concrete confinement law saatcioglurazvi" class=""><td>45</td><td><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.18%<br><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.0018, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -54513565.06182794, -0.0051675277927120625, -0.1667151375277336, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.86%</td><td class="numeric">7.08%</td></tr>
+<tr id="g2-a46" data-g="2" data-search="46 combination pass concrete04 reinforcingsteel concrete strain at peak compression 0.18% steel hardening starts at 0.8%" class=""><td>46</td><td><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.18%<br><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.0018, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.005321238273910548, -0.018835243134225542, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11357839626.313417, 0.008, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.76%</td><td class="numeric">11.02%</td></tr>
+<tr id="g2-a47" data-g="2" data-search="47 combination scored miss concrete04 steel02 concrete strain at peak compression 0.18% steel law steel02" class=""><td>47</td><td><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.18%<br><b>Steel law</b>: ReinforcingSteel &rarr; Steel02<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.0018, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.005321238273910548, -0.018835243134225542, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Steel02&quot;, 3, 375000000.0, 200000000000.0, 0.01478581560283688, 18.5, 0.925, 0.15, 0.0, 1.0, 0.0, 1.0]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>Steel02</td><td class="result">Scored miss</td><td class="numeric">33.60%</td><td class="numeric">38.21%</td></tr>
+<tr id="g2-a48" data-g="2" data-search="48 combination pass concrete04 reinforcingsteel confined core end strain -1.5% steel strain at ultimate strength 12%" class=""><td>48</td><td><b>Confined core end strain</b>: calculated from confinement &rarr; -1.5%<br><b>Steel strain at ultimate strength</b>: 9% &rarr; 12%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.015, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 9833341524.763962, 0.015, 0.12]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.91%</td><td class="numeric">7.16%</td></tr>
+<tr id="g2-a49" data-g="2" data-search="49 combination pass concrete04 reinforcingsteel confined core end strain -1.5% concrete confinement law saatcioglurazvi" class=""><td>49</td><td><b>Confined core end strain</b>: calculated from confinement &rarr; -1.5%<br><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -54513565.06182794, -0.0051675277927120625, -0.015, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.81%</td><td class="numeric">7.41%</td></tr>
+<tr id="g2-a50" data-g="2" data-search="50 combination pass concrete04 reinforcingsteel confined core end strain -1.5% steel hardening starts at 0.8%" class=""><td>50</td><td><b>Confined core end strain</b>: calculated from confinement &rarr; -1.5%<br><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.015, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11357839626.313417, 0.008, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.70%</td><td class="numeric">11.15%</td></tr>
+<tr id="g2-a51" data-g="2" data-search="51 combination pass concrete04 steel02 confined core end strain -1.5% steel law steel02" class=""><td>51</td><td><b>Confined core end strain</b>: calculated from confinement &rarr; -1.5%<br><b>Steel law</b>: ReinforcingSteel &rarr; Steel02<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.015, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Steel02&quot;, 3, 375000000.0, 200000000000.0, 0.01478581560283688, 18.5, 0.925, 0.15, 0.0, 1.0, 0.0, 1.0]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>Steel02</td><td class="result">Pass</td><td class="numeric">9.92%</td><td class="numeric">11.08%</td></tr>
+<tr id="g2-a52" data-g="2" data-search="52 combination pass concrete04 reinforcingsteel steel strain at ultimate strength 12% concrete confinement law saatcioglurazvi" class=""><td>52</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 12%<br><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -54513565.06182794, -0.0051675277927120625, -0.1667151375277336, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 9833341524.763962, 0.015, 0.12]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">9.00%</td><td class="numeric">7.53%</td></tr>
+<tr id="g2-a53" data-g="2" data-search="53 combination pass concrete04 reinforcingsteel steel strain at ultimate strength 12% steel hardening starts at 0.8%" class=""><td>53</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 12%<br><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.018819045559970347, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 9488067029.742367, 0.008, 0.12]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.79%</td><td class="numeric">11.19%</td></tr>
+<tr id="g2-a54" data-g="2" data-search="54 combination pass concrete04 steel02 steel strain at ultimate strength 12% steel law steel02" class=""><td>54</td><td><b>Steel strain at ultimate strength</b>: 9% &rarr; 12%<br><b>Steel law</b>: ReinforcingSteel &rarr; Steel02<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.018819045559970347, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Steel02&quot;, 3, 375000000.0, 200000000000.0, 0.01103068783068783, 18.5, 0.925, 0.15, 0.0, 1.0, 0.0, 1.0]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>Steel02</td><td class="result">Pass</td><td class="numeric">10.14%</td><td class="numeric">11.20%</td></tr>
+<tr id="g2-a55" data-g="2" data-search="55 combination pass concrete04 reinforcingsteel concrete confinement law saatcioglurazvi steel hardening starts at 0.8%" class=""><td>55</td><td><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<br><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -54513565.06182794, -0.0051675277927120625, -0.1667151375277336, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11357839626.313417, 0.008, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">8.68%</td><td class="numeric">11.32%</td></tr>
+<tr id="g2-a56" data-g="2" data-search="56 combination pass concrete04 steel02 concrete confinement law saatcioglurazvi steel law steel02" class=""><td>56</td><td><b>Concrete confinement law</b>: Mander &rarr; SaatciogluRazvi<br><b>Steel law</b>: ReinforcingSteel &rarr; Steel02<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -54513565.06182794, -0.0051675277927120625, -0.1667151375277336, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Steel02&quot;, 3, 375000000.0, 200000000000.0, 0.01478581560283688, 18.5, 0.925, 0.15, 0.0, 1.0, 0.0, 1.0]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>Steel02</td><td class="result">Pass</td><td class="numeric">10.05%</td><td class="numeric">11.18%</td></tr>
+<tr id="g2-a57" data-g="2" data-search="57 combination pass concrete04 steel02 steel hardening starts at 0.8% steel law steel02" class=""><td>57</td><td><b>Steel hardening starts at</b>: 1.5% &rarr; 0.8%<br><b>Steel law</b>: ReinforcingSteel &rarr; Steel02<details><summary>OpenSees material commands (same as attempt 6)</summary><pre>[&quot;Concrete04&quot;, 1, -41400000.0, -0.002, -0.005, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Concrete04&quot;, 2, -57597696.05998852, -0.00591248697101172, -0.018819045559970347, 41400000000.0, 4007014.5200323383, 0.001064665693728399]
+[&quot;Steel02&quot;, 3, 375000000.0, 200000000000.0, 0.01478581560283688, 18.5, 0.925, 0.15, 0.0, 1.0, 0.0, 1.0]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete04<br>Steel02</td><td class="result">Pass</td><td class="numeric">9.92%</td><td class="numeric">11.08%</td></tr>
+<tr class="phase"><td colspan="6">58-60: three changes per attempt</td></tr>
+<tr id="g2-a58" data-g="2" data-search="58 combination pass concrete02 reinforcingsteel cover concrete end strain 0.8% concrete law concrete02 concrete tension no tension" class=""><td>58</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.8%<br><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Concrete tension</b>: material law default &rarr; no tension<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -41400000.0, -0.002, -8280000.0, -0.008, 0.1, 0.0, 4140000000.0000005]
+[&quot;Concrete02&quot;, 2, -57597696.05998852, -0.00591248697101172, -11519539.211997705, -0.018819045559970347, 0.1, 0.0, 4140000000.0000005]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.16%</td><td class="numeric">6.91%</td></tr>
+<tr id="g2-a59" data-g="2" data-search="59 combination incomplete concrete02 reinforcingsteel cover concrete end strain 0.8% concrete law concrete02 concrete strain at peak compression 0.18%" class=""><td>59</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.8%<br><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Concrete strain at peak compression</b>: 0.2% &rarr; 0.18%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -41400000.0, -0.0018, -8280000.0, -0.008, 0.1, 4007014.5200323383, 4140000000.0000005]
+[&quot;Concrete02&quot;, 2, -57597696.05998852, -0.005321238273910548, -11519539.211997705, -0.018835243134225542, 0.1, 4007014.5200323383, 4140000000.0000005]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">incomplete</td><td class="numeric">&mdash;</td><td class="numeric">&mdash;</td></tr>
+<tr id="g2-a60" data-g="2" data-search="60 combination pass concrete02 reinforcingsteel cover concrete end strain 0.8% concrete law concrete02 confined core end strain -1.5%" class=""><td>60</td><td><b>Cover concrete end strain</b>: 0.5% &rarr; 0.8%<br><b>Concrete law</b>: Concrete04 &rarr; Concrete02<br><b>Confined core end strain</b>: calculated from confinement &rarr; -1.5%<details><summary>OpenSees material commands</summary><pre>[&quot;Concrete02&quot;, 1, -41400000.0, -0.002, -8280000.0, -0.008, 0.1, 4007014.5200323383, 4140000000.0000005]
+[&quot;Concrete02&quot;, 2, -57597696.05998852, -0.00591248697101172, -11519539.211997705, -0.015, 0.1, 4007014.5200323383, 4140000000.0000005]
+[&quot;ReinforcingSteel&quot;, 3, 375000000.0, 635600000.0, 200000000000.0, 11997647836.574896, 0.015, 0.09]
+[&quot;Elastic&quot;, 4, 4348437500.000001]
+[&quot;Elastic&quot;, 5, 4348437500.000001]</pre></details></td><td>Concrete02<br>ReinforcingSteel</td><td class="result">Pass</td><td class="numeric">7.52%</td><td class="numeric">7.48%</td></tr>
+</tbody></table></div></section>
+<p class="small">Snapshot from the completed V4 attempt requests, material definitions and saved outcomes; opening it does not access the live campaign CSV.</p><script>for(const field of document.querySelectorAll('input[data-specimen]')){field.addEventListener('input',function(){const term=field.value.trim().toLowerCase();for(const row of document.querySelectorAll('tr[data-g="'+field.dataset.specimen+'"]')){row.hidden=term!==''&&!row.dataset.search.includes(term)}for(const row of field.closest('section').querySelectorAll('tr.phase')){row.hidden=!!term}})}</script></body></html>

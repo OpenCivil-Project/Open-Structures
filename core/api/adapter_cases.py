@@ -21,6 +21,7 @@ alias_names = {"case": "LoadCase", "combo": "LoadCombination", "mass_source": "M
 _defaults = {cls: cls("Adapter schema") for cls in constructors.values()}
 _WRITABLE_CASES = {
     "Linear Static": {"loads"},
+    "Nonlinear Static": {"opensees"},
     "Staged Analysis": {"loads", "staged_initial_active", "stages"},
     "Modal": {"mass_source", "num_modes", "modal_fiber_hinges"},
 }
@@ -32,11 +33,13 @@ def readable_fields(obj):
     return {name for name in vars(obj) if not name.startswith("_")}
 
 
-def writable_fields(family, obj):
+def writable_fields(family, obj, model=None):
     if family not in families or type(obj) not in families[family]:
         return set()
     declared = set(vars(_defaults[type(obj)]))
     if family == "load_cases":
+        if obj.case_type == "Nonlinear Static" and getattr(model,"analysis_engine","native") != "opensees":
+            return set()
         return declared & _WRITABLE_CASES.get(obj.case_type, set())
     return declared - {"name"}
 
@@ -72,9 +75,27 @@ def _pairs(value, collection, label, *, nonnegative=False):
 
 
 def coerce_value(obj, field, value, model, family):
-    if field not in writable_fields(family, obj):
+    if field not in writable_fields(family, obj, model):
         raise ValueError(f"{field} is not a supported writable input")
     label = f"{type(obj).__name__}.{field}"
+    if field=="opensees":
+        from core.model import default_opensees_block, get_opensees_block
+        from core.opensees_port.os_bond import connection_settings
+        from core.opensees_port.os_integration import canonical, signed_hinge_option
+        if getattr(model,"analysis_engine","native")!="opensees" or not isinstance(value,dict):
+            raise ValueError("OpenSees case settings require an OpenSees model and a settings object")
+        if set(value)-set(default_opensees_block())-{"bar_slip"}:raise ValueError("Unknown OpenSees case setting")
+        block={**copy.deepcopy(get_opensees_block(obj)),**copy.deepcopy(value)}
+        block["integration"] = canonical(block["integration"])
+        if not isinstance(block["member_options"],dict) or set(map(str,block["member_options"]))-set(map(str,model.elements)):
+            raise ValueError("OpenSees assignment references an unknown member")
+        for opt in block["member_options"].values():
+            if not isinstance(opt, dict):
+                raise ValueError("OpenSees member settings must be an object")
+            signed_hinge_option(opt)
+            if "integration" in opt:
+                opt["integration"] = canonical(opt["integration"])
+        return connection_settings(block)
     if field in ("staged_initial_active", "stages"):
         if not isinstance(value, (list, tuple)):
             raise ValueError(f"{label} must be a list")
@@ -204,7 +225,8 @@ def create(family, model, type_name, kwargs):
         if name in other:
             raise ValueError(f"Case/combination name {name!r} already exists")
     obj = cls(**bound.arguments)
-    if cls is LoadCase and obj.case_type not in _WRITABLE_CASES:
+    if cls is LoadCase and (obj.case_type not in _WRITABLE_CASES or
+                           (obj.case_type == "Nonlinear Static" and getattr(model, "analysis_engine", "native") != "opensees")):
         raise ValueError("Create supports Linear Static, Modal and Staged Analysis cases; clone saved advanced cases")
     for field, value in kwargs.items():
         setattr(obj, field, coerce_value(obj, field, value, model, family))

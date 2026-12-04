@@ -130,6 +130,58 @@ class CompactOverlayLegendTests(unittest.TestCase):
         self.assertIn('undeformed', rows[1][0][0])
         self.assertFalse(any(color is not None for row in rows for _text, color in row))
 
+    def test_full_warning_remains_readable_when_narrow_and_clears_when_disabled(self):
+        from PyQt6.QtCore import QPoint, QPointF
+        from PyQt6.QtGui import QImage, QPainter, QWheelEvent
+        from PyQt6.QtWidgets import QWidget
+        from app.canvas import MCanvas3D
+
+        class Canvas(QWidget):
+            _frame_display_legend_rows = MCanvas3D._frame_display_legend_rows
+            draw_overlay = MCanvas3D._draw_frame_display_overlay
+            wheelEvent = MCanvas3D.wheelEvent
+
+        canvas = Canvas()
+        self.addCleanup(canvas.close)
+        canvas.current_model = object()
+        canvas.show_opensees_sections = True
+        canvas.show_local_axes = False
+        detail = host()._opensees_overlay_plan['frames'][0]
+        detail.update(stations=[], hinge_regions=[], integration_error={
+            'rule': 'HingeRadau', 'reason': 'Hinge regions overlap.', 'segment': 1,
+            'segment_length_m': 1.6, 'hinge_region_total_m': 2.68, 'hinge_lengths_m': [.335, .335]})
+        issue = 'Cyclic, frame 7, segment 1: Hinge regions overlap.'
+        other = 'Frame <B> & ' + 'long_identifier_' * 12
+        canvas._opensees_overlay_plan = {'case_name': 'Cyclic', 'frames': [detail],
+                                         'messages': [other, issue, other, 'Last message.']}
+        def paint(width, height):
+            canvas.resize(width, height)
+            image = QImage(width, height, QImage.Format.Format_ARGB32)
+            image.fill(Qt.GlobalColor.white)
+            with QPainter(image) as painter:
+                canvas.draw_overlay(painter, np.eye(4), width, height)
+
+        paint(960, 640)
+        legend = canvas._section_warning_legend
+        text = legend.doc.toPlainText()
+        self.assertEqual(legend.messages, (issue, other, 'Last message.'))
+        self.assertEqual(text.count(issue), 1)
+        self.assertEqual(text.count(other), 1)
+        self.assertLessEqual(legend.doc.size().height(), legend.body.height())
+        paint(276, 190)
+        self.assertFalse(legend.bar.isHidden())
+        self.assertTrue(canvas.rect().contains(legend.panel))
+        pos = QPointF(legend.body.center())
+        event = QWheelEvent(pos, pos, QPoint(0, -10000), QPoint(), Qt.MouseButton.NoButton,
+                            Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+        canvas.wheelEvent(event)
+        self.assertEqual(legend.bar.value(), legend.bar.maximum())
+        self.assertLessEqual(legend.doc.size().height()-legend.bar.value(), legend.body.height()+1)
+        canvas.show_opensees_sections = False
+        paint(276, 190)
+        self.assertTrue(legend.bar.isHidden() and legend.panel.isEmpty())
+        self.assertIsNone(legend.doc)
+
 
 if __name__ == '__main__':
     unittest.main()

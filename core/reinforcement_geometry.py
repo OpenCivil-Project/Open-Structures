@@ -15,6 +15,17 @@ def _get(record, name, default=None):
     return record.get(name, default) if isinstance(record, dict) else getattr(record, name, default)
 
 
+def rectangular_covers(record, *, opensees=True):
+    """Outside-tie covers measured normal to the ±local2 and ±local3 faces."""
+    c2 = _get(record, "clear_cover", 0.)
+    override = _get(record, "clear_cover_local3") if opensees else None
+    covers = (c2, c2 if override is None else override)
+    if any(isinstance(c, bool) or not isinstance(c, (float, int)) or
+           not math.isfinite(c) or c < 0 for c in covers):
+        raise ValueError("Rectangular clear covers must be finite, nonnegative distances in metres")
+    return covers
+
+
 def _count(value):
     if isinstance(value, bool):
         raise ValueError("bar/leg counts must be integers >= 2")
@@ -22,6 +33,51 @@ def _count(value):
     if not math.isfinite(number) or not number.is_integer() or number < 2:
         raise ValueError("bar/leg counts must be integers >= 2")
     return int(number)
+
+
+def longitudinal_bar_gaps(gaps, count, span=None, diameter=0.0, *, axis):
+    """Validate optional centre-to-centre gaps for one pair of faces."""
+    if not isinstance(gaps, (list, tuple)):
+        raise ValueError(f"Local {axis} bar gaps must be a list of lengths")
+    if not gaps:
+        return ()
+    if len(gaps) != _count(count) - 1:
+        raise ValueError(f"Local {axis} needs one bar gap per space between bars (including corners)")
+    if any(isinstance(gap, bool) or not isinstance(gap, (int, float))
+           or not math.isfinite(gap) or gap <= 0.0 or gap < diameter for gap in gaps):
+        raise ValueError(f"Local {axis} bar gaps must be positive, finite and at least the bar diameter")
+    total = math.fsum(gaps)
+    if span is not None and not math.isclose(total, span, rel_tol=0.0, abs_tol=1e-9):
+        raise ValueError(f"Local {axis} bar gaps total {total:.9g} m; corner bar centres are {span:.9g} m apart")
+    return tuple(gaps)
+
+
+def longitudinal_bar_stations(start, end, count, gaps, diameter, *, axis):
+    """Local bar centres along a face with fixed corner positions."""
+    gaps = longitudinal_bar_gaps(gaps, count, end - start, diameter, axis=axis)
+    if not gaps:
+        return [start + (end - start) * i / (count - 1) for i in range(count)]
+    return [start, *(start + math.fsum(gaps[:i]) for i in range(1, len(gaps))), end]
+
+
+def uses_longitudinal_bar_gaps(reinforcement):
+    """Treat malformed stored values as explicit so that validation rejects them."""
+    return any(_get(reinforcement, f"long_bar_gaps_local{axis}", []) not in ([], ()) for axis in (2, 3))
+
+
+def opensees_rectangular_bar_stations(b, h, reinforcement, tie_diameter, long_diameter):
+    """OpenSees rectangular bar lines, with local 2 along b and local 3 along h."""
+    c2, c3 = rectangular_covers(reinforcement)
+    n2 = _count(_get(reinforcement, "num_bars_2dir"))
+    n3 = _count(_get(reinforcement, "num_bars_3dir"))
+    eff2, eff3 = c2 + tie_diameter + long_diameter / 2, c3 + tie_diameter + long_diameter / 2
+    y0, y1, z0, z1 = -b / 2 + eff2, b / 2 - eff2, -h / 2 + eff3, h / 2 - eff3
+    if y1 <= y0 or z1 <= z0:
+        raise ValueError("cover leaves no room for longitudinal bars")
+    return (longitudinal_bar_stations(y0, y1, n2, _get(reinforcement, "long_bar_gaps_local2", ()),
+                                      long_diameter, axis=2),
+            longitudinal_bar_stations(z0, z1, n3, _get(reinforcement, "long_bar_gaps_local3", ()),
+                                      long_diameter, axis=3))
 
 
 def rectangular_octagonal_paths(bc, hc, horizontal_count, vertical_count):
@@ -103,7 +159,50 @@ def _support_stations(bars, legs, explicit):
     return [index / (bars - 1) for index in indices[1:-1]]
 
 
-def section_tie_geometry(shape, reinforcement, dia_lookup=None, *, opensees=True):
+RJ_LAYOUT = "rect_j_hooks"
+RJ_NOTE = ("RJ: one perimeter hoop and open, full-span crosstie shanks at the specified "
+           "opposite face bars. Modified Kent–Park uses their geometric steel volume. "
+           "Hook returns are not closed hoops; bend lengths, weld strength and anchorage "
+           "effectiveness are not modeled.")
+
+
+def j_hook_stations(nx, ny, legs_x, legs_y, supported_x, supported_y, hoop_paths):
+    """Interior shank locations; face lists must be explicit even for a single span."""
+    if hoop_paths:
+        raise ValueError("RJ uses one perimeter hoop; custom closed hoop polygons cannot describe open J-hooks")
+    if not supported_x or not supported_y:
+        raise ValueError("RJ requires documented supported face-bar indices in both directions")
+    x = _support_stations(nx, legs_x, supported_x)
+    y = _support_stations(ny, legs_y, supported_y)
+    if not (x or y):
+        raise ValueError("RJ needs at least one documented open crosstie")
+    return x, y
+
+
+def hoop_paths_span_core(paths, bc, hc, tolerance=0.01):
+    """True when explicit hoops reach every edge of the bc x hc core.
+
+    Hoop coordinates are fixed metres from the core lower-left corner, so they
+    stop matching after the section is resized. Ties in a valid set always touch
+    all four core edges (outer hoop, or overlapping hoops whose union does).
+    """
+    try:
+        points = [p for path in paths for p in path]
+        if not points:
+            return True
+        xs, ys = [float(p[0]) for p in points], [float(p[1]) for p in points]
+        tx, ty = max(tolerance * bc, 1e-4), max(tolerance * hc, 1e-4)
+        return (min(xs) <= tx and max(xs) >= bc - tx and
+                min(ys) <= ty and max(ys) >= hc - ty)
+    except (TypeError, ValueError, IndexError):
+        return True
+
+
+STALE_HOOPS_NOTE = ("Stored hoop coordinates do not span the core (section resized?). "
+                    "Re-enter them in Advanced tie geometry.")
+
+
+def section_tie_geometry(shape, reinforcement, dia_lookup=None, *, opensees=True, confinement_model=None):
     """Return JSON-safe hoop paths, open cross-ties, layout and a display note.
 
     Explicit paths describe ALL hoops and use core-lower-left coordinates.
@@ -112,7 +211,8 @@ def section_tie_geometry(shape, reinforcement, dia_lookup=None, *, opensees=True
     cross-tie stations. Invalid/incomplete editor inputs never raise to Qt.
     """
     layout = _get(reinforcement, "tie_layout", "rect") or "rect"
-    result = {"paths": [], "segments": [], "layout": layout, "note": "", "custom": False}
+    result = {"paths": [], "segments": [], "layout": layout, "note": "", "custom": False,
+              "stale": False, "ignored_paths": False}
     if reinforcement is None or _get(reinforcement, "design_type", "column") != "column":
         return result
     try:
@@ -131,12 +231,41 @@ def section_tie_geometry(shape, reinforcement, dia_lookup=None, *, opensees=True
             return result
         if stype != "rectangular":
             return result
-        bc = float(_get(shape, "b")) - 2 * cover - td
-        hc = float(_get(shape, "h")) - 2 * cover - td
+        c2, c3 = rectangular_covers(reinforcement, opensees=opensees)
+        bc = float(_get(shape, "b")) - 2 * c2 - td
+        hc = float(_get(shape, "h")) - 2 * c3 - td
         if not all(math.isfinite(v) and v > 0 for v in (bc, hc)):
             raise ValueError("cover and tie diameter leave no core")
         outer = [[0.0, 0.0], [bc, 0.0], [bc, hc], [0.0, hc]]
         raw_paths = _get(reinforcement, "tie_paths", [])
+        if confinement_model == "Mander" and layout != RJ_LAYOUT and raw_paths:
+            # Mander uses layout and counts only; stored hoop coordinates may be
+            # leftovers from another confinement model, so they are not drawn.
+            result["ignored_paths"] = True
+            raw_paths = []
+        custom = opensees and uses_longitudinal_bar_gaps(reinforcement)
+        if custom:
+            ld = _diameter(_get(reinforcement, "long_bar_size", ""), dia_lookup)
+            along2, along3 = opensees_rectangular_bar_stations(
+                float(_get(shape, "b")), float(_get(shape, "h")), reinforcement, td, ld)
+        if opensees and layout == RJ_LAYOUT:
+            result["paths"] = [_closed([[x - bc/2, y - hc/2] for x, y in outer])]
+            try:
+                sx, sy = j_hook_stations(
+                    _get(reinforcement, "num_bars_3dir"), _get(reinforcement, "num_bars_2dir"),
+                    _get(reinforcement, "num_ties_3dir"), _get(reinforcement, "num_ties_2dir"),
+                    _get(reinforcement, "tie_supported_x"), _get(reinforcement, "tie_supported_y"), raw_paths)
+                ld = _diameter(_get(reinforcement, "long_bar_size", ""), dia_lookup)
+                for f in sx:
+                    y = along3[round(f * (len(along3) - 1))] if custom else (f - .5) * (hc - td - ld)
+                    result["segments"].append([[-bc/2, y], [bc/2, y]])
+                for f in sy:
+                    x = along2[round(f * (len(along2) - 1))] if custom else (f - .5) * (bc - td - ld)
+                    result["segments"].append([[x, -hc/2], [x, hc/2]])
+                result["note"] = RJ_NOTE
+            except ValueError as exc:
+                result["note"] = str(exc)
+            return result
         if raw_paths:
             paths = []
             for raw in raw_paths:
@@ -158,6 +287,12 @@ def section_tie_geometry(shape, reinforcement, dia_lookup=None, *, opensees=True
                 paths.append(points)
             result["custom"] = True
             result["note"] = "Explicit hoop centrelines."
+            if not hoop_paths_span_core(paths, bc, hc):
+                result["stale"] = True
+                result["note"] = STALE_HOOPS_NOTE
+        elif layout == "rect_octagonal" and custom:
+            paths = [outer]
+            result["note"] = "RO with custom bar gaps needs explicit hoop paths for the OpenSees confinement model."
         elif layout == "rect_octagonal":
             try:
                 paths = rectangular_octagonal_paths(
@@ -169,7 +304,9 @@ def section_tie_geometry(shape, reinforcement, dia_lookup=None, *, opensees=True
         else:
             paths = [outer]
             if layout == "rect_interlocking":
-                result["note"] = "RI hoop paths are undefined; only the outer perimeter is shown."
+                result["note"] = ("Mander uses layout and counts; RI is drawn as the outer hoop only."
+                                  if confinement_model == "Mander" else
+                                  "RI hoop paths are undefined; only the outer perimeter is shown.")
             elif layout != "rect":
                 result["note"] = "This tie layout is undefined; only the outer perimeter is shown."
         result["paths"] = [_closed([[x - bc / 2, y - hc / 2] for x, y in path]) for path in paths]
@@ -195,7 +332,11 @@ def section_tie_geometry(shape, reinforcement, dia_lookup=None, *, opensees=True
                 if span <= 0:
                     raise ValueError("no longitudinal bar span")
                 for fraction in fractions:
-                    station = (fraction - 0.5) * span
+                    if custom:
+                        stations = along3 if horizontal else along2
+                        station = stations[round(fraction * (len(stations) - 1))]
+                    else:
+                        station = (fraction - 0.5) * span
                     result["segments"].append([[-bc / 2, station], [bc / 2, station]] if horizontal else
                                               [[station, -hc / 2], [station, hc / 2]])
             except (TypeError, ValueError, OverflowError):

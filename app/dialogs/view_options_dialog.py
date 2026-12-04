@@ -82,9 +82,12 @@ class ViewOptionsDialog(QDialog):
             "<p>Depth is the fine subdivision direction across the section; Strips is "
             "the long direction of each cross-section strip. These arrows and Control "
             "use global directions. Longitudinal fibers run along the member.</p>"
-            "<p>Lp marks effective end hinge lengths, not yielded lengths. HingeRadau "
-            "end quadrature spans 4 Lp; fiber sections also apply between stations. "
-            "The view shows undeformed planned geometry.</p>"
+            "<p>Purple marks the two Radau stations at each active end. The orange dashed "
+            "bracket marks their integration span: four times the effective hinge length (4 Lp). "
+            "Teal marks the Gauss stations in the remaining span, or the stations of a distributed Lobatto rule. "
+            "These locations do not measure yielding.</p>"
+            "<p>When a rule is invalid, the midspan drawing is the section mesh only. "
+            "The canvas legend gives the full reason; scroll inside it if needed.</p>"
             "<p>This display does not run or change the analysis.</p>"
         )
         self.cb_opensees_sections.toggled.connect(self._update_opensees_options)

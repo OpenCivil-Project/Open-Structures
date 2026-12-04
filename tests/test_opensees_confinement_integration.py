@@ -65,6 +65,10 @@ def assert_results_close(test, expected, actual, path="result"):
     if isinstance(expected, dict):
         test.assertEqual(set(expected), set(actual), path)
         for key, value in expected.items():
+            if key == "engine_log":
+                # Exports are relocated; the two native log payloads must still agree.
+                test.assertEqual(Path(value).read_bytes(), Path(actual[key]).read_bytes(), path+".engine_log")
+                continue
             if key in {"time_elapsed", "history_csv"}:
                 continue
             assert_results_close(test, value, actual[key], path + "." + str(key))

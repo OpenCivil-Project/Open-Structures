@@ -17,6 +17,7 @@ import numpy as np
 import openseespy.opensees as ops
 
 from core.opensees_port.OS_OP import OpenCivilToOpenSees
+from core.opensees_port.os_bond import assigned_ends, connection_settings
 from core.opensees_port.os_buckling_element_matrices import local_timoshenko_matrices
 
 # Existing converter methods retain the shared solver's legacy absolute imports.
@@ -113,7 +114,9 @@ def validate_opensees_stage(raw, stage, transition, has_prior_nonlinear=False):
         if any(el.get("rel_i", [])) or any(el.get("rel_j", [])):
             raise ValueError("OpenSees staged member releases are unavailable: ordinary conversion uses rotational regularisation")
     if nonlinear:
-        blk = lc.get("opensees") or {}
+        blk = connection_settings(lc.get("opensees") or {})
+        if any(set(member)-{"ends"} or assigned_ends(member) for member in (blk.get("member_options") or {}).values()):
+            raise ValueError("OpenSees staged per-member integration / connection assignments cannot be retained across stages")
         if blk.get("bar_slip") or blk.get("shear_spring"):
             raise ValueError("OpenSees staged bar-slip/shear auxiliary elements are not yet supported")
         if blk.get("load_path_mode", "Monotonic") != "Monotonic" or blk.get("load_history"):
@@ -215,13 +218,7 @@ class OpenSeesStagedBackend:
         blk = dict(OpenCivilToOpenSees.NL_DEFAULT_BLOCK)
         blk.update(lc.get("opensees") or {})
         kind = {"None": "Linear", "P-Delta": "PDelta", "Large Displacements": "Corotational"}[lc.get("geom_nonlin", "None")]
-        radau = str(blk.get("integration", "Lobatto")).lower().startswith("hinge")
-        self.conv.enable_nonlinear(kind, blk["fiber_size_ratio"], blk["n_int_pts"],
-                                   hinge="radau" if radau else "lobatto",
-                                   hinge_lp=float(blk.get("hinge_length") or 0.0) or None,
-                                   bar_slip=False, shear_spring=None,
-                                   fiber_mesh_mode=blk.get("fiber_mesh_mode", "grid"),
-                                   strip_bending_depth=blk.get("strip_bending_depth", "local3"))
+        self.conv.configure_nonlinear(kind,blk)
 
     def _new_pattern(self, kind="Linear"):
         tag = self.next_pattern
@@ -339,8 +336,10 @@ class OpenSeesStagedBackend:
                     for d in range(6):
                         ops.setNodeDisp(nid, d + 1, 0.0, "-commit")
             try:
+                conv._use_installation_chord = is_fiber and not initial
                 conv._build_elements()
             finally:
+                conv._use_installation_chord = False
                 if not is_fiber:
                     for nid, vector in refs.items():
                         for d in range(6):
@@ -676,11 +675,21 @@ class OpenSeesStagedBackend:
             self.conv._perf = {"analyze_n": 0, "analyze_s": 0., "fail_n": 0}
             self.conv._relaxed = []
             steps = max(1, int(blk.get("load_steps", 10)))
+            from core.opensees_port.os_equilibrium import StaticBalance
+            balance=StaticBalance(self.conv,ops)
+            balance.prepare()
             accepted = []
+            def accept_increment(size):
+                _,failure=balance.increment(case=lc["name"],target_index=step+1,target=(step+1)/steps,
+                                            target_units="load factor",increment=len(accepted)+1)
+                if failure:
+                    from core.opensees_port.os_integration import MechanismError
+                    raise MechanismError("invalid_equilibrium",str(failure),balance=failure)
+                accepted.append(size)
             for step in range(steps):
                 cb(f"Load increment {step + 1}/{steps}; restoring staged equilibrium", 20 + 65 * step / steps)
                 ok = self.conv._robust_step(lambda size: ops.integrator("LoadControl", size), 1. / steps,
-                                           lambda size: accepted.append(size))
+                                           accept_increment)
                 if ok:
                     raise RuntimeError(f"OpenSees stage failed to converge at increment {step + 1}, status {ok}")
             from core.opensees_port.os_hinge_results import OpenSeesHingeRecorder
@@ -705,6 +714,8 @@ class OpenSeesStagedBackend:
         result["info"] = {"type": stage["method"], "engine": "opensees", "case_name": "__staged__",
                            "steps": steps if nonlinear else 1}
         if nonlinear:
+            result["info"]["opensees_equilibrium"]=balance.report
+            result["info"]["opensees_integration"]=list(self.conv._nl_builder.integration_receipts.values())
             result["info"]["relaxed_steps"] = copy.deepcopy(self.conv._relaxed)
         if hinge_states:
             result["hinge_states"] = hinge_states

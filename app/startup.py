@@ -371,14 +371,9 @@ def configure_matplotlib_cache():
     """Replace PyInstaller's temporary font cache before any plotting import."""
     if not getattr(sys, "frozen", False):
         return
-    if sys.platform == "win32":
-        cache_root = os.environ.get("LOCALAPPDATA") or os.path.join(
-            os.path.expanduser("~"), "AppData", "Local"
-        )
-    else:
-        cache_root = os.environ.get("XDG_CACHE_HOME") or os.path.join(
-            os.path.expanduser("~"), ".cache"
-        )
+    # Honor a supplied cache root in portable workspaces and packaged installs.
+    cache_root = (os.environ.get("OPENCIVIL_CACHE_ROOT") or os.environ.get("XDG_CACHE_HOME")
+                  or os.path.join(os.path.expanduser("~"), ".cache"))
     cache_dir = os.path.join(cache_root, "OpenStructures", "Cache", "matplotlib")
     try:
         os.makedirs(cache_dir, exist_ok=True)

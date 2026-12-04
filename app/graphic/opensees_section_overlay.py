@@ -10,14 +10,15 @@ import numpy as np
 
 
 OVERLAY_COLORS = {
-    "stations": (0.05, 0.58, 0.70, 1.0),
-    "core": (0.03, 0.40, 0.43, 0.90),
-    "cover": (0.65, 0.36, 0.08, 0.90),
-    "rebar": (0.65, 0.15, 0.53, 1.0),
-    "regions": (0.93, 0.43, 0.10, 0.50),
-    "depth": (0.14, 0.42, 0.85, 1.0),
-    "strip": (0.15, 0.61, 0.24, 1.0),
-    "control": (0.90, 0.18, 0.18, 1.0),
+    "stations": (0.03, 0.43, 0.53, 1.0),
+    "radau": (0.39, 0.30, 0.57, 1.0),
+    "core": (0.25, 0.44, 0.47, 0.84),
+    "cover": (0.56, 0.45, 0.31, 0.88),
+    "rebar": (0.48, 0.25, 0.39, 1.0),
+    "regions": (0.68, 0.40, 0.12, 0.94),
+    "depth": (0.12, 0.32, 0.56, 1.0),
+    "strip": (0.13, 0.41, 0.25, 1.0),
+    "control": (0.63, 0.20, 0.15, 1.0),
 }
 
 
@@ -44,14 +45,14 @@ def arrow_segments(origin, direction, length, head=None):
 
 
 def frame_overlay_geometry(frame):
-    """Return batched GL layers and world-space arrow labels for one frame."""
+    """Return GL mesh layers and world anchors for the painter's annotations."""
     layers, annotations = [], []
     stations = frame.get("stations") or []
     axes = np.asarray(frame["axes"], dtype=float)
     preview = frame.get("preview") or {}
     geometry = preview.get("reinforcement_geometry") or {}
     outline = np.asarray(geometry.get("outline") or frame.get("outline") or [], dtype=float)
-    detailed = bool(frame.get("detailed") and preview.get("fibers") and stations)
+    detailed = bool(frame.get("detailed") and preview.get("fibers"))
     line_positions, line_colors = [], []
 
     def lines(points, color):
@@ -68,26 +69,38 @@ def frame_overlay_geometry(frame):
 
     # Two solver segments can share an integration plane at their common end.
     # Draw that plane once while leaving the planner's station list untouched.
-    centers = list({tuple(np.round(s["origin"], 12)): s["origin"] for s in stations}.values())
+    planes = {tuple(np.round(s["origin"], 12)): s for s in stations}
+    centers = [s["origin"] for s in planes.values()]
     if centers:
+        colors = [OVERLAY_COLORS["radau" if s.get("family") == "Radau" else "stations"] for s in planes.values()]
         layers.append({"kind": "points", "positions": np.asarray(centers),
-                       "color": OVERLAY_COLORS["stations"], "size": 4})
-        for center in centers:
-            ring(center, OVERLAY_COLORS["stations"])
+                       "color": np.asarray(colors), "size": 5})
+        for center, color in zip(centers, colors):
+            ring(center, color)
 
     for region in frame.get("hinge_regions") or []:
-        a, b = np.asarray(region["origin"]), np.asarray(region["end"])
-        lines([a, b], OVERLAY_COLORS["regions"])
-        ring(a, OVERLAY_COLORS["regions"])
-        ring(b, OVERLAY_COLORS["regions"])
+        a, b = np.asarray(region["root"]), np.asarray(region["quadrature_boundary"])
         if len(outline) >= 3:
             offsets = outline[:, :1] * axes[1] + outline[:, 1:2] * axes[2]
-            # A sparse sleeve shows the actual integration-region extent.
-            for index in np.linspace(0, len(offsets) - 1, min(4, len(offsets)), dtype=int):
-                lines([a + offsets[index], b + offsets[index]], OVERLAY_COLORS["regions"])
+            # A bracket alongside the member, not an extra section plane.
+            # End ticks mark the limits of 4*Lp; neither tick is a station.
+            width = float(np.ptp(outline[:, 1]))
+            face = np.isclose(outline[:, 1], max(outline[:, 1]), rtol=0, atol=width*1e-7)
+            side = offsets[face].mean(axis=0) + .13 * width * axes[2]
+            tick = .09 * width * axes[2]
+            lines([a+side-tick, a+side, b+side-tick, b+side], OVERLAY_COLORS["regions"])
+            for t in np.arange(12)/12:
+                lines([a+side+t*(b-a), a+side+(t+.052)*(b-a)], OVERLAY_COLORS["regions"])
+            if detailed and frame.get("integration") == "CantileverRadau":
+                annotations.append({"position": (a+b)/2+side, "text": "4 Lp span", "color": OVERLAY_COLORS["regions"]})
 
-    if detailed:
-        center = np.asarray(centers[0], dtype=float)
+    mesh_centers = centers
+    if detailed and not centers and frame.get("integration_error"):
+        # This is an inspection plane, never a station or a hinge marker.
+        mesh_centers = [(np.asarray(frame["origin"]) + np.asarray(frame["end"])) / 2]
+        annotations.append({"position": mesh_centers[0], "text": "Section mesh only",
+                            "color": OVERLAY_COLORS["core"]})
+    if detailed and mesh_centers:
         # Build one wire template and translate it to every integration plane.
         # Shared cell edges are emitted once, avoiding darker doubled lines.
         edges = {}
@@ -109,13 +122,21 @@ def frame_overlay_geometry(frame):
         if edges:
             template = np.asarray([[a, b] for a, b, _ in edges.values()]).reshape(-1, 3)
             template_colors = np.repeat(np.asarray([color for _, _, color in edges.values()]), 2, axis=0)
-            positions = (np.asarray(centers)[:, None, :] + template[None, :, :]).reshape(-1, 3)
+            positions = (np.asarray(mesh_centers)[:, None, :] + template[None, :, :]).reshape(-1, 3)
             layers.append({"kind": "lines", "role": "mesh", "positions": positions,
-                           "color": np.tile(template_colors, (len(centers), 1)), "width": 1.4})
+                           "color": np.tile(template_colors, (len(mesh_centers), 1)), "width": 1.4})
 
         width = float(np.ptp(outline, axis=0).max()) if len(outline) else .25
         arrow_length = max(width * .4, min(float(frame["length"]) * .12, .3))
         boundary = outline[:, :1] * axes[1] + outline[:, 1:2] * axes[2] if len(outline) else np.zeros((1, 3))
+        # Put the direction callout on a section away from the support when possible.
+        midpoint = (np.asarray(frame["origin"]) + np.asarray(frame["end"])) / 2
+        center = min((np.asarray(c) for c in mesh_centers), key=lambda c: np.linalg.norm(c-midpoint))
+        # Only the outline corners are needed for screen-space annotation clearance.
+        section_yz = boundary @ axes[1:].T
+        y0, z0 = section_yz.min(axis=0)
+        y1, z1 = section_yz.max(axis=0)
+        corners = np.array([y*axes[1]+z*axes[2] for y,z in ((y0,z0),(y0,z1),(y1,z0),(y1,z1))])
         for key, label, vector, axis_origin in (
             ("depth", "Depth", frame.get("depth_vector"), center),
             ("strip", "Strips", frame.get("strip_vector"), center),
@@ -125,18 +146,125 @@ def frame_overlay_geometry(frame):
                 continue
             vector = np.asarray(vector, dtype=float)
             axis_origin = np.asarray(axis_origin, dtype=float)
-            if key in ("depth", "strip"):
-                axis_origin = axis_origin + vector * (float(np.max(boundary @ vector)) + width * .06)
-            segments = arrow_segments(axis_origin, vector, arrow_length)
-            lines(segments, OVERLAY_COLORS[key])
-            if len(segments):
-                annotations.append({"position": segments[1], "text": label,
-                                    "color": OVERLAY_COLORS[key]})
+            annotations.append({"position": axis_origin + vector * arrow_length,
+                                "anchor": axis_origin, "direction": vector, "axis": key,
+                                "text": label, "color": OVERLAY_COLORS[key]})
+        for annotation in annotations:
+            closest = min((np.asarray(c) for c in mesh_centers),
+                          key=lambda c: np.linalg.norm(c-annotation.get("anchor", annotation["position"])))
+            annotation["section_corners"] = closest + corners
+            annotation["member_ends"] = (frame["origin"], frame["end"])
 
     if line_positions:
         layers.append({"kind": "lines", "positions": np.asarray(line_positions),
                        "color": np.asarray(line_colors), "width": 1.3})
-    # Mesh first, then the station markers and direction arrows.
+    # Paint the station outlines and markers over the mesh.
     layers.sort(key=lambda layer: 0 if layer.get("role") == "mesh" else
                 {"fill": 0, "lines": 1, "points": 2}[layer["kind"]])
     return layers, annotations
+
+
+def draw_section_annotations(painter, labels, project, mvp, width, height, panel):
+    """Draw section directions at a readable screen size as the camera moves."""
+    from PyQt6.QtCore import QPointF, QRect, QRectF, Qt
+    from PyQt6.QtGui import QColor, QFontMetricsF, QPen, QPolygonF, QRegion
+
+    if not labels:
+        return
+    metrics = QFontMetricsF(painter.font())
+    viewport = QRectF(3, 3, max(0, width-6), max(0, height-6))
+    occupied = [QRectF(panel).adjusted(-3, -3, 3, 3)] if not panel.isEmpty() else []
+    toward_eye = np.cross(mvp[0, :3], mvp[1, :3])
+    toward_eye /= max(np.linalg.norm(toward_eye), 1e-15)
+
+    def point(p):
+        xy = project(*p, mvp, width, height)
+        return QPointF(*xy) if xy is not None else None
+
+    def box(points):
+        return QPolygonF(points).boundingRect().adjusted(-3, -3, 3, 3)
+
+    def callout(text, tip, direction, obstacles, color):
+        tw, th = metrics.horizontalAdvance(text) + 4, metrics.height() + 2
+        side = 1 if direction.x() >= 0 else -1
+        dx = 5 if side > 0 else -tw-5
+        other = -tw-5 if side > 0 else 5
+        candidates = ((dx,-th/2), (dx,-th-4), (dx,4), (-tw/2,-th-6),
+                      (-tw/2,6), (other,-th-4), (other,4), (other,-th/2))
+        for x, y in candidates:
+            rect = QRectF(tip.x()+x, tip.y()+y, tw, th)
+            if viewport.contains(rect) and not any(rect.intersects(r) for r in (*occupied, *obstacles)):
+                painter.fillRect(rect, QColor(255, 255, 255, 235))
+                painter.setPen(color)
+                painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+                occupied.append(rect)
+                return
+
+    painter.save()
+    if not panel.isEmpty():
+        visible = QRegion(QRect(0, 0, width, height)).subtracted(QRegion(panel))
+        painter.setClipRegion(visible, Qt.ClipOperation.IntersectClip)
+    for label in labels:
+        origin = point(label.get("anchor", label["position"]))
+        if origin is None or not viewport.contains(origin):
+            continue
+        color = QColor.fromRgbF(*label["color"])
+        corners = [p for c in label.get("section_corners", ()) if (p := point(c)) is not None]
+        obstacles = [box(corners)] if corners else []
+        for end in label.get("member_ends", ()):
+            if (p := point(end)) is not None:
+                obstacles.append(QRectF(p.x()-9, p.y()-9, 18, 18))
+        axis = label.get("axis")
+        direction = QPointF(1, 0)
+        tip = origin
+        if axis:
+            nominal = point(label["position"])
+            if nominal is None:
+                continue
+            vector = np.asarray(label["direction"])
+            facing = float(toward_eye @ vector)
+            delta = nominal - origin
+            norm = math.hypot(delta.x(), delta.y())
+            end_on = abs(facing) > .985 or norm < 1e-6
+            if end_on:
+                # The circle marks the true out-of-plane direction. Its grey
+                # leader is a reference line, never a fabricated in-plane axis.
+                direction = QPointF(-.8, .6) if axis == "strip" else QPointF(.8, -.6)
+            else:
+                direction = delta / norm
+            # Annotations attached to a remote control node need no clearance
+            # from a section which isn't at that node.
+            on_section = corners and box(corners).adjusted(-3,-3,3,3).contains(origin)
+            clearance = max((QPointF.dotProduct(p-origin, direction) for p in corners), default=0.) if on_section else 0.
+            start = origin + direction * (max(0., clearance) + 5)
+            tip = start + direction * (13 if end_on else 30)
+            if not viewport.contains(tip) or (not panel.isEmpty() and QRectF(panel).contains(tip)):
+                continue
+            if end_on or axis == "control":
+                painter.setPen(QPen(QColor(110, 119, 126, 160), 1, Qt.PenStyle.DotLine))
+                painter.drawLine(origin, tip if end_on else start)
+            painter.setPen(QPen(color, 1.5))
+            if end_on:
+                painter.setBrush(QColor(255,255,255))
+                painter.drawEllipse(tip, 4.5, 4.5)
+                if facing >= 0:
+                    painter.setBrush(color)
+                    painter.drawEllipse(tip, 1.3, 1.3)
+                else:
+                    for flip in (-1, 1):
+                        d = QPointF(2.4, flip*2.4)
+                        painter.drawLine(tip-d, tip+d)
+            else:
+                painter.drawLine(start, tip)
+                base = tip - direction*7
+                side = QPointF(-direction.y(), direction.x())*2.9
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(color)
+                painter.drawPolygon(QPolygonF([tip, base+side, base-side]))
+        elif corners and label["text"] == "Section mesh only":
+            edge = max(corners, key=lambda p: p.x())
+            tip = edge + QPointF(15, -10)
+            painter.setPen(QPen(color, 1))
+            painter.drawLine(edge, tip)
+        callout(label["text"], tip, direction, obstacles, color)
+    painter.restore()

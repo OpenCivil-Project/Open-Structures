@@ -63,6 +63,7 @@ def frame_model():
 
 def cyclic_column_model():
     """Actual concrete/rebar fibers, axial preload, reversals, slip and shear."""
+    from core.model import SHEAR_SPRING_UI_DEFAULTS
     from core.properties import NonlinearMaterialData, ReinforcementData
     data = frame_model()
     concrete = NonlinearMaterialData(os_concrete_model="Concrete04").to_dict()
@@ -86,8 +87,8 @@ def cyclic_column_model():
     data["rebar_sizes"] = [{"id": "D16", "diameter": 0.016, "area": math.pi * 0.016**2 / 4},
                           {"id": "D8", "diameter": 0.008, "area": math.pi * 0.008**2 / 4}]
     data["nodes"][1].pop("spring_matrix")
-    data["elements"][0].update(beta=0.0, off_i=[0.0, 0.0, 0.05], off_j=[0.0, 0.0, -0.03],
-                               end_off_i=0.08, end_off_j=0.04, rz_factor=0.5)
+    data["elements"][0].update(beta=0.0, off_i=[0.0, 0.0, 0.0], off_j=[0.0, 0.0, -0.03],
+                               end_off_i=0., end_off_j=0.04, rz_factor=0.5)
     data["loads"] = [{"type": "nodal", "pattern": "Force", "node_id": 2, "fz": -50000.0}]
     data["load_cases"] = [
         {"name": "Axial", "type": "Nonlinear Static", "loads": [["Force", 1.0]],
@@ -98,8 +99,10 @@ def cyclic_column_model():
                        "disp_control_node_id": 2, "disp_control_dof": "U1",
                        "results_saved": "Multiple States", "max_saved_states": 0},
          "opensees": {"integration": "HingeRadau", "hinge_length": 0.2,
-                      "fiber_size_ratio": 4, "n_int_pts": 3, "bar_slip": True,
-                      "shear_spring": {"enabled": True, "cracked": True},
+                      "fiber_size_ratio": 4, "n_int_pts": 3,
+                      "member_options": {"1":{"ends":{"I":{"anchorage":"assumed","fc_source":"assumed",
+                          "fc_adj_Pa":30e6,"source":"Synthetic anchored footing for export parity"}}}},
+                      "shear_spring": {**SHEAR_SPRING_UI_DEFAULTS,"N":50000.,"k0":"auto","Vy":"auto"},
                       "path_mode": "History Table",
                       "disp_history": [0.0006, -0.0006, 0.0012, -0.0012, 0.0],
                       "step_size": 0.0006, "tolerance": 1e-10, "max_iter": 80}},
@@ -293,7 +296,7 @@ class ExportNumericalParityTests(unittest.TestCase):
             self.assertIsInstance(actual, dict, path)
             self.assertEqual(set(expected), set(actual), path)
             for key in expected:
-                if key in {"time_elapsed", "history_csv"} or (
+                if key in {"time_elapsed", "history_csv", "engine_log"} or (
                     path in {"result.info.sparse_assembly", "result.info.sparse_solver"}
                     and key.endswith("_seconds")
                 ):

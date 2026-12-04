@@ -10,10 +10,31 @@ import copy
 import math
 
 import numpy as np
-from numpy.polynomial.legendre import Legendre
-
 from core.opensees_port.os_fiber_mesh import element_local_axes
+from core.opensees_port.os_integration import canonical, cantilever_end, quadrature, signed_hinge_option
+from core.opensees_port.os_bond import assigned_ends, connection_settings
 from core.opensees_port.os_nonlinear import NonlinearSectionBuilder, hinge_length
+
+
+def frame_topology_snapshot(model):
+    """Frame connectivity and restraints shared by the canvas and the end editor."""
+    if isinstance(model, dict):
+        return (model.get("nodes", []), model.get("elements", []),
+                model.get("info", {}).get("active_dofs", [True]*6))
+    nodes = [{"id": n.id, "x": n.x, "y": n.y, "z": n.z,
+              "restraints": list(getattr(n, "restraints", [False] * 6)), "diaphragm":getattr(n,"diaphragm_name",None),
+              "spring_matrix":None if getattr(n,"spring_matrix",None) is None else np.asarray(n.spring_matrix).tolist()}
+             for n in getattr(model, "nodes", {}).values()]
+    elements = [{"id": el.id, "n1_id": el.node_i.id, "n2_id": el.node_j.id,
+                 "sec_name": el.section.name, "beta": el.beta_angle,
+                 "rel_i": list(getattr(el, "releases_i", [False]*6)),
+                 "rel_j": list(getattr(el, "releases_j", [False]*6)),
+                 "off_i": list(el.joint_offset_i), "off_j": list(el.joint_offset_j),
+                 "end_off_i": getattr(el, "end_offset_i", 0.0),
+                 "end_off_j": getattr(el, "end_offset_j", 0.0),
+                 "rz_factor": getattr(el, "rigid_zone_factor", 0.0)}
+                for el in getattr(model, "elements", {}).values()]
+    return nodes, elements, list(getattr(model, "active_dofs", [True]*6))
 
 
 def section_model_snapshot(model):
@@ -50,22 +71,14 @@ def section_model_snapshot(model):
         else:
             row.update(type="circular" if isinstance(sec, CircularSection) else "octagonal", d=sec.d)
         sections.append(row)
-    nodes = [{"id": n.id, "x": n.x, "y": n.y, "z": n.z,
-              "restraints": list(getattr(n, "restraints", [False] * 6))}
-             for n in getattr(model, "nodes", {}).values()]
-    elements = [{"id": el.id, "n1_id": el.node_i.id, "n2_id": el.node_j.id,
-                 "sec_name": el.section.name, "beta": el.beta_angle,
-                 "off_i": list(el.joint_offset_i), "off_j": list(el.joint_offset_j),
-                 "end_off_i": getattr(el, "end_offset_i", 0.0),
-                 "end_off_j": getattr(el, "end_offset_j", 0.0),
-                 "rz_factor": getattr(el, "rigid_zone_factor", 0.0)}
-                for el in getattr(model, "elements", {}).values()]
+    nodes, elements, active_dofs = frame_topology_snapshot(model)
     cases = []
     for case in getattr(model, "load_cases", {}).values():
         if isinstance(case, dict):
             cases.append(copy.deepcopy(case))
             continue
-        cases.append({"name": case.name, "type": case.case_type,
+        cases.append({"name": case.name, "type": case.case_type, "loads": list(getattr(case, "loads", [])),
+                      "continue_from_case": getattr(case, "continue_from_case", None),
                       "opensees": copy.deepcopy(getattr(case, "opensees", {})),
                       "nl_params": {"load_application": getattr(case, "load_application", "Full Load"),
                                     "disp_control_dof": getattr(case, "disp_control_dof", "U1"),
@@ -75,46 +88,32 @@ def section_model_snapshot(model):
         if isinstance(load, dict):
             loads.append(copy.deepcopy(load))
         elif hasattr(load, "force") and hasattr(load, "element_id"):
-            loads.append({"type": "member_point", "element_id": load.element_id,
+            loads.append({"type": "member_point", "element_id": load.element_id, "pattern": load.pattern_name,
                           "dist": load.dist, "is_rel": load.is_relative})
         elif hasattr(load, "wx") and hasattr(load, "element_id"):
-            loads.append({"type": "member_dist", "element_id": load.element_id,
+            loads.append({"type": "member_dist", "element_id": load.element_id, "pattern": load.pattern_name,
                           "distances": list(getattr(load, "distances", [0, .25, .75, 1.])),
                           "magnitudes": list(getattr(load, "magnitudes", [0.] * 4)),
                           "is_relative": getattr(load, "is_relative", True)})
-    return {"info": {"active_dofs": list(getattr(model, "active_dofs", [True] * 6)),
+    return {"info": {"active_dofs": active_dofs,
                      "units": unit_registry.current_unit_label},
             "materials": materials, "sections": sections, "nodes": nodes,
             "elements": elements, "load_cases": cases, "loads": loads,
             "rebar_sizes": copy.deepcopy(getattr(model, "rebar_sizes", []))}
 
 
-def integration_stations(length, integration="Lobatto", n_int_pts=5, lp_i=None, lp_j=None):
+def integration_stations(length, integration="Lobatto", n_int_pts=5, lp_i=None, lp_j=None, interior=2, *, allow_signed_hinge_radau=False):
     """Positions and integration weights in metres, matching emitted quadrature."""
-    length = float(length)
-    if str(integration).lower().startswith(("hinge", "radau")):
-        li, lj = float(lp_i), float(lp_j)
-        alpha = (length - 4 * (li + lj)) / 2
-        beta = length / 2 + 2 * (li - lj)
-        positions = [0., 8 * li / 3, beta - alpha / math.sqrt(3),
-                     beta + alpha / math.sqrt(3), length - 8 * lj / 3, length]
-        weights = [li, 3 * li, alpha, alpha, 3 * lj, lj]
-    else:
-        n = int(n_int_pts)
-        if not 2 <= n <= 10:
-            raise ValueError("Lobatto display requires 2 to 10 integration points")
-        polynomial = Legendre.basis(n - 1)
-        roots = [-1., *polynomial.deriv().roots().tolist(), 1.]
-        positions = [length * (root + 1) / 2 for root in roots]
-        weights = [length / (n * (n - 1) * polynomial(root) ** 2) for root in roots]
+    positions,weights=quadrature(canonical(integration),float(length),n_int_pts,lp_i or 0.,lp_j or 0.,interior,
+                                 allow_signed_hinge_radau=allow_signed_hinge_radau)
     return [{"distance": float(x), "weight": float(w)} for x, w in zip(positions, weights)]
 
 
-def _split_points(raw, element, length, ri, rj):
-    """Mirror the current runner's load-induced segmentation, across all patterns."""
+def _split_points(raw, element, length, ri, rj, scope):
+    """Member breakpoints for the requested case and its prerequisites."""
     points = set()
     for load in raw.get("loads", []):
-        if load.get("element_id") != element["id"]:
+        if load.get("pattern") not in scope or load.get("element_id") != element["id"]:
             continue
         if load.get("type") == "member_point":
             distance = float(load.get("dist", 0.))
@@ -170,12 +169,99 @@ def _outline(section):
     return []
 
 
+def _plan_frame_stations(raw, element, nodes, elements, plan, frame, settings, options):
+    """Plan a complete member rule, independently of the cross-section drawing."""
+    stations, regions = [], []
+    member_nodes = (element["n1_id"], element["n2_id"])
+    issue = {"member": element["id"], "rule": frame["integration"]}
+    try:
+        rule = canonical(frame["integration"])
+        frame["integration"] = rule
+        span = frame["length"]
+        side, support_node = None, None
+        if rule == "CantileverRadau":
+            selection = options.get("hinge_end", settings.get("hinge_end", "Supported"))
+            side, support_node, span = cantilever_end(element, selection, nodes, elements,
+                                                       raw.get("info", {}).get("active_dofs", [True]*6), span)
+            frame["physical_support_node"] = support_node
+        requested_lp = float(options.get("hinge_length", settings.get("hinge_length", 0.)) or 0.) if rule != "Lobatto" else 0.
+        if side is not None:
+            span = float(options.get("shear_span_m", span))
+        if not math.isfinite(requested_lp) or requested_lp < 0 or not math.isfinite(span) or span <= 0:
+            raise ValueError("invalid hinge length or shear span")
+        segments = frame["segments"]
+        for index, segment in enumerate(segments):
+            length = segment["length"]
+            issue.update(segment=index+1, segment_length_m=length)
+            if length <= 1e-9:
+                raise ValueError("zero-length load-induced segment")
+            a, b = np.asarray(segment["origin"]), np.asarray(segment["end"])
+            direction = (b-a)/length
+            at_end = (index == 0, index == len(segments)-1)
+            segment_rule = rule
+            if side is not None:
+                k = ("I", "J").index(side)
+                if not at_end[k] or member_nodes[k] != support_node:
+                    segment_rule = "Lobatto"
+            lengths = [0., 0.]
+            if segment_rule != "Lobatto":
+                for k, key in enumerate(("I", "J")):
+                    if side is not None and side != key:
+                        continue
+                    if requested_lp:
+                        lengths[k] = requested_lp
+                    elif plan.slip:
+                        bar = plan.slip
+                        lengths[k] = hinge_length(span if side else length, bar["fy"], bar["fu"])
+                        if not (at_end[k] and key in assigned_ends(options)):
+                            lengths[k] += .022 * bar["fy"] * 1e-6 * bar["db"]
+                    elif side is not None:
+                        raise ValueError("empirical single hinge needs bar diameter and fy/fu or an explicit length")
+                    else:
+                        lengths[k] = .08*length
+            try:
+                samples = integration_stations(length, segment_rule, settings.get("n_int_pts", 5),
+                                               *lengths, options.get("hinge_interior_points", settings.get("hinge_interior_points", 2)),
+                                               allow_signed_hinge_radau=signed_hinge_option(options))
+            except ValueError:
+                footprint = 4*sum(lengths)
+                if footprint >= length and segment_rule != "Lobatto":
+                    issue.update(hinge_region_total_m=footprint, hinge_lengths_m=list(lengths))
+                raise
+            for i, sample in enumerate(samples, 1):
+                p = a + sample["distance"]*direction
+                end = ("I" if lengths[0] and i <= 2 else "J" if lengths[1] and i > len(samples)-2 else None)
+                family = "Radau" if end else "Lobatto" if segment_rule == "Lobatto" else "Gauss"
+                stations.append({**sample, "origin": p.tolist(), "index": i, "segment_index": index,
+                                 "family": family, "member_end": end,
+                                 "distance": float(np.dot(p-frame["origin"], frame["axes"][0]))})
+            for k, lp in enumerate(lengths):
+                if not lp:
+                    continue
+                # Keep the effective length distinct from the 4*Lp interval
+                # integrated by the two modified Radau stations.
+                root, inward = (a, direction) if k == 0 else (b, -direction)
+                ends = (a, a+lp*direction) if k == 0 else (b-lp*direction, b)
+                regions.append({"origin": ends[0].tolist(), "end": ends[1].tolist(), "length": lp,
+                                "root": root.tolist(), "quadrature_boundary": (root+4*lp*inward).tolist(),
+                                "quadrature_length": 4*lp, "length_source": "explicit" if requested_lp else "estimated",
+                                "member_end": ("I", "J")[k], "segment_index": index,
+                                "interior_length": length-4*sum(lengths)})
+    except (ValueError, TypeError, KeyError) as exc:
+        # A rejected rule has no usable station set. The section itself can
+        # still be inspected; never substitute another rule or partial stations.
+        issue["reason"] = str(exc)
+        frame["integration_error"] = issue
+        return
+    frame.update(stations=stations, hinge_regions=regions)
+
+
 def build_section_overlay(model, case_name=None, selected_frame_ids=None):
     """Plan overview stations and one detailed frame using the shared fiber preview.
 
-    The middle of HingeRadau members also uses the same fiber section in the
-    current runner. End bands identify effective hinge lengths, never yielded
-    length.
+    Each modified Radau pair integrates a span of four effective hinge lengths
+    (4 Lp), marked by a bracket. Gauss stations integrate the remaining span.
+    A rejected rule has no stations; its section can still be inspected.
     """
     result = {"case_name": None, "frames": [], "legend": [], "messages": []}
     if model is None:
@@ -190,9 +276,11 @@ def build_section_overlay(model, case_name=None, selected_frame_ids=None):
         result["messages"].append("Choose an existing nonlinear static case in Display Options.")
         return result
     result["case_name"] = case["name"]
-    settings = case.get("opensees") or {}
+    from core.opensees_port.os_case_scope import case_patterns
+    scope = case_patterns(raw["load_cases"], case["name"])
+    settings = connection_settings(case.get("opensees") or {})
     integration = str(settings.get("integration", "Lobatto"))
-    radau = integration.lower().startswith(("hinge", "radau"))
+    case_rule = integration
     try:
         builder = NonlinearSectionBuilder(raw, ops=None,
             fiber_size_ratio=settings.get("fiber_size_ratio", 16),
@@ -202,6 +290,7 @@ def build_section_overlay(model, case_name=None, selected_frame_ids=None):
         result["messages"].append(f"Fiber preview unavailable: {exc}")
         return result
     nodes = {node["id"]: node for node in raw.get("nodes", [])}
+    elements = {element["id"]: element for element in raw.get("elements", [])}
     sections = {section["name"]: section for section in raw.get("sections", [])}
     nl = case.get("nl_params") or {}
     control = None
@@ -215,6 +304,9 @@ def build_section_overlay(model, case_name=None, selected_frame_ids=None):
                 control_origin = [float(control_node[a]) for a in ("x", "y", "z")]
     for element in raw.get("elements", []):
         eid, name = element["id"], element.get("sec_name")
+        assignments = settings.get("member_options") or {}
+        opts = assignments.get(str(eid), assignments.get(eid, {}))
+        integration=opts.get("integration",case_rule)
         section = sections.get(name)
         if not section or not section.get("reinforcement"):
             continue
@@ -238,13 +330,25 @@ def build_section_overlay(model, case_name=None, selected_frame_ids=None):
             if length <= 1e-9:
                 raise ValueError("rigid end zones consume the whole member")
             origin, end = p1a + ri * axis1, p2a - rj * axis1
-            split = _split_points(raw, element, total, ri, rj)
+            split = _split_points(raw, element, total, ri, rj, scope)
             boundaries = [origin, *[p1a + t * (p2a - p1a) for t in split], end]
+            segments = [{"origin": a.tolist(), "end": b.tolist(), "length": float(np.linalg.norm(b-a))}
+                        for a, b in zip(boundaries, boundaries[1:])]
+            frame = {"element_id": eid, "section_name": name, "origin": origin.tolist(), "end": end.tolist(),
+                     "axes": [list(a) for a in axes], "length": length, "stations": [], "segments": segments,
+                     "hinge_regions": [], "integration": integration}
+            _plan_frame_stations(raw, element, nodes, elements, plan, frame, settings, opts)
+            if issue := frame.get("integration_error"):
+                segment = f", segment {issue['segment']}" if "segment" in issue else ""
+                result["messages"].append(f"{case['name']}, frame {eid}{segment}: {issue['reason']}")
+            for segment in sorted({s["segment_index"] for s in frame["stations"] if s["weight"] < 0}):
+                result["messages"].append(f"{case['name']}, frame {eid}, segment {segment+1}: HingeRadau end regions overlap. "
+                                          "The two negative interior weights subtract section flexibility.")
             mesh = builder.mesh_summary(plan, local_axes=axes)
             policy = mesh["policy"]
             depth = strip = None
             labels = [f"Frame {eid} / {name}",
-                      f"{integration}: {len(boundaries)-1} element segment(s)",
+                      f"{frame['integration']}: {len(boundaries)-1} element segment(s)",
                       f"{mesh['concrete_count']} concrete + {mesh['fiber_count']-mesh['concrete_count']} rebar fibers / section",
                       "Longitudinal fibers: " + direction_label(axes[0])]
             if policy.get("mode") == "uniaxial":
@@ -261,44 +365,12 @@ def build_section_overlay(model, case_name=None, selected_frame_ids=None):
                     labels.append(policy.get("reason", "Existing mesh retained for this section shape."))
             if control is not None:
                 labels.append(f"Control displacement {nl.get('disp_control_dof', 'U1')}: {direction_label(control)}")
-            stations, segments, regions = [], [], []
-            lp = None
-            if radau:
-                lp = float(settings.get("hinge_length") or 0.)
-                if lp <= 0.:
-                    lp = hinge_length(length, plan.slip["fy"], plan.slip["fu"]) if plan.slip else .08 * length
-                    if plan.slip and not bool(settings.get("bar_slip", False)):
-                        lp += .022 * plan.slip["fy"] * 1e-6 * plan.slip["db"]
-                labels.append(f"Effective end hinge length Lp: {lp:.4g} m each")
-                labels.append("HingeRadau end quadrature spans 4 Lp; fiber sections also apply in the middle")
-            for segment_index, (a, b) in enumerate(zip(boundaries, boundaries[1:])):
-                delta = b - a
-                segment_length = float(np.linalg.norm(delta))
-                if segment_length <= 1e-9:
-                    raise ValueError("zero-length load-induced segment")
-                direction = delta / segment_length
-                segments.append({"origin": a.tolist(), "end": b.tolist(), "length": segment_length})
-                samples = integration_stations(segment_length, integration,
-                    settings.get("n_int_pts", 5), lp, lp)
-                for index, sample in enumerate(samples):
-                    position = a + sample["distance"] * direction
-                    stations.append({**sample, "origin": position.tolist(),
-                                     "distance": float(np.dot(position - origin, axis1)),
-                                     "segment_index": segment_index, "index": index + 1})
-                if radau:
-                    regions.extend([{"origin": a.tolist(), "end": (a + lp * direction).tolist(), "length": lp},
-                                    {"origin": (b - lp * direction).tolist(), "end": b.tolist(), "length": lp}])
-                if any(sample["weight"] <= 0 or not -1e-9 <= sample["distance"] <= segment_length + 1e-9
-                       for sample in samples):
-                    labels.append(f"Segment {segment_index+1}: current integration has nonpositive weights or stations outside its length")
-            result["frames"].append({"element_id": eid, "section_name": name,
-                "origin": origin.tolist(), "end": end.tolist(), "axes": [list(a) for a in axes],
-                "length": length, "stations": stations, "segments": segments, "hinge_regions": regions,
-                "integration": integration, "fiber_count": mesh["fiber_count"],
+            frame.update({"fiber_count": mesh["fiber_count"],
                 "concrete_count": mesh["concrete_count"],
                 "preview": None, "detailed": False, "outline": _outline(section),
                 "control_vector": control, "control_origin": control_origin,
                 "depth_vector": depth, "strip_vector": strip, "labels": labels})
+            result["frames"].append(frame)
         except Exception as exc:
             result["messages"].append(f"Frame {eid}: {exc}")
     selected = list(selected_frame_ids or [])
@@ -313,7 +385,8 @@ def build_section_overlay(model, case_name=None, selected_frame_ids=None):
             result["messages"].append(f"Frame {focus['element_id']}: detailed mesh unavailable ({exc})")
     if not result["frames"]:
         result["messages"].append("No supported reinforced-concrete fiber frames are available.")
-    result["legend"] = ["Cyan: section integration stations", "Orange: effective end hinge lengths (Lp)",
+    result["legend"] = ["Teal: Lobatto or interior Gauss stations", "Purple: end-region Radau stations",
+                        "Orange dashed: 4 Lp end quadrature region",
                         "Concrete cells and rebar: detailed frame section", "Longitudinal fibers run along the member",
                         "Fiber section applies throughout each displayed member",
                         "Integration regions do not indicate yielded length",

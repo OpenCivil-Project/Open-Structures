@@ -53,10 +53,9 @@ def git_executable():
     executable = shutil.which("git")
     if executable is not None:
         return executable
-    # Escalated Windows Python may receive a smaller PATH than PowerShell.
-    candidate = Path(os.environ.get("ProgramFiles", "C:/Program Files"))/"Git"/"cmd"/"git.exe"
-    if candidate.is_file():
-        return str(candidate)
+    candidate = os.environ.get("OPENCIVIL_GIT_EXECUTABLE")
+    if candidate and Path(candidate).is_file():
+        return candidate
     raise FileNotFoundError("Git executable is required to read the frozen original solver revision")
 
 

@@ -14,6 +14,10 @@ else:
 if root_dir not in sys.path:
     sys.path.append(root_dir)
 
+if "--run-opensees-rung" in sys.argv:
+    from core.opensees_port.os_rung_worker import worker_main
+    sys.exit(worker_main(sys.argv[-1]))
+
 if "--run-material-preview" in sys.argv:
     from app.material_preview_process import main as _material_preview_main
     sys.exit(_material_preview_main(sys.argv))
@@ -1657,7 +1661,8 @@ class MainWindow(QMainWindow):
             case_name = fname[len(prefix):].replace("_results.json", "")
 
             meta = self._get_result_case_meta(path)
-            if meta is None or meta["status"] == "FAILED":
+            if meta is None or meta["status"] == "FAILED" or (
+                    meta.get("engine") == "opensees" and meta["type"] == "Nonlinear Static" and meta["status"] != "SUCCESS"):
                 continue
 
             info_type = meta["type"]
@@ -5007,6 +5012,20 @@ class MainWindow(QMainWindow):
             base_name = os.path.splitext(self.solver_input_path)[0]
             if getattr(self, 'last_run_mode', '') == "Batch Run":
                 self.model.valid_result_paths = glob.glob(f"{base_name}_*_results.json")
+                if case_failures and getattr(self.model, "analysis_engine", "native") == "opensees":
+                    # Keep invalid receipts on disk, but do not display an invalid
+                    # standalone AXIAL result ahead of a usable dependent case.
+                    usable = [p for p in self.model.valid_result_paths
+                              if (self._get_result_case_meta(p) or {}).get("status") == "SUCCESS"]
+                    self.model.valid_result_paths = usable
+                    if not usable:
+                        self.set_interface_state(True)
+                        self.status.showMessage("No usable batch result.")
+                        if progress_dialog is not None:
+                            progress_dialog.finish(False, case_failures=case_failures)
+                        return
+                    if self.solver_output_path not in usable:
+                        self.solver_output_path = usable[0]
             else:
                 paths = list(getattr(self.model, 'valid_result_paths', []) or [])
                 if self.solver_output_path not in paths:
@@ -5017,6 +5036,8 @@ class MainWindow(QMainWindow):
             if data is None:
                 self.set_interface_state(True)
                 self.status.showMessage("Analysis results could not be loaded.")
+            elif case_failures:
+                self.status.showMessage(message)
             else:
                 self.status.showMessage("Analysis Complete.")
             if data is not None and getattr(self, 'last_run_mode', '') != "Batch Run":
@@ -5024,8 +5045,7 @@ class MainWindow(QMainWindow):
             if progress_dialog is not None:
                 progress_dialog.update_stage(
                     f"Result preparation: {time.perf_counter() - preparation_start:.3f} sec", 99)
-                progress_dialog.finish(data is not None, failed_steps=failed_steps,
-                                       case_failures=case_failures)
+                progress_dialog.finish(data is not None, failed_steps=failed_steps, case_failures=case_failures)
 
         else:
             if getattr(self, '_progress_dialog', None) is not None:
@@ -5284,6 +5304,13 @@ class MainWindow(QMainWindow):
                 msg = f"Analysis Failed: {err_info.get('title', 'Unknown Error')}\n{err_info.get('desc', '')}"
                 QMessageBox.critical(self, "Analysis Failed", msg)
                 self.unlock_model() 
+                return
+
+            info = data.get("info") or {}
+            if info.get("engine") == "opensees" and info.get("type") == "Nonlinear Static" and data.get("status") != "SUCCESS":
+                failure = next(iter(info.get("failed_steps") or []), {})
+                reason = failure.get("reason") or "This file does not contain a successful nonlinear static result."
+                QMessageBox.warning(self, "OpenSees result unavailable", str(reason))
                 return
 
             self.model.results = data
@@ -6076,7 +6103,7 @@ class MainWindow(QMainWindow):
                 continue
             _i = _d.get("info", {})
             if (_i.get("engine") == "opensees" and _i.get("type") == "Nonlinear Static"
-                    and (_i.get("opensees_history") or {}).get("u_m")):
+                    and (_i.get("analysis_outcome") or (_i.get("opensees_history") or {}).get("u_m"))):
                 found.append((_i.get("case_name") or os.path.basename(_p), _p))
         if not found:
             QMessageBox.warning(self, "No OpenSees Results",

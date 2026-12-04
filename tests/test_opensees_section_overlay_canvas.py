@@ -102,6 +102,29 @@ class SectionOverlayGeometryTests(unittest.TestCase):
         for station, plane in zip(frame['stations'], mesh['positions'].reshape(6, -1, 3)):
             np.testing.assert_allclose((plane-np.asarray(station['origin'])) @ frame['axes'][0], 0., atol=1e-14)
 
+    def test_cantilever_station_colors_and_four_lp_bracket_follow_physical_support(self):
+        for end in ('I', 'J'):
+            with self.subTest(supported=end):
+                raw = display_model(integration='CantileverRadau')
+                if end == 'J':
+                    raw['elements'][0].update(n1_id=2, n2_id=1)
+                raw['load_cases'][-1]['opensees']['hinge_interior_points'] = 5
+                frame = build_section_overlay(raw, 'Cyclic')['frames'][0]
+                region, = frame['hinge_regions']
+                self.assertEqual(region['member_end'], end)
+                lp = region['length']
+                layers, _ = frame_overlay_geometry(frame)
+                points, = [item for item in layers if item['kind'] == 'points']
+                colors = points['color']
+                radau = np.all(np.isclose(colors, OVERLAY_COLORS['radau']), axis=1)
+                gauss = np.all(np.isclose(colors, OVERLAY_COLORS['stations']), axis=1)
+                np.testing.assert_allclose(sorted(points['positions'][radau, 2]), [0, 8*lp/3])
+                self.assertEqual(sum(gauss), 5)
+                self.assertTrue(np.all(points['positions'][gauss, 2] > 4*lp))
+                wire, = [l for l in layers if l['kind'] == 'lines' and not l.get('role')]
+                bracket = wire['positions'][np.all(np.isclose(wire['color'], OVERLAY_COLORS['regions']), axis=1), 2]
+                np.testing.assert_allclose([min(bracket), max(bracket)], [0, 4*lp], atol=1e-14)
+
     def test_unfocused_frames_show_stations_without_dense_mesh_or_arrows(self):
         frame = build_section_overlay(display_model(), 'Cyclic')['frames'][0]
         frame.update(detailed=False, preview=None)
@@ -115,7 +138,22 @@ class SectionOverlayGeometryTests(unittest.TestCase):
 
     def test_circular_annular_cells_keep_exact_outlines_at_every_station(self):
         from tests.test_opensees_planned_mesh_geometry import shape_model
-        frame = build_section_overlay(shape_model('circular'), 'Cyclic')['frames'][0]
+        raw = shape_model('circular')
+        # In-span overlap is visible and signed; out-of-span still has no station markers.
+        raw['load_cases'][-1]['opensees']['hinge_length'] = .2
+        signed = build_section_overlay(raw, 'Cyclic')
+        self.assertTrue(any('negative' in line for line in signed['messages']))
+        self.assertEqual(sum(s['weight'] < 0 for s in signed['frames'][0]['stations']), 2)
+        raw['load_cases'][-1]['opensees']['hinge_length'] = .51
+        rejected = build_section_overlay(raw, 'Cyclic')['frames'][0]
+        self.assertIn('outside', rejected['integration_error']['reason'])
+        layers, _ = frame_overlay_geometry(rejected)
+        self.assertTrue(any(layer.get('role') == 'mesh' for layer in layers))
+        self.assertFalse(any(layer['kind'] == 'points' for layer in layers))
+        for case in raw['load_cases']:
+            case['opensees']['integration'] = 'Lobatto'
+        frame = build_section_overlay(raw, 'Cyclic')['frames'][0]
+        self.assertEqual(len(frame['stations']), raw['load_cases'][-1]['opensees'].get('n_int_pts', 5))
         layers, _ = frame_overlay_geometry(frame)
         self.assertFalse(any(layer['kind'] == 'fill' for layer in layers))
         self.assertEqual(sum(layer['kind'] == 'points' for layer in layers), 1)

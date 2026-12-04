@@ -975,15 +975,21 @@ def style_legend(legend):
     legend.get_title().set_color(COLORS["text_primary"])
     return legend
 
+# One bar colour and one tie colour for every drawn section (preview and results map).
+REBAR_COLOR = "#d81f1f"
+TIE_COLOR = "#00c853"
+
 def section_map_palette() -> dict:
     """Colours for drawn cross-section maps (hinge dialog preview, hinge results map).
     fill is RGBA in 0..1."""
     if _CURRENT_THEME == "Dark":
         return dict(bg="#2b2b2b", text="#e6e6e6", axis="#ffffff", ring="#ffffff",
-                    fill=(90 / 255, 90 / 255, 90 / 255, 160 / 255), outline="#070707")
+                    fill=(90 / 255, 90 / 255, 90 / 255, 160 / 255), outline="#070707",
+                    bar=REBAR_COLOR, tie=TIE_COLOR)
     return dict(bg=COLORS["bg_input"], text=COLORS["text_secondary"], axis="#000000",
                 ring=COLORS["text_primary"],
-                fill=(190 / 255, 190 / 255, 190 / 255, 170 / 255), outline="#404040")
+                fill=(190 / 255, 190 / 255, 190 / 255, 170 / 255), outline="#404040",
+                bar=REBAR_COLOR, tie=TIE_COLOR)
 
 def style_pyqtgraph(plot_widget, legend=None) -> None:
     """pyqtgraph counterpart of style_plot_axes(): background, axes, tick/label text,

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+from tests.scratch_paths import workspace_scratch
 import unittest
 import numpy as np
 
@@ -27,7 +28,7 @@ class Hex8FrameLoadTransferTests(unittest.TestCase):
     test_invalid_loads_fail_instead_of_snap_or_silent_drop=tet_load_tests.FrameToTet10LoadsTests.test_invalid_loads_fail_instead_of_snap_or_silent_drop
 
     def mesh(self,data):
-        directory=tempfile.TemporaryDirectory(dir=root)
+        directory=tempfile.TemporaryDirectory(dir=workspace_scratch())
         self.addCleanup(directory.cleanup)
         source=Path(directory.name)/'editable.mf'
         source.write_text(json.dumps(data),encoding='utf-8')

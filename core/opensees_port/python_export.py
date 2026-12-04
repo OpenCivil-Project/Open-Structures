@@ -147,7 +147,7 @@ def _selected_cases(model_data, case_names):
     return selected
 
 
-def _conversion_warnings(model_data, source_root):
+def _conversion_warnings(model_data, source_root, cases):
     # Execute only the existing pure input-check method, extracted from its AST.
     # Loading OS_OP itself imports OpenSeesPy; export must not load/run a solver
     # and must also work on a computer that will install numerical packages later.
@@ -159,7 +159,9 @@ def _conversion_warnings(model_data, source_root):
                  if isinstance(node, ast.FunctionDef) and node.name == "_check_unsupported_data")
     namespace = {}
     exec(compile(ast.Module(body=[check], type_ignores=[]), str(source), "exec"), namespace)
-    probe = SimpleNamespace(d=model_data, unsupported=[],
+    from core.opensees_port.os_case_scope import case_patterns
+    scope = set().union(*(case_patterns(model_data["load_cases"], case["name"]) for case in cases))
+    probe = SimpleNamespace(d=model_data, unsupported=[], chain_patterns=scope,
                             load_patterns={item["name"]: item for item in model_data.get("load_patterns", [])})
     namespace[check.name](probe)
     warnings = list(probe.unsupported)
@@ -189,7 +191,13 @@ Optional commands:
 The default run executes the selected cases in manifest order. Nonlinear
 prerequisite cases are rebuilt in the same OpenSees domain by the original
 runner. Results and chronological nonlinear history CSV files go to results/.
-run_summary.json reports complete, incomplete or failed analyses. A stopped
+run_summary.json also distinguishes invalid_integration, invalid_equilibrium and
+unsupported checks. OpenSees reads back the actual stations before analysis.
+If a frame emits in-span signed HingeRadau weights, its result records the
+overlap and all six signed weights in command order, just as in the desktop app.
+The case results record the end assignment, SI inputs and unit-correct native
+bond command, material commands, equilibrium receipt and native log filename.
+A stopped
 nonlinear analysis preserves its last converged results and returns a nonzero
 exit status. Review the result warnings and failed_steps before using a curve.
 
@@ -222,7 +230,7 @@ def export_opensees_package(model_data: dict, destination, case_names=None) -> d
     encoded_model = (json.dumps(payload, ensure_ascii=True, indent=2, allow_nan=False) + "\n").encode("utf-8")
     root = _source_root()
     sources = collect_runtime_source_files(root)
-    warnings = _conversion_warnings(payload, root)
+    warnings = _conversion_warnings(payload, root, cases)
     destination = Path(destination).expanduser().resolve()
     existed = destination.exists()
     if existed and (not destination.is_dir() or any(destination.iterdir())):

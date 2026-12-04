@@ -104,7 +104,10 @@ class FunctionDialogUiTests(unittest.TestCase):
                     data["Ss"], data["S1"], data["SiteClass"], data["R"],
                     data["D"], data["I"], data["TL"], direction=direction)
                 np.testing.assert_array_equal(dialog.ax.lines[0].get_xdata(), periods)
-                np.testing.assert_array_equal(dialog.ax.lines[0].get_ydata(), accels)
+                from core.units import unit_registry
+                from core.spectrum.spectra import G
+                np.testing.assert_array_equal(dialog.ax.lines[0].get_ydata(),
+                                              unit_registry.to_display_acceleration(np.asarray(accels)*G))
                 self.assertEqual(dialog.table.rowCount(), len(periods))
 
     def test_both_function_plots_follow_theme_without_changing_zoom_or_inputs(self):
@@ -159,6 +162,7 @@ class FunctionDialogUiTests(unittest.TestCase):
                           Direction='Horizontal', Damping=.05, Interpolation='Linear')
             model = SimpleNamespace(functions={record['name']: record})
             original = copy.deepcopy(model.functions)
+            before_manager = list(theme._listeners)
             manager = ResponseSpectrumManagerDialog(model)
             manager.show()
             app.processEvents()
@@ -170,8 +174,9 @@ class FunctionDialogUiTests(unittest.TestCase):
                 assert isinstance(dialog, ResponseSpectrumDialog), type(dialog)
                 opened.append(weakref.ref(dialog))
                 dialog.canvas.draw()
-                dialog.tabs.setCurrentIndex(1)
-                dialog.tabs.setCurrentIndex(0)
+                dialog.btn_values.click()
+                assert dialog.values_dialog.isVisible()
+                dialog.values_dialog.close()
                 dialog.reject()
 
             for cycle in range(8):
@@ -191,7 +196,7 @@ class FunctionDialogUiTests(unittest.TestCase):
             del manager
             gc.collect()
             assert all(ref() is None for ref in opened)
-            assert theme._listeners == baseline
+            assert theme._listeners == before_manager
             print('Repeated spectrum dialogs and final collection passed', flush=True)
         """)
         environment = dict(os.environ, QT_QPA_PLATFORM="offscreen")

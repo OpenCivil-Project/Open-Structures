@@ -2,6 +2,7 @@ import importlib.util
 from pathlib import Path
 import sys
 import tempfile
+from tests.scratch_paths import workspace_scratch
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,7 +45,7 @@ class AcceptanceHistoryTests(unittest.TestCase):
     def test_equivalence_is_per_leaf_and_finds_load_factor_difference(self):
         baseline = [SnapshotStep(displacements=DeferredList([1e9]), load_factor=1.)]
         changed = [SnapshotStep(displacements=DeferredList([1e9]), load_factor=1.+1e-5)]
-        with tempfile.TemporaryDirectory(dir=ROOT/'.agent') as name:
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as name:
             directory = Path(name)
             keys = runner.write_history(directory, baseline)
             self.assertTrue(runner.compare_history(directory, keys, baseline)['gate'])
@@ -54,7 +55,7 @@ class AcceptanceHistoryTests(unittest.TestCase):
 
     def test_history_fields_shapes_and_state_counts_are_required(self):
         baseline = [SnapshotStep(displacements=DeferredList([0., 0.]))]
-        with tempfile.TemporaryDirectory(dir=ROOT/'.agent') as name:
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as name:
             directory = Path(name)
             keys = runner.write_history(directory, baseline)
             for changed in ([], [SnapshotStep(other=1.)], [SnapshotStep(displacements=DeferredList([0.]))]):
@@ -62,14 +63,14 @@ class AcceptanceHistoryTests(unittest.TestCase):
 
     def test_zero_reference_requires_absolute_bound(self):
         baseline = [SnapshotStep(value=0.)]
-        with tempfile.TemporaryDirectory(dir=ROOT/'.agent') as name:
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as name:
             directory = Path(name)
             keys = runner.write_history(directory, baseline)
             self.assertTrue(runner.compare_history(directory, keys, [SnapshotStep(value=1e-10)])['gate'])
             self.assertFalse(runner.compare_history(directory, keys, [SnapshotStep(value=1e-8)])['gate'])
 
     def test_nonfinite_reference_cannot_pass(self):
-        with tempfile.TemporaryDirectory(dir=ROOT/'.agent') as name:
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as name:
             directory = Path(name)
             keys = runner.write_history(directory, [SnapshotStep(value=float('nan'))])
             self.assertFalse(runner.compare_history(directory, keys, [SnapshotStep(value=0.)])['gate'])
@@ -82,7 +83,7 @@ class AcceptanceHistoryTests(unittest.TestCase):
             return BatchMaterialResponse({}, {}, np.zeros((1, 6)), np.zeros((1, 6, 6)), [record])
         first = [SnapshotStep(material=response(.1))]
         changed = [SnapshotStep(material=response(.9))]
-        with tempfile.TemporaryDirectory(dir=ROOT/'.agent') as name:
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as name:
             directory = Path(name)
             keys = runner.write_history(directory, first)
             self.assertEqual(len(keys[0]), 2)

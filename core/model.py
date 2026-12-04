@@ -1519,7 +1519,8 @@ class StructuralModel:
                 new_lc.auto_cutback = nl_params.get("auto_cutback", True)
                 new_lc.max_step_attempts = nl_params.get("max_step_attempts", 0)
 
-                new_lc.opensees = {**default_opensees_block(), **(lc_data.get("opensees") or {})}
+                new_lc.opensees = lc_data.get("opensees", {})
+                new_lc.opensees = get_opensees_block(new_lc)
 
                 raw_rsa = lc_data.get("rsa_loads", [])
                 new_lc.rsa_loads = [tuple(item) for item in raw_rsa]
@@ -3765,7 +3766,11 @@ class StructuralModel:
                 load_direction=load_direction, load_type=load_type
             )
 
+from core.opensees_port.os_rung_worker import DEFAULT_RUNG_SECONDS
+
 OPENSEES_CASE_DEFAULTS = {
+    "equilibrium_recovery": False,
+    "recovery_rung_timeout_seconds": DEFAULT_RUNG_SECONDS,
     "test_type": "NormDispIncr",
     "tolerance": 1e-6,
     "max_iter": 50,
@@ -3780,9 +3785,9 @@ OPENSEES_CASE_DEFAULTS = {
     "fiber_size_ratio": 16,
     "fiber_mesh_mode": "grid",
     "strip_bending_depth": "local3",
+    "member_options": {}, "hinge_end": "Supported", "hinge_interior_points": 2,
     "integration": "Lobatto",                                
     "hinge_length": 0.0,                                               
-    "bar_slip": False,                                                                           
     "safety_check": True,                                                                          
     "relax_on_fail": True,                                                                                                           
     "relax_ceiling": 1e-5,                                                                                 
@@ -3805,14 +3810,25 @@ SHEAR_SPRING_UI_DEFAULTS = {
 def default_opensees_block():
     """Fresh copy of the per-case OpenSees settings."""
     blk = dict(OPENSEES_CASE_DEFAULTS)
+    blk["member_options"] = {}
     blk["disp_history"] = []
     blk["load_history"] = []
     return blk
 
 def get_opensees_block(case):
     """The case's OpenSees settings, with defaults filled in for anything missing."""
+    from core.opensees_port.os_bond import connection_settings
+    from core.opensees_port.os_integration import canonical
     blk = default_opensees_block()
-    blk.update(getattr(case, "opensees", None) or {})
+    blk.update(connection_settings(getattr(case, "opensees", {})))
+    def read_rule(rule):
+        try:
+            return canonical(rule)
+        except ValueError:
+            return rule  # Keep an unsupported stored rule visible until the user replaces it.
+    blk["integration"] = read_rule(blk["integration"])
+    blk["member_options"] = {key: {**member, "integration":read_rule(member["integration"])}
+                             if "integration" in member else member for key, member in (blk["member_options"] or {}).items()}
     blk["disp_history"] = list(blk.get("disp_history") or [])
     blk["load_history"] = list(blk.get("load_history") or [])
     return blk

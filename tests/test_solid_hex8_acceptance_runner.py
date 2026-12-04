@@ -4,6 +4,7 @@ import importlib.util
 import io
 from pathlib import Path
 import tempfile
+from tests.scratch_paths import workspace_scratch
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -26,12 +27,12 @@ class Hex8AcceptanceRunnerTests(unittest.TestCase):
             runner.parser().parse_args(['--help'])
         self.assertEqual(outcome.exception.code, 0)
         self.assertIn('Hex8', text.getvalue())
-        with tempfile.TemporaryDirectory(dir=root) as folder:
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as folder:
             args = runner.parser().parse_args(self.arguments(Path(folder))+['--cpu-threads', 'auto'])
             self.assertEqual(args.cpu_threads, 'auto')
 
     def test_optional_criterion_defaults_to_none_and_records_explicit_choices(self):
-        with tempfile.TemporaryDirectory(dir=root) as folder:
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as folder:
             arguments = self.arguments(Path(folder))
             default = runner.parser().parse_args(arguments)
             self.assertIsNone(default.convergence_criterion)
@@ -58,7 +59,7 @@ class Hex8AcceptanceRunnerTests(unittest.TestCase):
         self.assertNotIn('control_tolerance', choices)
 
     def test_summary_or_log_cannot_replace_editable_model(self):
-        with tempfile.TemporaryDirectory(dir=root) as folder:
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as folder:
             folder = Path(folder)
             source = folder/'editable.mf'
             source.write_text('original')
@@ -77,7 +78,7 @@ class Hex8AcceptanceRunnerTests(unittest.TestCase):
             self.assertEqual(temporary.read_text(), 'editable model')
 
     def test_success_and_error_are_written_to_internal_log(self):
-        with tempfile.TemporaryDirectory(dir=root) as folder:
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as folder:
             folder = Path(folder)
             args = self.arguments(folder)
             def outcome(_):
@@ -91,7 +92,7 @@ class Hex8AcceptanceRunnerTests(unittest.TestCase):
             self.assertIn('RuntimeError: setup failed', (folder/'run.log').read_text())
 
     def test_large_incomplete_export_is_preserved_without_loading_or_roundtrip_pass(self):
-        with tempfile.TemporaryDirectory(dir=root) as folder:
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as folder:
             destination = Path(folder) / 'partial.json'
             destination.write_bytes(b'preserved incomplete result')
             original = destination.read_bytes()
@@ -107,7 +108,7 @@ class Hex8AcceptanceRunnerTests(unittest.TestCase):
             self.assertEqual(destination.read_bytes(), original)
 
     def test_missing_incomplete_export_keeps_original_reload_error_reporting(self):
-        with tempfile.TemporaryDirectory(dir=root) as folder:
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as folder:
             destination = Path(folder) / 'missing.json'
             row = dict(converged=False, snapshot_json_roundtrip=False)
             loader = Mock(side_effect=FileNotFoundError('missing incomplete result'))
@@ -121,7 +122,7 @@ class Hex8AcceptanceRunnerTests(unittest.TestCase):
             self.assertIn('FileNotFoundError', row['export_or_reload_error'])
 
     def test_small_incomplete_export_still_roundtrips_without_full_target_pass(self):
-        with tempfile.TemporaryDirectory(dir=root) as folder:
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as folder:
             destination = Path(folder) / 'partial.json'
             destination.write_bytes(b'partial sentinel')
             restored = dict(elements=[dict(element_type='Hex8 B-bar', node_indices=list(range(8)))],
@@ -153,7 +154,7 @@ class Hex8AcceptanceRunnerTests(unittest.TestCase):
         self.assertNotIn('snapshot_json_roundtrip_not_attempted_reason', row)
 
     def test_success_keeps_strict_full_reload_and_material_classification(self):
-        with tempfile.TemporaryDirectory(dir=root) as folder:
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as folder:
             destination = Path(folder) / 'complete.json'
             destination.write_bytes(b'complete sentinel')
             restored = dict(elements=[dict(element_type='Hex8 B-bar', node_indices=list(range(8)))],

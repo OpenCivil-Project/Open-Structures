@@ -51,13 +51,24 @@ class PackagingSafetyTests(unittest.TestCase):
         self.assertTrue(any(path.name.endswith(".xlsx") for path in paths))
         self.assertFalse(any(path.suffix in {".bin", ".env", ".pem", ".key"}
                              for path in paths))
+        # The octagon runtime uses the shared public section FEM. Audit that exact
+        # dependency closure; a new UI, operator or credential module still fails.
+        section_fem = {
+            "app/__init__.py", "app/section_designer/__init__.py",
+            "app/section_designer/section_worker.py", "app/section_designer/gmsh_session.py",
+        }
+        app_sources = set()
         for source, destination in self.recorded["datas"]:
             if Path(source).suffix == ".py":
-                self.assertTrue(Path(source).is_relative_to(ROOT / "core"))
+                relative = Path(source).relative_to(ROOT).as_posix()
+                if not Path(source).is_relative_to(ROOT / "core"):
+                    self.assertIn(relative, section_fem)
+                    app_sources.add(relative)
                 self.assertEqual(
                     Path(destination),
                     Path("opensees_export_sources") / Path(source).relative_to(ROOT).parent,
                 )
+        self.assertEqual(app_sources, section_fem)
         self.assertFalse(any("auth" in path.parts or "auth_web" in path.parts
                              or "tools" in path.parts for path in paths))
         self.assertIn("firebase_admin", self.recorded["excludes"])
@@ -101,9 +112,9 @@ class PackagingSafetyTests(unittest.TestCase):
         self.assertNotIn("openseespymac", self.collected_packages)
 
     def test_windows_build_ignores_foreign_dll_directories_on_path(self):
-        foreign_directory = r"C:\foreign-poppler\Library\bin"
-        system_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
-        with patch.dict(os.environ, {"PATH": foreign_directory}):
+        foreign_directory = str(ROOT / "scratch" / "foreign-poppler" / "Library" / "bin")
+        system_root = ROOT / "scratch" / "packaging-fixture" / "Windows"
+        with patch.dict(os.environ, {"PATH": foreign_directory, "SystemRoot": str(system_root)}):
             self.evaluate_recipe(platform="win32")
             # evaluate_recipe must also restore its environment mutations.
             self.assertEqual(os.environ["PATH"], foreign_directory)

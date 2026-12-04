@@ -106,7 +106,9 @@ class TransparencyMixin:
         self._transparency_composite_vao = None
 
     def _ensure_transparency_targets(self, width, height):
-        if getattr(self, '_transparency_size', None) == (width, height):
+        want_fast = getattr(self, "_want_fast_targets", False)
+        if getattr(self, '_transparency_size', None) == (width, height) and (
+                not want_fast or getattr(self, "_tp_lo_tried", False)):
             return
         self._release_transparency_targets()
         targets = self._transparency_targets
@@ -156,6 +158,10 @@ class TransparencyMixin:
             framebuffer('tail_fbo', scene_depth, [accum, optical])
                                                                                   
             self._tp_lo_ok = False
+            self._tp_lo_tried = bool(want_fast)
+            if not want_fast:
+                self._transparency_size = (width, height)
+                return
             try:
                 lw, lh = max(1, (width + 1) // 2), max(1, (height + 1) // 2)
                 self._tp_lo_size = (lw, lh)
@@ -305,6 +311,7 @@ class TransparencyMixin:
             glDisable(GL_POLYGON_OFFSET_FILL)
             glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE)
             glActiveTexture(GL_TEXTURE0)
+            self._want_fast_targets = bool(fast and _TP_FAST_NAV)
             self._ensure_transparency_targets(width, height)
             self._ensure_transparency_composite()
             targets = self._transparency_targets
@@ -372,7 +379,7 @@ class TransparencyMixin:
                 glBindTexture(GL_TEXTURE_2D, targets[texture])
                 glUniform1i(loc[uniform], unit)
             glUniform2i(loc['u_viewport_origin'], x, y)
-            glUniform1i(loc['u_tail_lo'], 1 if lo else 0)
+            glUniform1i(loc.get('u_tail_lo', -1), 1 if lo else 0)
             glBindVertexArray(self._transparency_composite_vao)
             glDrawArrays(GL_TRIANGLES, 0, 3)
             return True

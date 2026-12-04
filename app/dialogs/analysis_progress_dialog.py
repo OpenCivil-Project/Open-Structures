@@ -257,7 +257,7 @@ class AnalysisProgressDialog(QDialog):
                                                                        
                 self._append("STATUS : ANALYSIS COMPLETE WITH CASE FAILURES")
                 self._append(f"ERROR: {len(case_failures)} case(s) did not complete.")
-                self.lbl_stage.setText("Complete (Errors)")
+                self.lbl_stage.setText("Partial success" if case_failures[0].get("batch_outcome")=="partial success" else "Complete (Errors)")
                 self._set_stage_color(_ERROR_COLOR)
                 self.lbl_status.setText("Errors")
                 self._set_status_color(_ERROR_COLOR)
@@ -272,6 +272,12 @@ class AnalysisProgressDialog(QDialog):
                     "Every other case in the batch ran and its results are available as usual. "
                     "See the log on the left for the full per-step history."
                 )
+                if str(self._engine).casefold() == "opensees":
+                    msg = ("OpenSees reported the following standalone case or combination failures:\n\n" +
+                           "\n".join(lines) + "\n\nSee the analysis log for the case and preload sequence.")
+                    siblings = case_failures[0].get("verified_siblings", [])
+                    if siblings:
+                        msg += "\n\nCompleted cases:\n" + "\n".join(siblings)
 
                 if failed_steps:
                     warn_count = len(failed_steps)
@@ -371,6 +377,8 @@ class AnalysisProgressDialog(QDialog):
                 self.progress_bar.setValue(100)
         else:
             self._append("STATUS : ANALYSIS FAILED")
+            for failed_case in case_failures:
+                self._append(f"{failed_case.get('case', 'Case')}: {failed_case.get('message', 'Failed')}")
             self.lbl_stage.setText("Analysis Failed")
             self._set_stage_color(COLORS["text_primary"])
             self.lbl_status.setText("Failed")

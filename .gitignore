@@ -91,3 +91,15 @@ dist/
 validation/peer
 meeting_peer_2026-11-11
 validation/peerV2
+validation/peerV3
+Output
+scratch
+validation/V3_blind
+validation/V3_calib
+tests
+validation/V4
+validation/V5
+validation/V6
+validation/V7
+validation/V8
+validation/V9

@@ -1265,6 +1265,8 @@ class ManderDataDialog(QDialog):
                              ("Rectangular + octagonal ties (RO)", "rect_octagonal"),
                              ("Rectangular + interlocking ties (RI)", "rect_interlocking")):
             self.combo_tie_layout.addItem(label, value)
+        if self._is_opensees:
+            self.combo_tie_layout.addItem("Rectangular ties with J-hooks (RJ)", "rect_j_hooks")
         topology_form.addRow("Tie layout", self.combo_tie_layout)
         self.edit_rho_scale = QLineEdit("1.0")
         self.edit_tie_paths = QPlainTextEdit()
@@ -1410,9 +1412,16 @@ class ManderDataDialog(QDialog):
             return
         layout = self.combo_tie_layout.currentData() or "rect"
         wording = {"rect": "Straight Tie Legs", "rect_octagonal": "Supported Bars per Face",
-                   "rect_interlocking": "Tie Legs Crossing Cut"}[layout]
+                   "rect_interlocking": "Tie Legs Crossing Cut", "rect_j_hooks": "Perimeter legs + open shanks"}[layout]
         self.lbl_num_x_legs.setText(f"Number of X-Direction {wording}")
         self.lbl_num_y_legs.setText(f"Number of Y-Direction {wording}")
+        if layout == "rect_j_hooks":
+            from core.reinforcement_geometry import RJ_NOTE
+            self.tie_geometry_details.setText(RJ_NOTE)
+            self.tie_geometry_note.setText("Specify supported bars on both faces." if self.confinement_model == "ModifiedKentPark"
+                                           else "RJ requires Modified Kent–Park.")
+            self.tie_geometry_note.show()
+            return
         if self.confinement_model == "Mander":
             note = "Mander ignores explicit hoop paths and support stations; uses layout and counts."
         else:
@@ -1459,7 +1468,8 @@ class ManderDataDialog(QDialog):
                 parse_tie_supported(self.edit_supported_x.text(), counts[0]),
                 parse_tie_supported(self.edit_supported_y.text(), counts[1]),
                 float(self.edit_rho_scale.text()), dims, counts,
-                self.confinement_model, self.ls, self.length_unit, self, circular=circular)
+                self.confinement_model, self.ls, self.length_unit, self, circular=circular,
+                j_hooks=self.combo_tie_layout.currentData() == "rect_j_hooks")
         except ValueError as exc:
             QMessageBox.warning(self, "Tie Geometry", str(exc))
             return
@@ -1612,6 +1622,12 @@ class ManderDataDialog(QDialog):
                 return effective_leg_count(text or 0, allow_incomplete=not active or bool(unchanged))
             leg_values = (read_legs(self.edit_num_x_legs, "num_x_legs"),
                           read_legs(self.edit_num_y_legs, "num_y_legs"))
+            if active and self.combo_tie_layout.currentData() == "rect_j_hooks":
+                from core.reinforcement_geometry import j_hook_stations
+                if self.confinement_model != "ModifiedKentPark":
+                    raise ValueError("RJ requires Modified Kent–Park")
+                j_hook_stations(int(f(self.edit_num_long_x)), int(f(self.edit_num_long_y)),
+                                *leg_values, sx, sy, paths)
         d = self.data
         
         d.source_mode = "frame" if self.radio_frame.isChecked() else "user"
@@ -1754,8 +1770,10 @@ class ManderDataDialog(QDialog):
         if sec.__class__.__name__ == "RectangularSection":
             self.radio_rect.setChecked(True)
             
-            bc = max(0.0, sec.b - 2.0 * r.clear_cover - tie_dia)
-            dc = max(0.0, sec.h - 2.0 * r.clear_cover - tie_dia)
+            from core.reinforcement_geometry import rectangular_covers
+            c2, c3 = rectangular_covers(r, opensees=self._is_opensees)
+            bc = max(0.0, sec.b - 2.0 * c2 - tie_dia)
+            dc = max(0.0, sec.h - 2.0 * c3 - tie_dia)
             
             self.edit_x_spacing.setText(fmt(bc))
             self.edit_y_spacing.setText(fmt(dc))

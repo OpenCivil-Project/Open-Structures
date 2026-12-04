@@ -132,6 +132,26 @@ class ExportRunnerTests(unittest.TestCase):
             {"name": "Stability", "status": "complete", "result_file": "buckling_results.json"},
         ])
 
+    def test_batch_exports_verified_preload_only_for_the_case_that_ran_it(self):
+        self.write_package([
+            {"name": "AXIAL", "type": "Nonlinear Static", "result_file": "axial_results.json"},
+            {"name": "Cyclic", "type": "Nonlinear Static", "result_file": "cyclic_results.json"},
+        ])
+        verified = {"case": "AXIAL", "role": "internal preload", "status": "balanced", "checked_increments": 10}
+        def solve(model, filename, name, progress):
+            ok = name == "Cyclic"
+            info = {"analysis_outcome": "complete" if ok else "invalid_equilibrium",
+                    "verified_cases": [verified, {"case": name, "role": "target", "status": "balanced",
+                                                   "checked_increments": 4}] if ok else []}
+            Path(filename).write_text(json.dumps({"status": "SUCCESS" if ok else "INVALID", "info": info}),
+                                      encoding="utf8")
+        code, _, _ = self.run_with_solver(nonlinear=solve)
+        self.assertEqual(code, 1)
+        report = self.summary()
+        self.assertEqual((report["status"], report["completed"], report["failed"]), ("partial success", 1, 1))
+        self.assertNotIn("verified_preloads", report["cases"][0])
+        self.assertEqual(report["cases"][1]["verified_preloads"], [verified])
+
     def test_incomplete_nonlinear_retains_last_converged_results_and_history(self):
         self.write_package([
             {"name": "Cyclic", "type": "Nonlinear Static", "result_file": "cyclic_results.json"},

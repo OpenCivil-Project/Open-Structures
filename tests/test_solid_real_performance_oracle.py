@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import unittest
+from tests.scratch_paths import workspace_scratch
 
 import numpy as np
 
@@ -44,13 +45,10 @@ class ActualMeshedBeamPerformanceOracleTests(unittest.TestCase):
                     scale=float(np.linalg.norm(b)); difference=float(np.linalg.norm(a-b))
                     metrics[field]=difference/scale if scale else difference
                 print("Actual beam original-relative norm differences: "+json.dumps(metrics),flush=True)
-                # Keep numerical diagnostics local when the checkout supplies
-                # its private agent directory; fixture/schema data stays fixed.
-                if (ROOT/".agent").is_dir():
-                    np.savez_compressed(ROOT/".agent"/"solid_performance_real_selected.npz",
-                        displacements=result.displacements,reactions=result.reactions,
-                        external_loads=result.external_loads,load_factor=result.load_factor,
-                        iterations=np.array([step["iterations"] for step in result.steps]))
+                np.savez_compressed(workspace_scratch()/"solid_performance_real_selected.npz",
+                    displacements=result.displacements,reactions=result.reactions,
+                    external_loads=result.external_loads,load_factor=result.load_factor,
+                    iterations=np.array([step["iterations"] for step in result.steps]))
                 for field in ("displacements", "reactions", "external_loads", "load_factor"):
                     with self.subTest(field=field):
                         assert_norm_close(self, getattr(result, field), expected[field], 1e-9)

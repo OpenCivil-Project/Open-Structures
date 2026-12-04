@@ -54,7 +54,9 @@ def gill_no3_model(active_dofs=SPACE, *, ratio=16, targets=None):
     steel = NonlinearMaterialData(hysteresis_type="Kinematic",
                                  os_steel_model="ReinforcingSteel").to_dict()
     b = h = .55
-    settings = {"integration": "HingeRadau", "hinge_length": .2,
+    # A geometry comparison needs two nonoverlapping regions. L/12 at each
+    # end leaves L/3 for the interior; no experimental response is used here.
+    settings = {"integration": "HingeRadau", "hinge_length": 1.2/12,
                 "fiber_size_ratio": ratio, "n_int_pts": 5, "bar_slip": False,
                 "load_steps": 20, "test_type": "NormDispIncr", "tolerance": 1e-10,
                 "max_iter": 200, "relax_on_fail": False, "step_size": .0001,
@@ -151,9 +153,7 @@ def run_gill(mode, active_dofs, *, ratio=16, targets=None, weak_force=0.):
     converter = OpenCivilToOpenSees(data)
     started = time.perf_counter()
     with contextlib.redirect_stdout(io.StringIO()):
-        converter.enable_nonlinear("Corotational", ratio, 5, hinge="radau", hinge_lp=.2,
-                                   bar_slip=False, fiber_mesh_mode=mode,
-                                   strip_bending_depth="local3")
+        converter.configure_nonlinear("Corotational", data["load_cases"][-1]["opensees"])
         converter.build_model()
         info = converter.run_nonlinear_static_chain(["Axial", "Cyclic"],
                                                     lambda message, percent: None,

@@ -214,7 +214,11 @@ def series_from_opensees_history(results):
     """Full-resolution (every accepted step) displacement-force history of a Nonlinear Static
     OpenSees case: info['opensees_history'] -> (u [m], V [N]). Applied force = -reaction, as the
     writer already stores it. Returns None if the case has no history."""
-    h = (results.get("info") or {}).get("opensees_history") or {}
+    info=results.get("info") or {}
+    if (info.get("analysis_outcome")!="complete" or info.get("failed_steps")
+            or (info.get("opensees_equilibrium") or {}).get("status")!="balanced"):
+        return None
+    h = info.get("opensees_history") or {}
     u, V = h.get("u_m"), h.get("V_N")
     if not u or not V or len(u) != len(V):
         return None

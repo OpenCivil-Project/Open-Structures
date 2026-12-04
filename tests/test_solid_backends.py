@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import sys
 import os
 import tempfile
+from tests.scratch_paths import workspace_scratch
 import unittest
 from unittest.mock import patch
 
@@ -260,7 +261,7 @@ class BackendFinalizerTests(unittest.TestCase):
                     raise RuntimeError('deliberate backend cleanup failure')
                 return super().cleanup()
         selected=CleanupFailure()
-        with tempfile.TemporaryDirectory(dir=ROOT) as folder, patch.object(backend,'select_backend',return_value=selected):
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as folder, patch.object(backend,'select_backend',return_value=selected):
             destination=Path(folder)/'incomplete.json'
             success,returned,records,displacement=run_solid_analysis('untouched.mf',existing_dm=dm,
                 nonlinear=True,nonlinear_options=strict_options(store_history=False),load_factors=[.5,1.],

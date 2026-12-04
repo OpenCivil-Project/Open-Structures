@@ -227,7 +227,7 @@ def run_one(case, timeout):
             stale.unlink()
     with proc_log.open('w', encoding='utf-8') as log:
         try:
-            p = subprocess.run([sys.executable, '-m', 'validation.linear_modal.runner', '--solve-file', str(path)],
+            p = subprocess.run([sys.executable, '-B', '-m', 'validation.linear_modal.runner', '--solve-file', str(path)],
                                cwd=ROOT, stdout=log, stderr=log, timeout=timeout,
                                env={**os.environ, 'OPENBLAS_NUM_THREADS':'1', 'OMP_NUM_THREADS':'1', 'PYTHONIOENCODING':'utf-8'})
             return {'returncode':p.returncode, **provenance}

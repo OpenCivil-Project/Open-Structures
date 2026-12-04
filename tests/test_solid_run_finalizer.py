@@ -7,6 +7,7 @@ import json
 import pstats
 import sys
 import tempfile
+from tests.scratch_paths import workspace_scratch
 import unittest
 
 root = Path(__file__).resolve().parents[1]
@@ -19,7 +20,7 @@ from core.solver.solid_elements import solid_main_engine as engine
 
 class FinalizerTests(unittest.TestCase):
     def test_profile_includes_primary_write_and_sidecar_has_actual_timings(self):
-        with tempfile.TemporaryDirectory(dir=root) as folder:
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as folder:
             source, destination = Path(folder)/'source.mf', Path(folder)/'result.json'
             source.write_text('{}')
             control = ParallelSolidRunControl(callback=lambda *args: None)
@@ -49,7 +50,7 @@ class FinalizerTests(unittest.TestCase):
             self.assertEqual(source.read_text(), '{}')
 
     def test_primary_export_error_still_finishes_profile_and_sidecar(self):
-        with tempfile.TemporaryDirectory(dir=root) as folder:
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as folder:
             destination = Path(folder)/'partial.json'
             control = ParallelSolidRunControl(callback=lambda *args: None)
             result = SimpleNamespace(converged=True, completion='complete')
@@ -69,7 +70,7 @@ class FinalizerTests(unittest.TestCase):
             self.assertFalse(result.converged)
 
     def test_sidecar_atomic_failure_preserves_old_file(self):
-        with tempfile.TemporaryDirectory(dir=root) as folder:
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as folder:
             destination = Path(folder)/'result.run.json'
             destination.write_text('previous')
             with patch('core.solver.solid_elements.solid_run_metadata.os.replace', side_effect=OSError('mock replacement failed')):
@@ -79,7 +80,7 @@ class FinalizerTests(unittest.TestCase):
             self.assertEqual(list(Path(folder).glob('*.tmp')), [])
 
     def test_profile_export_error_releases_profiler_and_keeps_primary_result(self):
-        with tempfile.TemporaryDirectory(dir=root) as folder:
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as folder:
             destination = Path(folder)/'result.json'
             control = ParallelSolidRunControl(callback=lambda *args: None)
             result = SimpleNamespace(converged=True, completion='complete')

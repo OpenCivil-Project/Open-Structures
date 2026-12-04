@@ -6,6 +6,7 @@ import io
 import json
 import sys
 import tempfile
+from tests.scratch_paths import workspace_scratch
 import time
 import unittest
 import numpy as np
@@ -28,7 +29,7 @@ class Hex8CantileverTests(unittest.TestCase):
         area, inertia = width*height, width*height**3/12
         reference = force*length**3/(3*young*inertia)+force*length/(5/6*shear*area)
         rows = []
-        with tempfile.TemporaryDirectory(dir=root) as folder, solid_thread_limits(1):
+        with tempfile.TemporaryDirectory(dir=workspace_scratch()) as folder, solid_thread_limits(1):
             source = Path(folder)/'cantilever.mf'
             data = frame_model(p2=(length, 0., 0.))
             data['loads'] = [dict(type='nodal', node_id=2, pattern='D', fz=-force/2)]

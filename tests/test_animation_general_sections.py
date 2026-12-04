@@ -28,7 +28,7 @@ def canvas_methods():
     tree = ast.parse((ROOT / 'app/canvas.py').read_text(encoding='utf-8-sig'))
     owner = next(node for node in tree.body
                  if isinstance(node, ast.ClassDef) and node.name == 'MCanvas3D')
-    names = {'_calculate_frame_geometry', '_build_animated_extruded_vbo',
+    names = {'_calculate_frame_geometry', '_get_frame_deflected_shape', '_build_animated_extruded_vbo',
              '_build_animated_line_vbo', '_add_loft_to_arrays'}
     methods = [copy.deepcopy(node) for node in owner.body
                if isinstance(node, ast.FunctionDef) and node.name in names]
@@ -71,6 +71,7 @@ class VBORecorder:
 
 
 class AnimationCanvas:
+    _get_frame_deflected_shape = METHODS["_get_frame_deflected_shape"]
     _calculate_frame_geometry = METHODS['_calculate_frame_geometry']
     _build_animated_extruded_vbo = METHODS['_build_animated_extruded_vbo']
     _build_animated_line_vbo = METHODS['_build_animated_line_vbo']

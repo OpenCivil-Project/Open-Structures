@@ -2,6 +2,7 @@
 
 import weakref
 
+from PyQt6 import sip
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QLabel, QToolButton, QVBoxLayout, QWidget
 from app.ui.theme import COLORS, on_theme_changed, off_theme_changed
@@ -28,12 +29,15 @@ class DetailsPanel(QWidget):
 
         def refresh_theme(_name):
             panel = panel_ref()
-            if panel is not None:
+            if panel is not None and not sip.isdeleted(panel):
                 panel._apply_theme()
 
         self._theme_callback = refresh_theme
         on_theme_changed(refresh_theme)
-        self.destroyed.connect(lambda _obj=None: off_theme_changed(refresh_theme))
+        # QObject.destroyed can run while SIP is collecting a parent dialog;
+        # converting its dying QObject* to a Python argument can crash Qt.
+        # The theme callback holds only a weak reference to this widget.
+        weakref.finalize(self, off_theme_changed, refresh_theme)
         self._apply_theme()
 
     def _apply_theme(self):

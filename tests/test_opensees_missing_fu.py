@@ -142,6 +142,9 @@ class MissingFuBuilderTests(unittest.TestCase):
         data = missing_column()
         before = copy.deepcopy(data)
         recorder = Recorder()
+        recorder.nodeCoord = lambda tag: [0.,0.,3.*(tag-1)]
+        recorder.eleResponse = lambda tag, key: ([0.,.64,1.5-.54/math.sqrt(3),1.5+.54/math.sqrt(3),2.36,3.]
+                    if key=="integrationPoints" else [.24,.72,.54,.54,.72,.24])
         builder = NonlinearSectionBuilder(data, ops=recorder, fiber_size_ratio=4)
         name = data["sections"][0]["name"]
         plan = builder.plan_section(name)
@@ -161,8 +164,11 @@ class MissingFuBuilderTests(unittest.TestCase):
             data = missing_column()
             data["materials"][1]["nonlinear"]["os_params"] = user
             recorder = Recorder()
-            with patch.object(OS_OP, "ops", recorder), self.assertRaises(MissingUltimateStrengthError):
-                OS_OP.OpenCivilToOpenSees(data).enable_nonlinear(bar_slip=slip)
+            options = {"1":{"ends":{"I":{"anchorage":"assumed","fc_source":"assumed","fc_adj_Pa":30e6,
+                                        "source":"Synthetic assigned connection"}}}} if slip else {}
+            error = OS_OP.MechanismError if slip else MissingUltimateStrengthError
+            with patch.object(OS_OP, "ops", recorder), self.assertRaisesRegex(error, "fu|ultimate strength"):
+                OS_OP.OpenCivilToOpenSees(data).enable_nonlinear(member_options=options)
             self.assertEqual(recorder.calls, [])
 
     def test_synthetic_rectangular_and_circular_importer_baseline_preflight(self):

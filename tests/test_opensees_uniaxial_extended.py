@@ -52,9 +52,11 @@ def fixture(config):
     data["loads"][0]["fz"] = -axial
     data["elements"][0]["beta"] = config.get("beta", 0.)
     for case in data["load_cases"]:
-        case["opensees"].update(integration=config.get("integration", "HingeRadau"),
-                                bar_slip=config.get("bar_slip", False),
-                                step_size=.0001, load_steps=20)
+        case["opensees"].update(integration=config.get("integration", "HingeRadau"),step_size=.0001, load_steps=20)
+        case["opensees"].pop("bar_slip",None)
+        if config.get("bar_slip"):
+            case["opensees"]["member_options"]={"1":{"ends":{"I":{"anchorage":"assumed","fc_source":"assumed",
+                "fc_adj_Pa":30e6,"source":"Synthetic strip parity fixture: fixed footing with 30 MPa concrete"}}}}
     data["load_cases"][-1]["nl_params"]["disp_control_dof"] = "U2" if plane == "YZ" else "U1"
     if plane == "3D":
         data["loads"][0]["fy"] = 1.
@@ -85,12 +87,7 @@ def run_case(config, mode="uniaxial", *, save_states=False):
     messages = []
     start = time.perf_counter()
     with contextlib.redirect_stdout(io.StringIO()):
-        converter.enable_nonlinear(
-            "Corotational", settings["fiber_size_ratio"], 5,
-            hinge="lobatto" if settings["integration"] == "Lobatto" else "radau",
-            hinge_lp=None if settings["integration"] == "Lobatto" else .2,
-            bar_slip=settings["bar_slip"], fiber_mesh_mode=mode,
-            strip_bending_depth=config.get("depth", "local3"))
+        converter.configure_nonlinear("Corotational",settings)
         converter.build_model()
         built_at = time.perf_counter()
         info = converter.run_nonlinear_static_chain(

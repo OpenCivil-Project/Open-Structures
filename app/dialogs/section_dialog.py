@@ -5,9 +5,11 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
                              QListWidget, QPushButton, QFormLayout, QLineEdit, 
                              QDoubleSpinBox, QComboBox, QColorDialog, QMessageBox,
                              QGroupBox, QGridLayout, QWidget, QFrame, QStackedWidget,
-                             QFileDialog)
+                             QFileDialog, QAbstractItemView, QHeaderView,
+                             QStyledItemDelegate, QTableWidget, QTableWidgetItem)
 from PyQt6.QtCore import Qt, QRectF, QPointF
-from PyQt6.QtGui import QPainter, QColor, QPen, QBrush, QPainterPath, QPolygonF
+from PyQt6.QtGui import (QPainter, QColor, QPen, QBrush, QPainterPath, QPolygonF,
+                         QFontMetrics, QTransform)
 from core.units import unit_registry
 from core.properties import (RectangularSection, ISection, Material, 
                              GeneralSection, CircularSection, OctagonalSection,
@@ -16,11 +18,13 @@ from core.properties import (RectangularSection, ISection, Material,
 from app.section_designer.section_designer_dialog import SectionDesignerDialog
 from core.integrity_checks import check_section_in_use
 from app.dialogs.section_manager_dialog import ShapeCard, AddFrameSectionPropertyDialog
-from app.ui.theme import apply_dialog_style
+from app.ui.theme import (apply_dialog_style, COLORS, SIZES, section_map_palette,
+                          on_theme_changed, off_theme_changed)
 from app.ui.details_panel import DetailsPanel
 from app.dialogs.reinforcement_dialog import ReinforcementDialog
 from core.properties import ReinforcementData
-from core.reinforcement_geometry import section_tie_geometry
+from core.reinforcement_geometry import (opensees_rectangular_bar_stations, rectangular_covers,
+                                         section_tie_geometry, uses_longitudinal_bar_gaps)
 
 LENGTH_SCALES = {
     "m":  1.0,
@@ -153,11 +157,15 @@ class AISCSelectionDialog(QDialog):
         
         self.accept()
 
+PREVIEW_SPAN = 120.0     # px for the longest section dimension; leaves the corner free for the axes
+
+
 class SectionPreviewWidget(QFrame):
+    """Section drawing in the SAP2000 view: depth (t3) is along local 2 (up), width (t2) along local 3 (left)."""
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFixedSize(200, 200)
-        self.setStyleSheet("background-color: white; border: 1px solid #999;")
         self.params = {"type": "rect", "b": 0.3, "h": 0.5, "color": (0.7,0.7,0.7)}
 
     def update_params(self, params):
@@ -167,38 +175,43 @@ class SectionPreviewWidget(QFrame):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pal = section_map_palette()
         w, h = self.width(), self.height()
-        cx, cy = w/2, h/2
-        
-        painter.setPen(QPen(QColor(220, 220, 220), 1))
-        for i in range(0, w, 20): painter.drawLine(i, 0, i, h)
-        for i in range(0, h, 20): painter.drawLine(0, i, w, i)
-        
-        origin_x = w - 45
-        origin_y = h - 10
-        axis_len = 25
+        painter.fillRect(self.rect(), QColor(pal["bg"]))
+        painter.setPen(QPen(QColor(COLORS["border_light"]), 1))
+        for i in range(0, w, 20):
+            painter.drawLine(i, 0, i, h)
+        for i in range(0, h, 20):
+            painter.drawLine(0, i, w, i)
+        self._paint_shape(painter, pal)
+        self._paint_axes(painter, pal)          # last, so nothing can cover it
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(COLORS["border"]), 1))
+        painter.drawRect(0, 0, w - 1, h - 1)
+        painter.end()
 
-        painter.setPen(QPen(Qt.GlobalColor.black, 2))
-        
-        painter.drawLine(origin_x, origin_y, origin_x + axis_len, origin_y)
-                         
-        painter.drawLine(origin_x + axis_len, origin_y, origin_x + axis_len - 5, origin_y - 3)
-        painter.drawLine(origin_x + axis_len, origin_y, origin_x + axis_len - 5, origin_y + 3)
-        
-        painter.drawLine(origin_x, origin_y, origin_x, origin_y - axis_len)
-                         
-        painter.drawLine(origin_x, origin_y - axis_len, origin_x - 3, origin_y - axis_len + 5)
-        painter.drawLine(origin_x, origin_y - axis_len, origin_x + 3, origin_y - axis_len + 5)
-
+    def _paint_axes(self, painter, pal):
+        """Local 2 / local 3 triad as SAP2000 draws it: 2 up, 3 to the left."""
+        ox, oy, arm, head = self.width() - 14, self.height() - 14, 24, 5
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(pal["axis"]), 1.6))
+        painter.drawLine(QPointF(ox, oy), QPointF(ox, oy - arm))                      # 2, up
+        painter.drawLine(QPointF(ox, oy - arm), QPointF(ox - 3, oy - arm + head))
+        painter.drawLine(QPointF(ox, oy - arm), QPointF(ox + 3, oy - arm + head))
+        painter.drawLine(QPointF(ox, oy), QPointF(ox - arm, oy))                      # 3, left
+        painter.drawLine(QPointF(ox - arm, oy), QPointF(ox - arm + head, oy - 3))
+        painter.drawLine(QPointF(ox - arm, oy), QPointF(ox - arm + head, oy + 3))
         font = painter.font()
         font.setBold(True)
         font.setPointSize(9)
         painter.setFont(font)
-        
-        painter.drawText(origin_x + axis_len + 6, origin_y + 4, "2")
-                                                      
-        painter.drawText(origin_x - 4, origin_y - axis_len - 8, "3")
-        
+        painter.setPen(QColor(pal["axis"]))
+        painter.drawText(QPointF(ox - 3, oy - arm - 5), "2")
+        painter.drawText(QPointF(ox - arm - 12, oy + 4), "3")
+
+    def _paint_shape(self, painter, pal):
+        w, h = self.width(), self.height()
+        cx, cy = w/2, h/2 - 12              # sit a little high: the axes triad lives in the corner
         p = self.params
         if p["type"] == "general":
                                                 
@@ -207,13 +220,13 @@ class SectionPreviewWidget(QFrame):
             return
         rgb = [int(c * 255) for c in p.get("color", (0.5,0.5,0.5))[:3]]
         painter.setBrush(QBrush(QColor(*rgb)))
-        painter.setPen(QPen(Qt.GlobalColor.black, 2))
+        painter.setPen(QPen(QColor(pal["outline"]), 2))
         
         if p["type"] == "rect":
             b, h_dim = p["b"], p["h"]
             max_dim = max(b, h_dim)
             if max_dim == 0: return
-            scale = 140.0 / max_dim
+            scale = PREVIEW_SPAN / max_dim
             draw_w, draw_h = b*scale, h_dim*scale
             painter.drawRect(QRectF(cx - draw_w/2, cy - draw_h/2, draw_w, draw_h))
             
@@ -221,7 +234,7 @@ class SectionPreviewWidget(QFrame):
             H = p["H"]; w_top = p["w_top"]; w_bot = p["w_bot"]
             max_dim = max(H, w_top, w_bot)
             if max_dim == 0: return
-            scale = 140.0 / max_dim
+            scale = PREVIEW_SPAN / max_dim
             
             sH = H * scale
             sw_top = w_top * scale; st_top = p["t_top"] * scale
@@ -243,7 +256,7 @@ class SectionPreviewWidget(QFrame):
         elif p["type"] == "circ":
             d = p["circ_d"]
             if d == 0: return
-            scale = 140.0 / d
+            scale = PREVIEW_SPAN / d
             draw_d = d * scale
             painter.drawEllipse(QRectF(cx - draw_d/2, cy - draw_d/2, draw_d, draw_d))
             
@@ -252,7 +265,7 @@ class SectionPreviewWidget(QFrame):
             d = p["oct_d"]
             if d <= 0:
                 return
-            scale = 140.0 / d
+            scale = PREVIEW_SPAN / d
             painter.drawPolygon(QPolygonF([QPointF(cx+y*scale, cy-z*scale)
                                             for y, z in octagon_vertices(d)]))
 
@@ -260,7 +273,7 @@ class SectionPreviewWidget(QFrame):
             d = p["pipe_d"]
             t = p["pipe_t"]
             if d == 0: return
-            scale = 140.0 / d
+            scale = PREVIEW_SPAN / d
             draw_d = d * scale
             draw_t = t * scale
             
@@ -280,7 +293,7 @@ class SectionPreviewWidget(QFrame):
             tw = p["tube_tw"]
             max_dim = max(d, b)
             if max_dim == 0: return
-            scale = 140.0 / max_dim
+            scale = PREVIEW_SPAN / max_dim
             
             draw_d, draw_b = d * scale, b * scale
             draw_tf, draw_tw = tf * scale, tw * scale
@@ -301,7 +314,7 @@ class SectionPreviewWidget(QFrame):
             bbot = p["trap_bbot"]
             max_dim = max(d, btop, bbot)
             if max_dim == 0: return
-            scale = 140.0 / max_dim
+            scale = PREVIEW_SPAN / max_dim
             
             draw_d = d * scale
             draw_btop = btop * scale
@@ -328,7 +341,7 @@ class SectionPreviewWidget(QFrame):
                 zs = [v[1] for v in verts]
                 span = max(max(ys) - min(ys), max(zs) - min(zs))
                 if span > 0:
-                    sc = 140.0 / span
+                    sc = PREVIEW_SPAN / span
                     cy_off = (min(ys) + max(ys)) / 2
                     cz_off = (min(zs) + max(zs)) / 2
                     poly = QPolygonF([
@@ -342,7 +355,7 @@ class SectionPreviewWidget(QFrame):
         tie_geometry = p.get("tie_geometry", {})
         if p["type"] in ("rect", "circ", "oct"):
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QColor("#00c853"), 1.6, Qt.PenStyle.DashLine))
+            painter.setPen(QPen(QColor(pal["tie"]), 1.6, Qt.PenStyle.DashLine))
             for path in tie_geometry.get("paths", []):
                 painter.drawPolyline(QPolygonF([
                     QPointF(cx + y * scale, cy - z * scale) for y, z in path
@@ -355,8 +368,8 @@ class SectionPreviewWidget(QFrame):
 
         rebars = p.get("rebars", [])
         if rebars:
-            painter.setBrush(QBrush(QColor(255, 0, 0)))           
-            painter.setPen(QPen(Qt.GlobalColor.black, 1))                
+            painter.setBrush(QBrush(QColor(pal["bar"])))
+            painter.setPen(QPen(QColor(pal["outline"]), 1))
             for ry, rz, r_dia in rebars:
                 draw_y = cx + ry * scale
                 draw_z = cy - rz * scale
@@ -364,9 +377,43 @@ class SectionPreviewWidget(QFrame):
                 draw_dia = max(4.0, r_dia * scale)
                 painter.drawEllipse(QRectF(draw_y - draw_dia/2, draw_z - draw_dia/2, draw_dia, draw_dia))
 
-        painter.setBrush(Qt.GlobalColor.red)
+        # centroid mark (neutral, so it is never mistaken for a bar)
+        painter.setBrush(QColor(pal["axis"]))
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawEllipse(QPointF(cx, cy), 3, 3)
+        painter.drawEllipse(QPointF(cx, cy), 2.5, 2.5)
+
+class ReinforcementLegend(QWidget):
+    """Symbol legend (bar dot, tie dash) in the same style as the results-map legend."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(150, 22)
+
+    def paintEvent(self, event):
+        pal = section_map_palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setBrush(QColor(COLORS["bg_panel"]))
+        painter.setPen(QPen(QColor(COLORS["border"]), 1))
+        painter.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), 3, 3)
+        font = painter.font()
+        font.setPointSize(8)
+        painter.setFont(font)
+        fm = QFontMetrics(font)
+        cy = self.height() / 2
+        x = 12.0
+        painter.setBrush(QColor(pal["bar"]))
+        painter.setPen(QPen(QColor(pal["outline"]), 1))
+        painter.drawEllipse(QPointF(x + 4, cy), 4, 4)
+        painter.setPen(QColor(COLORS["text_primary"]))
+        painter.drawText(QPointF(x + 14, cy + fm.ascent() / 2 - 1), "Bars")
+        x = 82.0
+        painter.setPen(QPen(QColor(pal["tie"]), 1.6, Qt.PenStyle.DashLine))
+        painter.drawLine(QPointF(x, cy), QPointF(x + 16, cy))
+        painter.setPen(QColor(COLORS["text_primary"]))
+        painter.drawText(QPointF(x + 22, cy + fm.ascent() / 2 - 1), "Ties")
+        painter.end()
+
 
 class SectionModifiersDialog(QDialog):
     def __init__(self, current_modifiers, parent=None):
@@ -672,12 +719,8 @@ class AddSectionDialog(QDialog):
         
         prev_layout.addWidget(QLabel("Preview"), 0, Qt.AlignmentFlag.AlignCenter)
         prev_layout.addWidget(self.preview_widget, 0, Qt.AlignmentFlag.AlignCenter)
-        self.preview_reinforcement_legend = QLabel(
-            '<span style="color:#d32f2f">Red: bars</span> &nbsp; '
-            '<span style="color:#00c853">Green: ties</span>'
-        )
-        self.preview_reinforcement_legend.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        prev_layout.addWidget(self.preview_reinforcement_legend)
+        self.preview_reinforcement_legend = ReinforcementLegend()
+        prev_layout.addWidget(self.preview_reinforcement_legend, 0, Qt.AlignmentFlag.AlignCenter)
         self.preview_tie_note = QLabel()
         self.preview_tie_note.setWordWrap(True)
         self.preview_tie_note.setFixedWidth(235)
@@ -787,17 +830,17 @@ class AddSectionDialog(QDialog):
         def current_tie_core():
             if config != "rectangular" or self.type_combo.currentIndex() != 0:
                 return None
-            cover = float(dlg.col_cover.text() or 0.0)
+            c2, c3 = dlg.column_covers()
             diameter = next((bar["diameter"] for bar in self.model.rebar_sizes
                              if bar["id"] == dlg.col_tie_size.currentText()), 0.0)
-            return (self.b_spin.value() / self._l_scale - 2.0 * cover - diameter,
-                    self.h_spin.value() / self._l_scale - 2.0 * cover - diameter)
+            return (self.b_spin.value() / self._l_scale - 2.0 * c2 - diameter,
+                    self.h_spin.value() / self._l_scale - 2.0 * c3 - diameter)
 
         material = self.model.materials.get(self.mat_combo.currentText())
         nonlinear = getattr(material, "nonlinear", None)
         dlg = ReinforcementDialog(self.model, config=config,
                                    reinforcement=self.pending_reinforcement, parent=self,
-                                   core_dims=current_tie_core,
+                                   core_dims=current_tie_core, rectangular_section=self.type_combo.currentIndex() == 0,
                                    confinement_model=getattr(nonlinear, "os_confinement_model", "Mander"))
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.pending_reinforcement = dlg.result_data
@@ -846,6 +889,7 @@ class AddSectionDialog(QDialog):
 
         rebars = []
         tie_geometry = {"paths": [], "segments": [], "layout": "", "note": ""}
+        bar_note = ""
         if self.pending_reinforcement:
             reinf = self.pending_reinforcement
             
@@ -874,16 +918,26 @@ class AddSectionDialog(QDialog):
                 b = self._get_si(self.b_spin)
                 h = self._get_si(self.h_spin)
                 
-                y_min, y_max = -b/2 + eff_cover, b/2 - eff_cover
-                z_min, z_max = -h/2 + eff_cover, h/2 - eff_cover
-                
                 opensees = str(getattr(self.model, "analysis_engine", "native")).lower() == "opensees"
+                c2, c3 = rectangular_covers(reinf, opensees=opensees)
+                eff2, eff3 = c2 + tie_dia + long_dia / 2, c3 + tie_dia + long_dia / 2
+                y_min, y_max = -b/2 + eff2, b/2 - eff2
+                z_min, z_max = -h/2 + eff3, h/2 - eff3
                 # OpenSees assigns 2dir along width and 3dir along depth. Keep
                 # the native generator's existing face-count interpretation.
                 n_width, n_depth = ((reinf.num_bars_2dir, reinf.num_bars_3dir)
                                     if opensees else
                                     (reinf.num_bars_3dir, reinf.num_bars_2dir))
-                if n_width >= 2 and n_depth >= 2 and b > 2*eff_cover and h > 2*eff_cover:
+                if opensees and uses_longitudinal_bar_gaps(reinf):
+                    try:
+                        along2, along3 = opensees_rectangular_bar_stations(b, h, reinf, tie_dia, long_dia)
+                        for y in along2:
+                            rebars += [(y, along3[-1], long_dia), (y, along3[0], long_dia)]
+                        for z in along3[1:-1]:
+                            rebars += [(along2[0], z, long_dia), (along2[-1], z, long_dia)]
+                    except ValueError as error:
+                        bar_note = f"Invalid longitudinal bar spacing: {error}"
+                elif n_width >= 2 and n_depth >= 2 and y_min < y_max and z_min < z_max:
                                                  
                     for i in range(n_width):
                         y = y_min + i * (y_max - y_min) / (n_width - 1)
@@ -913,6 +967,8 @@ class AddSectionDialog(QDialog):
                     shape, reinf,
                     {bar["id"]: bar["diameter"] for bar in getattr(self.model, "rebar_sizes", [])},
                     opensees=str(getattr(self.model, "analysis_engine", "native")).lower() == "opensees",
+                    confinement_model=getattr(getattr(self.model.materials.get(self.mat_combo.currentText()),
+                                                      "nonlinear", None), "os_confinement_model", "Mander"),
                 )
 
         p["rebars"] = rebars
@@ -920,14 +976,17 @@ class AddSectionDialog(QDialog):
 
         has_reinforcement = bool(rebars or tie_geometry["paths"] or tie_geometry["segments"])
         self.preview_reinforcement_legend.setVisible(has_reinforcement)
-        drawing_note = tie_geometry["note"]
+        drawing_note = bar_note or tie_geometry["note"]
         self.preview_tie_details.setText(drawing_note)
         self.preview_tie_details.setVisible(bool(drawing_note))
-        actionable = any(word in drawing_note.lower() for word in ("undefined", "invalid", "incomplete", "requires", "needs", "nonnegative"))
+        actionable = (tie_geometry.get("stale") or
+                      any(word in drawing_note.lower() for word in ("undefined", "invalid", "incomplete", "requires", "needs", "nonnegative")))
         if actionable:
             preview_note = drawing_note
         elif "nearest-integer" in drawing_note:
             preview_note = "Schematic ties; fractional leg counts."
+        elif tie_geometry.get("ignored_paths"):
+            preview_note = "Mander: stored hoop coordinates ignored."
         elif tie_geometry["segments"]:
             preview_note = "Schematic cross-ties."
         elif tie_geometry.get("custom"):
@@ -941,7 +1000,7 @@ class AddSectionDialog(QDialog):
         )
         self.preview_tie_note.setVisible(bool(preview_note))
         self.preview_widget.setToolTip(
-            "Green lines show transverse reinforcement centerlines. " + tie_geometry["note"]
+            "Dashed lines show transverse reinforcement centerlines. " + tie_geometry["note"]
             if has_reinforcement else ""
         )
 
@@ -1238,60 +1297,251 @@ class AddSectionDialog(QDialog):
 
         self.pending_reinforcement = getattr(self.section_data, "reinforcement", None)
 
+SHAPE_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
+def _section_type_label(sec):
+    for cls, label in ((RectangularSection, "Rectangular"),
+                       (ISection, "I / Wide Flange"),
+                       (CircularSection, "Circular"),
+                       (OctagonalSection, "Regular Octagonal"),
+                       (PipeSection, "Pipe"),
+                       (TubeSection, "Tube"),
+                       (TrapezoidalSection, "Trapezoidal"),
+                       (ArbitrarySection, "Section Designer"),
+                       (GeneralSection, "General")):
+        if isinstance(sec, cls):
+            return label
+    return type(sec).__name__
+
+
+def section_outline(sec):
+    """Display-only outline of a section as a QPainterPath, or None when it has no geometry.
+
+    Drawn the same way as SectionPreviewWidget (width horizontal, depth vertical),
+    then normalised so the longest side is 1.0 and the centre of its bounding box
+    is the origin. The delegate only has to scale it into the cell.
+    """
+    try:
+        path = QPainterPath()
+        path.setFillRule(Qt.FillRule.OddEvenFill)
+
+        def poly(points):
+            path.addPolygon(QPolygonF([QPointF(x, y) for x, y in points]))
+            path.closeSubpath()
+
+        if isinstance(sec, RectangularSection):
+            path.addRect(QRectF(-sec.b / 2, -sec.h / 2, sec.b, sec.h))
+        elif isinstance(sec, ISection):
+            H, wt, wb = sec.h, sec.w_top, sec.w_bot
+            tt, tb, tw = sec.t_top, sec.t_bot, sec.t_web
+            poly([(-wt / 2, -H / 2), (wt / 2, -H / 2), (wt / 2, -H / 2 + tt),
+                  (tw / 2, -H / 2 + tt), (tw / 2, H / 2 - tb), (wb / 2, H / 2 - tb),
+                  (wb / 2, H / 2), (-wb / 2, H / 2), (-wb / 2, H / 2 - tb),
+                  (-tw / 2, H / 2 - tb), (-tw / 2, -H / 2 + tt), (-wt / 2, -H / 2 + tt)])
+        elif isinstance(sec, CircularSection):
+            path.addEllipse(QPointF(0, 0), sec.d / 2, sec.d / 2)
+        elif isinstance(sec, OctagonalSection):
+            from core.octagonal_geometry import octagon_vertices
+            poly([(y, -z) for y, z in octagon_vertices(sec.d)])
+        elif isinstance(sec, PipeSection):
+            path.addEllipse(QPointF(0, 0), sec.d / 2, sec.d / 2)
+            if sec.d > 2 * sec.t:
+                r = sec.d / 2 - sec.t
+                path.addEllipse(QPointF(0, 0), r, r)
+        elif isinstance(sec, TubeSection):
+            path.addRect(QRectF(-sec.b / 2, -sec.d / 2, sec.b, sec.d))
+            if sec.d > 2 * sec.tf and sec.b > 2 * sec.tw:
+                bi, di = sec.b - 2 * sec.tw, sec.d - 2 * sec.tf
+                path.addRect(QRectF(-bi / 2, -di / 2, bi, di))
+        elif isinstance(sec, TrapezoidalSection):
+            poly([(-sec.w_top / 2, -sec.d / 2), (sec.w_top / 2, -sec.d / 2),
+                  (sec.w_bot / 2, sec.d / 2), (-sec.w_bot / 2, sec.d / 2)])
+        elif isinstance(sec, ArbitrarySection):
+            verts = sec.get_shape_coords()
+            if not verts:
+                return None
+            poly([(v[0], -v[1]) for v in verts])
+        else:
+            return None
+
+        box = path.boundingRect()
+        span = max(box.width(), box.height())
+        if not span > 0:
+            return None
+        tf = QTransform()
+        tf.scale(1.0 / span, 1.0 / span)
+        tf.translate(-box.center().x(), -box.center().y())
+        return tf.map(path)
+    except Exception:
+        return None
+
+
+class SectionShapeDelegate(QStyledItemDelegate):
+    """Paint the cached outline; a table row never owns a preview widget."""
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        data = index.data(SHAPE_ROLE)
+        if not data:
+            return
+        path, rgb = data
+        rect = option.rect.adjusted(10, 8, -10, -8)
+        pal = section_map_palette()
+        painter.save()
+        painter.setClipRect(option.rect.adjusted(2, 2, -2, -2))
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if path is None:
+            painter.setPen(QPen(QColor(COLORS["text_secondary"]), 1, Qt.PenStyle.DashLine))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(rect.adjusted(0, 2, 0, -2), 3, 3)
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "Properties only")
+        else:
+            side = min(rect.width(), rect.height())
+            painter.translate(rect.center().x(), rect.center().y())
+            painter.scale(side, side)
+            fill = QColor(*rgb, 190)
+            pen = QPen(QColor(pal["outline"]), 1.4)
+            pen.setCosmetic(True)
+            painter.setPen(pen)
+            painter.setBrush(QBrush(fill))
+            painter.drawPath(path)
+        painter.restore()
+
+
 class SectionManagerDialog(QDialog):
+    """Frame section library. Add/modify/delete apply to the model immediately."""
+
     def __init__(self, model, parent=None):
         super().__init__(parent)
         apply_dialog_style(self)
         self.setWindowTitle("Frame Sections")
-        self.resize(350, 400)
+        self.resize(760, 520)
+        self.setMinimumSize(560, 360)
         self.model = model
-        
+
         layout = QVBoxLayout(self)
-        self.list_widget = QListWidget()
-        layout.addWidget(self.list_widget)
-        
-        btn_layout = QHBoxLayout()
-        v_btns = QVBoxLayout()
-        
-        self.btn_add = QPushButton("Add New Property...")
+        actions = QHBoxLayout()
+        self.btn_add = QPushButton("Add New...")
         self.btn_add.clicked.connect(self.add_section)
-        
-        self.btn_copy = QPushButton("Add Copy of Property...")
+        self.btn_copy = QPushButton("Add Copy...")
         self.btn_copy.clicked.connect(self.copy_section)
-        
-        self.btn_mod = QPushButton("Modify/Show Property...")
+        self.btn_mod = QPushButton("Modify/Show...")
         self.btn_mod.clicked.connect(self.modify_section)
-        
-        self.btn_del = QPushButton("Delete Property")
+        self.btn_del = QPushButton("Delete")
+        self.btn_del.setObjectName("danger")
         self.btn_del.clicked.connect(self.delete_section)
-        
-        v_btns.addWidget(self.btn_add)
-        v_btns.addWidget(self.btn_copy)
-        v_btns.addWidget(self.btn_mod)
-        v_btns.addWidget(self.btn_del)
-        v_btns.addStretch()
-        
-        layout.addLayout(btn_layout)
-        layout.addLayout(v_btns)
-        
+        for b in (self.btn_add, self.btn_copy, self.btn_mod, self.btn_del):
+            actions.addWidget(b)
+        actions.addStretch()
+        layout.addLayout(actions)
+
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Section", "Shape", "Type", "Material"])
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(62)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        self.table.setColumnWidth(0, 230)
+        self.table.setColumnWidth(1, 130)
+        self.shape_delegate = SectionShapeDelegate(self.table)
+        self.table.setItemDelegateForColumn(1, self.shape_delegate)
+        self.table.itemSelectionChanged.connect(self._update_actions)
+        self.table.itemDoubleClicked.connect(lambda _item: self.modify_section())
+        layout.addWidget(self.table, 1)
+
+        self.lbl_empty = QLabel("No frame sections. Add a new property to define one.")
+        self.lbl_empty.setWordWrap(True)
+        layout.addWidget(self.lbl_empty)
+
+        footer = QHBoxLayout()
+        self.lbl_status = QLabel()
+        footer.addWidget(self.lbl_status)
+        footer.addStretch()
         btn_ok = QPushButton("OK")
+        btn_ok.setObjectName("primary")
         btn_ok.clicked.connect(self.accept)
-        layout.addWidget(btn_ok)
-        
+        footer.addWidget(btn_ok)
+        layout.addLayout(footer)
+
         self.refresh_list()
+        on_theme_changed(self._on_theme_changed)
+
+    def _on_theme_changed(self, _name):
+        apply_dialog_style(self)
+        self.table.viewport().update()
+
+    def done(self, result):
+        off_theme_changed(self._on_theme_changed)
+        super().done(result)
+
+    def selected_name(self):
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            return None
+        return self.table.item(rows[0].row(), 0).data(Qt.ItemDataRole.UserRole)
+
+    def _update_actions(self):
+        has = self.selected_name() is not None
+        self.btn_copy.setEnabled(has)
+        self.btn_mod.setEnabled(has)
+        self.btn_del.setEnabled(has)
+        count = len(self.model.sections)
+        self.lbl_status.setText(f"{count} section{'s' if count != 1 else ''}"
+                                + (" \u00b7 1 selected" if has else ""))
+
+    def refresh_list(self):
+        keep_name = self.selected_name()
+        keep_row = self.table.currentRow()
+        self.table.blockSignals(True)
+        self.table.setRowCount(0)
+        for name, sec in self.model.sections.items():
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+            item = QTableWidgetItem(name)
+            item.setData(Qt.ItemDataRole.UserRole, name)
+            item.setToolTip(name)
+            self.table.setItem(row, 0, item)
+
+            color = getattr(sec, "color", None) or (0.5, 0.5, 0.5)
+            rgb = tuple(int(c * 255) for c in color[:3])
+            shape = QTableWidgetItem("")
+            shape.setData(SHAPE_ROLE, (section_outline(sec), rgb))
+            self.table.setItem(row, 1, shape)
+
+            self.table.setItem(row, 2, QTableWidgetItem(_section_type_label(sec)))
+            material = getattr(getattr(sec, "material", None), "name", "\u2014")
+            self.table.setItem(row, 3, QTableWidgetItem(material))
+
+        names = list(self.model.sections)
+        if keep_name in names:
+            self.table.selectRow(names.index(keep_name))
+        elif 0 <= keep_row < self.table.rowCount():
+            self.table.selectRow(keep_row)
+        elif self.table.rowCount():
+            self.table.selectRow(0)
+        self.table.blockSignals(False)
+        self.lbl_empty.setVisible(not names)
+        self._update_actions()
 
     def copy_section(self):
         """Duplicates the selected section and opens the editor."""
-        item = self.list_widget.currentItem()
-        if not item: return
-        original_name = item.text()
-        
+        original_name = self.selected_name()
+        if not original_name: return
         original_sec = self.model.sections.get(original_name)
         if not original_sec: return
-        
+
         import copy
         new_sec = copy.deepcopy(original_sec)
-        
+
         base_name = original_name + "_Copy"
         idx = 1
         test_name = base_name
@@ -1299,23 +1549,15 @@ class SectionManagerDialog(QDialog):
             test_name = f"{base_name}{idx}"
             idx += 1
         new_sec.name = test_name
-        
+
         if AddSectionDialog(self.model, parent=self, section_data=new_sec).exec():
             self.refresh_list()
-
-    def refresh_list(self):
-        current_row = self.list_widget.currentRow()
-        self.list_widget.clear()
-        for name in self.model.sections:
-            self.list_widget.addItem(name)
-        if current_row >= 0 and current_row < self.list_widget.count():
-            self.list_widget.setCurrentRow(current_row)
 
     def add_section(self):
         if not self.model.materials:
             QMessageBox.warning(self, "No Materials", "You must define a Material before defining a Section.")
             return
-            
+
         dlg = AddFrameSectionPropertyDialog(main_manager=self, parent=self)
         dlg.exec()
 
@@ -1399,9 +1641,8 @@ class SectionManagerDialog(QDialog):
             QMessageBox.critical(self, "Import Error", f"Failed to read file:\n{str(e)}")
             
     def modify_section(self):
-        item = self.list_widget.currentItem()
-        if not item: return
-        name = item.text()
+        name = self.selected_name()
+        if not name: return
         sec = self.model.sections.get(name)
         if not sec: return
 
@@ -1418,9 +1659,8 @@ class SectionManagerDialog(QDialog):
             self.refresh_list()
 
     def delete_section(self):
-        item = self.list_widget.currentItem()
-        if not item: return
-        name = item.text()
+        name = self.selected_name()
+        if not name: return
 
         in_use, msg = check_section_in_use(self.model, name)
         if in_use:

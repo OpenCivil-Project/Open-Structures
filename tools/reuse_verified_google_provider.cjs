@@ -60,10 +60,10 @@ function saveBackup(file, data) {
 
 async function connect() {
   const candidates=[
-    path.join(process.env.LOCALAPPDATA || '', 'Packages','OpenAI.Codex_2p2nqsd0c76g0','LocalCache','Roaming','npm','node_modules','firebase-tools','lib'),
-    path.join(process.env.APPDATA || '', 'npm','node_modules','firebase-tools','lib'),
+    process.env.OPENCIVIL_FIREBASE_LIB,
+    path.join(__dirname,'..','scratch','npm','node_modules','firebase-tools','lib'),
   ];
-  const cli=candidates.find(candidate=>fs.existsSync(path.join(candidate,'auth.js')));
+  const cli=candidates.find(candidate=>candidate && fs.existsSync(path.join(candidate,'auth.js')));
   if (!cli) fail('Firebase CLI could not be found.');
   const auth=require(path.join(cli,'auth.js'));
   const account=auth.getGlobalDefaultAccount();

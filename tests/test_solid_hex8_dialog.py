@@ -9,6 +9,7 @@ import json
 import os
 import sys
 import tempfile
+from tests.scratch_paths import workspace_scratch
 import unittest
 from unittest.mock import patch
 root = Path(__file__).resolve().parents[1]
@@ -84,7 +85,7 @@ class Hex8DialogTests(unittest.TestCase):
         self.assertEqual(restored.settings(SolidRunSettings),panel.settings(SolidRunSettings))
 
     def worker(self,mode):
-        directory=tempfile.TemporaryDirectory(dir=root)
+        directory=tempfile.TemporaryDirectory(dir=workspace_scratch())
         self.addCleanup(directory.cleanup)
         source=Path(directory.name) / 'editable.mf'
         data=frame_model()
@@ -119,7 +120,7 @@ class Hex8DialogTests(unittest.TestCase):
         self.assertTrue(all(len(record['integration_points'])==8 for record in restored['stress_results']))
 
     def dialog(self):
-        directory=tempfile.TemporaryDirectory(dir=root)
+        directory=tempfile.TemporaryDirectory(dir=workspace_scratch())
         self.addCleanup(directory.cleanup)
         folder=Path(directory.name)
         with contextlib.redirect_stdout(io.StringIO()):

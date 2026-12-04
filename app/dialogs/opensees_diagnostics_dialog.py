@@ -61,6 +61,8 @@ class OpenSeesDiagnosticsDialog(QDialog):
         self.drift = info.get("opensees_drift_history")
         self.events = info.get("opensees_damage_events") or []
         self.monitor_warnings = [w for w in (info.get("warnings") or []) if str(w).startswith("[monitor]")]
+        self.outcome = info.get("analysis_outcome","unchecked")
+        self.details = {k:info.get(k) for k in ("analysis_outcome","opensees_equilibrium","opensees_integration","opensees_bond_interfaces","warnings","engine_warnings","failed_steps")}
         self.failed = info.get("failed_steps") or []
         self.relaxed = info.get("relaxed_steps") or []
         self.ref_u = None if ref_u_mm is None else np.asarray(ref_u_mm, float)
@@ -84,6 +86,7 @@ class OpenSeesDiagnosticsDialog(QDialog):
         self.tabs.addTab(self._tab_drift(), "Drift decomposition")
         self.tabs.addTab(self._tab_events(), "Damage events")
         self.tabs.addTab(self._tab_fit(), "Fit vs test")
+        detail=QPlainTextEdit(json.dumps(self.details,indent=2)); detail.setReadOnly(True); self.tabs.addTab(detail,"Model and balance checks")
         if current > 0:
             self.tabs.setCurrentIndex(current)
 
@@ -96,11 +99,15 @@ class OpenSeesDiagnosticsDialog(QDialog):
         super().done(r)
 
     def _status_text(self):
-        bits = [f"{len(self.u)} accepted steps."]
+        bits = [f"{self.outcome}. {len(self.u)} accepted displacement steps."]
         if self.failed:
             f = self.failed[0]
-            bits.append(f"STOPPED EARLY in case '{f.get('case')}' at commanded u = "
-                        f"{1e3 * float(f.get('commanded_disp', 0.0)):.3f} mm (status {f.get('status')}).")
+            location = str(f.get("case") or "unknown case")
+            if "member" in f: location += f", member {f['member']}"
+            if "element" in f: location += f", element {f['element']}"
+            if "component" in f: location += f", {f['component']}"
+            if f.get("commanded_disp") is not None: location += f", target {1e3*float(f['commanded_disp']):.3f} mm"
+            bits.append(f"Stopped in {location}: {f.get('reason') or f.get('outcome') or f.get('status')}.")
         if self.relaxed:
             bits.append(f"{len(self.relaxed)} step(s) converged only at a relaxed tolerance (approximate); "
                         f"first at u = {1e3 * float(self.relaxed[0]['cmd']):.3f} mm.")
@@ -205,9 +212,12 @@ class OpenSeesDiagnosticsDialog(QDialog):
     def _tab_fit(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        if self.ref_u is None or len(self.u) < 3:
+        if self.ref_u is None:
             lay.addWidget(QLabel("No reference curve supplied."))
             return w
+        balance = (self.details.get("opensees_equilibrium") or {}).get("status")
+        if self.outcome != "complete" or self.failed or balance != "balanced" or len(self.u) < 3:
+            lay.addWidget(QLabel("Comparison requires a complete, balanced displacement history.")); return w
         res = compare(self.u, self.V, self.ref_u, self.ref_V)
         fig, canvas = self._fig()
         ax1, ax2 = fig.subplots(1, 2)

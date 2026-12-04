@@ -142,7 +142,11 @@ class OpenSeesHingeRecorder:
                     self._discovery_failures.append((f"{eid}:{tag}",
                         "A nonlinear element's integration-section locations were not available."))
                     continue
-                integration = "HingeRadau" if getattr(conv, "_nl_hinge", "lobatto") == "radau" else "Lobatto"
+                # Legacy observation-only converters can expose native section locations without a rule receipt.
+                receipts = getattr(getattr(conv, "_nl_builder", None), "integration_receipts", {})
+                receipt = receipts.get(tag) or {}
+                integration = receipt.get("emitted_rule", "not recorded")
+                lengths = receipt.get("hinge_lengths_m", (0., 0.))
                 for index, (point, weight) in enumerate(zip(points, weights), 1):
                     key = f"{eid}:{tag}:{index}"
                     meta = {
@@ -162,7 +166,8 @@ class OpenSeesHingeRecorder:
                     if snapshot is not None:
                         meta["reinforcement_geometry"] = snapshot
                                                                          
-                    if integration == "HingeRadau" and index in (1, len(points)) and weight > 0:
+                    if ((index == 1 and lengths[0] > 0) or
+                        (index == len(points) and lengths[1] > 0)):
                         meta["hinge_length_m"] = weight
                     self.sections[key] = meta
                     self._targets.append((key, tag, index))

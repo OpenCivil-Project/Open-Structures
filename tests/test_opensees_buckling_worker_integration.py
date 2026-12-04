@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import tempfile
+from tests.scratch_paths import workspace_scratch
 import unittest
 
 from test_opensees_buckling import ROOT, column_model, euler_factor
@@ -18,7 +19,7 @@ class OpenSeesBucklingWorkerIntegrationTests(unittest.TestCase):
         if batch:
             data["load_cases"].insert(0, {"name": "Reference", "type": "Linear Static",
                                           "loads": [["Compression", 1.0]]})
-        with tempfile.TemporaryDirectory(prefix="buckling-worker-", dir=ROOT) as folder:
+        with tempfile.TemporaryDirectory(prefix="buckling-worker-", dir=workspace_scratch()) as folder:
             source = Path(folder) / "column.mf"
             source.write_text(json.dumps(data), encoding="utf-8")
             snapshot = source.read_bytes()

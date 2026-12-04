@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import QApplication
 from app.ui.theme import apply_dialog_style      
 from core.units import unit_registry        
 import copy
+import math
 from PyQt6.QtWidgets import QFormLayout
 
 def _scroll_layouts(dialog):
@@ -234,10 +235,31 @@ class NonlinearParametersDialog(QDialog):
         self.in_os_relax = QLineEdit(f"{float(blk.get('relax_ceiling', 1e-5)):.3E}")
         form_os.addRow(self.chk_os_relax)
         form_os.addRow("Largest Relaxed Tolerance", self.in_os_relax)
+        self.chk_recovery = QCheckBox("Retry with fixed equilibrium recovery ladder")
+        self.chk_recovery.setToolTip("Replay the full case and preload until equilibrium passes: Newton / displacement, "
+                                     "then Newton, ModifiedNewton, KrylovNewton / force (1.0), and Newton / force "
+                                     "with a 0.06 mm maximum displacement increment. No tolerance relaxation.")
+        from core.opensees_port.os_rung_worker import MAX_RUNG_SECONDS, rung_seconds
+        self.rung_timeout = QSpinBox()
+        self.rung_timeout.setRange(1, MAX_RUNG_SECONDS)
+        self.rung_timeout.setValue(rung_seconds(blk))
+        self.rung_timeout.setSuffix(" s")
+        self.rung_timeout.setToolTip("Each rung gets this much wall time, including its preload. "
+                                    "If a rung times out, the case ends and no later rung is tried.")
+        def sync_recovery(on):
+            for control in (self.chk_os_relax, self.in_os_relax, self.cmb_os_test, self.cmb_os_algo):
+                control.setEnabled(not on)
+            self.rung_timeout.setEnabled(on)
+        self.chk_recovery.toggled.connect(sync_recovery)
+        self.chk_recovery.setChecked(blk.get("equilibrium_recovery", False))
+        sync_recovery(self.chk_recovery.isChecked())
+        form_os.addRow(self.chk_recovery)
+        form_os.addRow("Time limit per recovery rung", self.rung_timeout)
 
         grp_el = QGroupBox("OpenSees Element Settings")
         form_el = QFormLayout(grp_el)
-        self.in_os_nip = QSpinBox(); self.in_os_nip.setRange(2, 20); self.in_os_nip.setValue(int(blk["n_int_pts"]))
+        self.in_os_nip = QSpinBox(); self.in_os_nip.setRange(2, 10); self.in_os_nip.setValue(int(blk["n_int_pts"]))
+        self._lobatto_points = self.in_os_nip.value()
         self.in_os_fsr = QSpinBox(); self.in_os_fsr.setRange(1, 999); self.in_os_fsr.setValue(int(blk["fiber_size_ratio"]))
         form_el.addRow("Integration Points per Element", self.in_os_nip)
         form_el.addRow("Fiber Size Ratio", self.in_os_fsr)
@@ -266,32 +288,54 @@ class NonlinearParametersDialog(QDialog):
         self.cmb_os_strip_depth.currentIndexChanged.connect(self._sync_opensees_mesh_controls)
         self._sync_opensees_mesh_controls()
 
-        self.cmb_os_integ = QComboBox(); self.cmb_os_integ.addItems(["Lobatto", "HingeRadau"])
-        self.cmb_os_integ.setCurrentText(str(blk.get("integration", "Lobatto")))
+        from core.opensees_port.os_integration import RULES, canonical
+        self.cmb_os_integ = QComboBox(); self.cmb_os_integ.addItems(RULES)
+        saved_rule = blk.get("integration", "Lobatto")
+        try:
+            self.cmb_os_integ.setCurrentText(canonical(saved_rule))
+        except ValueError:
+            self.cmb_os_integ.setPlaceholderText(f"Unsupported: {saved_rule}")
+            self.cmb_os_integ.setCurrentIndex(-1)
         self.in_os_lp = QLineEdit(f"{unit_registry.to_display_length(float(blk.get('hinge_length', 0.0) or 0.0)):.6g}")
-        self.chk_os_slip = QCheckBox("Include base-slip spring (strain penetration)")
-        self.chk_os_slip.setChecked(bool(blk.get("bar_slip", False)))
-        self.chk_os_safety = QCheckBox("Stop if vertical reaction drifts from the applied load (0.1%)")
-        self.chk_os_safety.setChecked(bool(blk.get("safety_check", True)))
-        form_el.addRow("Beam Integration", self.cmb_os_integ)
+        self._original_lp = (self.in_os_lp.text(),float(blk.get("hinge_length") or 0.))
+        self.os_end = QComboBox(); self.os_end.addItems(["Supported","I","J"]); self.os_end.setCurrentText(blk.get("hinge_end","Supported"))
+        self.os_interior=QSpinBox(); self.os_interior.setRange(1,8); self.os_interior.setValue(blk.get("hinge_interior_points",2))
+        from app.dialogs.opensees_member_ends import CantileverEndHints, MemberEndsDialog, enable_form_field
+        self.os_end_hint=QLabel(); self.os_end_hint.setWordWrap(True)
+        end_hints=CantileverEndHints(self.model)
+        self.member_options=copy.deepcopy(blk.get("member_options") or {})
+        self._slip_material = {k: blk[k] for k in ("slip_concrete","slip_R","slip_b","slip_sy_mult","slip_su_mult")}
+        self._unassigned_slip = bool(blk.get("bar_slip"))
+        self.override_count = QLabel()
+        def refresh_override_count():
+            count = sum(bool(options) for options in self.member_options.values())
+            self.override_count.setText(f"{count} member override{'s' if count != 1 else ''}")
+        refresh_override_count()
+        self.btn_member_ends=QPushButton("Edit member assignments...")
+        self.btn_member_ends.setToolTip("Override the case integration for a frame or assign bar slip at a footing or joint.")
+        def member_ends():
+            dlg=MemberEndsDialog(self.model.elements,self.member_options,self,case_rule=self.cmb_os_integ.currentText(),
+                                 case_end=self.os_end.currentText(),case_interior=self.os_interior.value(),end_hints=end_hints,
+                                 case_length=self.in_os_lp.text(), material=self._slip_material,unassigned_request=self._unassigned_slip)
+            if dlg.exec():
+                self.member_options=dlg.options
+                refresh_override_count()
+                self._slip_material=dlg.material
+                self._unassigned_slip=False
+        self.btn_member_ends.clicked.connect(member_ends)
+        form_el.addRow("Case default", self.cmb_os_integ)
+        form_el.addRow("Member assignments", self.override_count)
         form_el.addRow(f"Hinge Length Lp ({unit_registry.length_unit_name}, 0 = auto)", self.in_os_lp)
-        form_el.addRow(self.chk_os_slip)
-        form_el.addRow(self.chk_os_safety)
-
-        self.cmb_os_slipc = QComboBox(); self.cmb_os_slipc.addItems(["Stiff no-tension (E = Ec/Lsp)", "Full nonlinear (member concrete)",
-                                    "Scaled nonlinear (member concrete, strains x Lsp)"])
-        self.cmb_os_slipc.setCurrentIndex({"stiff": 0, "full": 1, "scaled": 2}.get(str(blk.get("slip_concrete", "stiff")), 0))
-        form_el.addRow("Slip-Section Concrete", self.cmb_os_slipc)
-        self._slip_fields = {}
-        for _k, _lbl, _tip in (("slip_R", "Slip Pinching Factor R", "Bond_SP01 pinching, 1 = none. Zhao & Sritharan (2007): 0.5."),
-                               ("slip_b", "Slip Hardening Ratio b", "Bond_SP01 post-yield stiffness ratio. Zhao & Sritharan (2007): 0.3."),
-                               ("slip_sy_mult", "Slip Yield-Slip Scale", "Multiplies the Zhao & Sritharan yield slip. 1.0 = literature."),
-                               ("slip_su_mult", "Slip Ultimate/Yield Ratio", "Ultimate slip = ratio x yield slip. Zhao & Sritharan (2007): 35.")):
-            _e = QLineEdit(f"{float(blk.get(_k)):.6g}"); _e.setToolTip(_tip); self._slip_fields[_k] = _e; form_el.addRow(_lbl, _e)
+        self.rule_note=QLabel(); self.rule_note.setWordWrap(True)
+        form_el.addRow(self.rule_note)
+        form_el.addRow("Cantilever hinge end",self.os_end)
+        form_el.addRow(self.os_end_hint)
+        form_el.addRow("Cantilever interior stations",self.os_interior)
+        form_el.addRow(self.btn_member_ends)
 
         ss = blk.get("shear_spring")
         sd = dict(SHEAR_SPRING_UI_DEFAULTS); sd.update(ss or {})
-        self.chk_os_shear = QCheckBox("Include series shear/slip spring at supported column ends")
+        self.chk_os_shear = QCheckBox("Include lateral shear spring at supported column ends")
         self.chk_os_shear.setChecked(bool(ss))
         self._force_factor = unit_registry.to_display_force(1.0) or 1.0                               
         self.in_ss_N = QLineEdit(f"{sd['N'] * self._force_factor:.6g}")
@@ -301,7 +345,7 @@ class NonlinearParametersDialog(QDialog):
                     ("pinchY", "Pinch Factor Y (force)"), ("damage1", "Damage 1 (ductility)"),
                     ("damage2", "Damage 2 (energy)"), ("beta", "Unloading Stiffness Beta"),
                     ("e3_mult", "Post-Yield Point (x yield deformation)")]
-        grp_ss = QGroupBox("Series Shear / Slip Spring (pinching)")
+        grp_ss = QGroupBox("Series Shear Spring (pinching)")
         form_ss = QFormLayout(grp_ss)
         form_ss.addRow(self.chk_os_shear)
         self.cmb_ss_stiff = QComboBox(); self.cmb_ss_stiff.addItems(["Cracked (truss analogy)", "Uncracked (G*As/L)"])
@@ -320,20 +364,35 @@ class NonlinearParametersDialog(QDialog):
         self.chk_os_shear.toggled.connect(_sync_shear)
         _sync_shear()
         for _w, _t in (
-            (self.cmb_os_slipc, "Concrete used inside the bar-slip section. The slip section is a unit-gauge zero-length element, so the "
-                                "member's Concrete04 sees strain = rotation x y and crushes at ~0.7% drift. 'Stiff' is elastic, no tension, "
-                                "E = Ec/Lsp with Lsp = 0.022*fy*db. 'Scaled' keeps the member's nonlinear concrete but expresses it per unit gauge "
-                                "(strains x Lsp, E / Lsp), so it crushes at the real strains."),
             (self.chk_os_shear, "Pinched lateral spring in series with the fiber member (shear deformation + residual slip). Initial "
                                 "stiffness G*As/L and yield force Vc+Vs (ACI 318) come from the section; shape constants are the fields below."),
             (self.in_ss_N, "Axial compression used in the ACI Vc term. 0 = ignored (the converter warns)."),
         ):
             _w.setToolTip(_t)
 
+        def _remember_lobatto(value):
+            if self.cmb_os_integ.currentText() == "Lobatto":
+                self._lobatto_points = value
+        self.in_os_nip.valueChanged.connect(_remember_lobatto)
         def _sync_integ(_=None):
-            self.in_os_lp.setEnabled(self.cmb_os_integ.currentText() == "HingeRadau")
-            self.in_os_nip.setEnabled(self.cmb_os_integ.currentText() == "Lobatto")
+            rule = self.cmb_os_integ.currentText()
+            cantilever = rule == "CantileverRadau"
+            self.in_os_nip.setValue(self._lobatto_points if rule == "Lobatto" else
+                                    2 + self.os_interior.value() if cantilever else 6)
+            enable_form_field(form_el, self.in_os_lp, rule != "Lobatto")
+            enable_form_field(form_el, self.in_os_nip, rule == "Lobatto")
+            enable_form_field(form_el, self.os_end, cantilever)
+            enable_form_field(form_el, self.os_interior, cantilever)
+            self.os_end_hint.setVisible(cantilever)
+            self.os_end_hint.setText("Supported follows the fixed end of each eligible member. Member overrides take precedence.")
+            self.rule_note.setText({
+                "Lobatto": "Distributed stations along the member. No hinge length is used.",
+                "HingeRadau": "Six fixed stations. Each end pair covers 4 Lp. Overlapping end regions may emit negative interior weights. The result records a warning; all stations must be on the member.",
+                "CantileverRadau": "The supported-end pair covers 4 Lp. Gauss stations integrate the remaining span. In a mixed model, assign this rule only to the cantilever.",
+            }.get(rule, "Select a supported integration rule."))
         self.cmb_os_integ.currentTextChanged.connect(_sync_integ)
+        self.os_end.currentTextChanged.connect(_sync_integ)
+        self.os_interior.valueChanged.connect(_sync_integ)
         _sync_integ()
 
         for _w, _t in (
@@ -341,20 +400,22 @@ class NonlinearParametersDialog(QDialog):
             (self.in_os_tol, "Tolerance passed to the convergence test."),
             (self.in_os_iter, "Maximum iterations per step."),
             (self.cmb_os_algo, "OpenSees solution algorithm."),
-            (self.in_os_nip, "Number of Lobatto integration points along each fiber element (forceBeamColumn)."),
-            (self.cmb_os_integ, "Lobatto: Gauss-Lobatto points over the whole element (plastic zone ~ end weight x L, very short). "
-                                "HingeRadau: a physical hinge length Lp at each end, elastic-like interior."),
-            (self.in_os_lp, "Plastic hinge length per end. 0 = automatic: Priestley k*L, plus 0.022*fy*db when the base-slip "
-                            "spring is off. HingeRadau only."),
-            (self.chk_os_slip, "Adds a Bond_SP01 zero-length section at column ends on supports (fixed-end rotation from bar slip). "
-                               "Softens the initial stiffness; use with HingeRadau."),
+            (self.in_os_nip, "Lobatto: choose the count. HingeRadau: six fixed. CantileverRadau: two supported-end "
+                             "stations plus the selected interior count on the root segment; other segments use Lobatto."),
+            (self.cmb_os_integ, "Lobatto distributes stations across the element. HingeRadau uses a Radau pair at each end. "
+                                "CantileverRadau uses one Radau pair at the support. Gauss stations fill the remaining span."),
+            (self.in_os_lp, "Effective hinge length at each active end. The two end-region stations have weights Lp and 3 Lp "
+                            "and together integrate 4 Lp. Enter 0 for the estimate; a separate slip spring omits the "
+                            "strain-penetration term at that end."),
+            (self.os_end, "Supported follows the fixed end of each cantilever, even if its nodes are reversed. "
+                          "Choose a single hinge only if the physical support condition is known."),
+            (self.os_interior, "Number of Gauss stations in the span remaining beyond 4 Lp. "
+                               "Changing this count does not move the two Radau stations at the supported end."),
             (self.chk_os_relax, "When a step still fails after halving the increment 4 times and trying other algorithms "
                                 "(ModifiedNewton -initial, KrylovNewton, NewtonLineSearch, Broyden), the tolerance is relaxed in "
                                 "steps of 100x up to the ceiling. Such steps are listed in the log and results as approximate. "
                                 "Off = stop at the first step that cannot converge."),
             (self.in_os_relax, "Ceiling for the relaxed tolerance (NormDispIncr / EnergyIncr). Other tests relax by at most 1e4x."),
-            (self.chk_os_safety, "Compares the vertical base reaction against its value at the start of the displacement-controlled "
-                                 "case and stops the run if they differ by more than 0.1%."),
             (self.in_os_fsr, "Fiber mesh density. The section's largest dimension divided by this number is the target fiber size."),
             (self.cmb_os_fiber_mesh, "Rectangular concrete sections only. Uniaxial strips retain the existing subdivisions along the bending depth "
                                     "and reduce transverse subdivisions to 1 when planar DOFs and member alignment permit it, or 2 in 3D. "
@@ -371,6 +432,7 @@ class NonlinearParametersDialog(QDialog):
         for g in native_groups:
             g.setEnabled(False)
             g.setToolTip("Native solver only - not used while the Analysis Engine is OpenSees.")
+
 
     def _sync_opensees_mesh_controls(self, *_):
         strips = self.cmb_os_fiber_mesh.currentData() == "uniaxial"
@@ -454,11 +516,11 @@ class NonlinearParametersDialog(QDialog):
             if plan is None:
                 lines.append(f"{sec['name']}: fiber conversion unavailable.")
                 continue
+            # A case preview groups identical section meshes; individual member IDs belong in the member inspector.
+            layouts = {}
             for element in assigned.get(sec["name"], [None]):
                 axes = None
-                heading = sec["name"]
                 if element is not None:
-                    heading = f"Frame {element['id']} / {sec['name']}"
                     ends = []
                     for field, offset in (("n1_id", "off_i"), ("n2_id", "off_j")):
                         node = nodes[element[field]]
@@ -467,17 +529,22 @@ class NonlinearParametersDialog(QDialog):
                     beta = float(element.get("beta", 0.)) - math.degrees(float(sec.get("properties", {}).get("theta_p", 0.)))
                     axes = element_local_axes(ends[0], ends[1], beta)
                 summary = builder.mesh_summary(plan, local_axes=axes)
-                lines.append(f"{heading}: {summary['concrete_count']} concrete fibers "
-                             f"({summary['default_concrete_count']} in default grid), {summary['fiber_count']} total.")
+                details = [f"{summary['concrete_count']} concrete fibers "
+                           f"({summary['default_concrete_count']} in default grid), {summary['fiber_count']} total."]
                 policy = summary["policy"]
                 if self.cmb_os_fiber_mesh.currentData() == "uniaxial":
-                    lines.append(f"  Bending depth: {policy['bending_depth']}; {policy['reason']}")
+                    details.append(f"  Bending depth: {policy['bending_depth']}; {policy['reason']}")
                 for patch in summary["patches"]:
                     if patch["kind"] == "rect":
-                        lines.append(f"  {patch['role']}: OpenSees ny x nz = {patch['ny']} x {patch['nz']}, "
+                        details.append(f"  {patch['role']}: OpenSees ny x nz = {patch['ny']} x {patch['nz']}, "
                                      f"bounds {tuple(patch['geom'])}")
                     else:
-                        lines.append(f"  {patch['role']}: circular patch retains its existing discretization.")
+                        details.append(f"  {patch['role']}: circular patch retains its existing discretization.")
+                key = tuple(details)
+                layouts[key] = layouts.get(key, 0) + int(element is not None)
+            for details, count in layouts.items():
+                lines.append(f"{sec['name']} ({count} member{'s' if count != 1 else ''}): {details[0]}")
+                lines.extend(details[1:])
                 lines.append("")
         return "\n".join(lines) if lines else "No reinforced concrete fiber sections are defined."
 
@@ -496,6 +563,16 @@ class NonlinearParametersDialog(QDialog):
         }, self)
         dialog.exec()
 
+    def accept(self):
+        if self.opensees and self.in_os_lp.isEnabled():
+            try:
+                lp = float(self.in_os_lp.text())
+                if not math.isfinite(lp) or lp < 0:raise ValueError
+            except ValueError:
+                QMessageBox.warning(self, "Hinge length", "Enter a positive hinge length or zero for the estimate.")
+                return
+        super().accept()
+
     def save_to_case(self):
         """Writes values back to the LoadCase object."""
         if self.opensees:
@@ -507,28 +584,30 @@ class NonlinearParametersDialog(QDialog):
             except ValueError: pass
             blk["max_iter"] = self.in_os_iter.value()
             blk["algorithm"] = self.cmb_os_algo.currentText()
-            blk["relax_on_fail"] = self.chk_os_relax.isChecked()
+            blk["equilibrium_recovery"] = self.chk_recovery.isChecked()
+            blk["recovery_rung_timeout_seconds"] = self.rung_timeout.value()
+            blk["relax_on_fail"] = self.chk_os_relax.isChecked() and not blk["equilibrium_recovery"]
             try:
                 _rc = float(self.in_os_relax.text())
                 if _rc > 0.0: blk["relax_ceiling"] = _rc
             except ValueError: pass
-            blk["n_int_pts"] = self.in_os_nip.value()
+            blk["n_int_pts"] = self._lobatto_points
             blk["fiber_size_ratio"] = self.in_os_fsr.value()
             blk["fiber_mesh_mode"] = self.cmb_os_fiber_mesh.currentData()
             blk["strip_bending_depth"] = self.cmb_os_strip_depth.currentData()
-            blk["integration"] = self.cmb_os_integ.currentText()
+            blk["integration"] = self.cmb_os_integ.currentText() or blk["integration"]
             try:
-                blk["hinge_length"] = max(0.0, unit_registry.from_display_length(float(self.in_os_lp.text())))
+                blk["hinge_length"] = (self._original_lp[1] if self.in_os_lp.text()==self._original_lp[0] else
+                                       unit_registry.from_display_length(float(self.in_os_lp.text())))
             except ValueError:
                 pass
-            blk["bar_slip"] = self.chk_os_slip.isChecked()
-            blk["safety_check"] = self.chk_os_safety.isChecked()
-            for _k, _e in self._slip_fields.items():
-                try:
-                    _v = float(_e.text())
-                    if _v > 0.0: blk[_k] = _v
-                except ValueError: pass
-            blk["slip_concrete"] = ("stiff", "full", "scaled")[self.cmb_os_slipc.currentIndex()]
+            if not self._unassigned_slip:
+                blk.pop("bar_slip", None)
+            blk["safety_check"] = True
+            blk["member_options"]=copy.deepcopy(self.member_options)
+            blk["hinge_end"]=self.os_end.currentText()
+            blk["hinge_interior_points"]=self.os_interior.value()
+            blk.update(self._slip_material)
             if self.chk_os_shear.isChecked():
                 try:
                     sp = {"k0": "auto", "Vy": "auto", "shear_stiffness": "cracked" if self.cmb_ss_stiff.currentIndex() == 0 else "uncracked",

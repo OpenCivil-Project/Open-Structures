@@ -250,7 +250,7 @@ class ModelAdapter:
         if key is None:
             return {"family": family, "keys": list(obj), "types": [cls.__name__ for cls in REGISTRY.families[family]]}
         fields = REGISTRY.readable_fields(obj) if hasattr(obj, "__dict__") else builtins.set()
-        writable = REGISTRY.writable_fields(family, obj) if fields else builtins.set()
+        writable = REGISTRY.writable_fields(family, obj, self.model) if fields else builtins.set()
         return {"path": path, "type": type(obj).__name__, "value": _plain(obj),
                 "fields": {name: {"type": type(getattr(obj, name)).__name__, "writable": name in writable}
                            for name in sorted(fields)}}
@@ -259,19 +259,19 @@ class ModelAdapter:
         family, key, root, _, tokens = self._resolve(model, path)
         if key is None or len(tokens) != 2:
             raise ValueError("update() requires a registered family object path")
-        if not REGISTRY.writable_fields(family, root):
+        if not REGISTRY.writable_fields(family, root, model):
             raise ValueError("This definition has no supported writable inputs")
         changed = []
         for field_path, value in changes.items():
             parts = _tokens(field_path)
             obj = root
             for part in parts[:-1]:
-                if (not isinstance(part, str) or part not in REGISTRY.writable_fields(family, obj)
+                if (not isinstance(part, str) or part not in REGISTRY.writable_fields(family, obj, model)
                         or not is_dataclass(getattr(obj, part, None))):
                     raise ValueError("Nested writes require declared input dataclasses; edit references at their canonical paths")
                 obj = getattr(obj, part)
             field = parts[-1]
-            if not isinstance(field, str) or field not in REGISTRY.writable_fields(family, obj):
+            if not isinstance(field, str) or field not in REGISTRY.writable_fields(family, obj, model):
                 raise ValueError(f"Field {field_path!r} is not a writable input")
             coerced = REGISTRY.coerce_value(obj, field, value, model, family)
             previous = getattr(obj, field)

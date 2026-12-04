@@ -6,6 +6,7 @@ import json
 import sys
 import subprocess
 import tempfile
+from tests.scratch_paths import workspace_scratch
 import unittest
 import numpy as np
 
@@ -23,7 +24,7 @@ from core.solver.solid_elements.linear_backends import solid_thread_limits
 
 class Hex8EngineTests(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory(dir=root)
+        folder = tempfile.TemporaryDirectory(dir=workspace_scratch())
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
         self.source = self.folder / 'editable.mf'
