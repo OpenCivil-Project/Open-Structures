@@ -253,7 +253,15 @@ class AnalysisProgressDialog(QDialog):
         self._append("-" * 60)
 
         if success:
-            if case_failures:
+            if case_failures and all(f.get("transient_history") for f in case_failures):
+                self._append("STATUS : INCOMPLETE — recorded Time History results are available.")
+                for failure in case_failures:
+                    self._append(failure["message"])
+                self.lbl_stage.setText("Partial history saved")
+                self._set_stage_color(_WARN_COLOR)
+                self.lbl_status.setText("Incomplete")
+                self._set_status_color(_WARN_COLOR)
+            elif case_failures:
                                                                        
                 self._append("STATUS : ANALYSIS COMPLETE WITH CASE FAILURES")
                 self._append(f"ERROR: {len(case_failures)} case(s) did not complete.")

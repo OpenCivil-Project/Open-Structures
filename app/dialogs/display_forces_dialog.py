@@ -154,6 +154,11 @@ class DisplayForcesDialog(QDialog):
         self.sb_step.setMaximum(1)          
         
         grid_multi.addWidget(self.rb_envelope, 0, 0)
+        self.th_envelope = QComboBox()
+        for label, key in (("Absolute maximum","abs"),("Maximum","max"),("Minimum","min")):
+            self.th_envelope.addItem(label,key)
+        grid_multi.addWidget(self.th_envelope,0,1)
+        self.th_envelope.hide()
         grid_multi.addWidget(self.rb_step, 1, 0)
         grid_multi.addWidget(self.sb_step, 1, 1)
         self.saved_state_label = QLabel()
@@ -414,6 +419,14 @@ class DisplayForcesDialog(QDialog):
         self._sync_step_slider()
 
     def _refresh_saved_state_details(self):
+        if getattr(self, "_opensees_th", False):
+            states = self._opensees_saved_states
+            self.sb_step.setEnabled(bool(states) and self.rb_step.isChecked())
+            self.th_envelope.setEnabled(self.rb_envelope.isChecked())
+            n = self.sb_step.value()-1
+            self.saved_state_label.setText(f"t = {states[n]['time_s']:.3f} s" if
+                self.rb_step.isChecked() and 0 <= n < len(states) else "Envelope over all accepted steps")
+            return
         if not getattr(self, '_opensees_nonlinear', False):
             return
         states = self._opensees_saved_states
@@ -435,6 +448,17 @@ class DisplayForcesDialog(QDialog):
         c_type = self._case_types.get(case_name, 'Linear Static')
         result_type = self._selected_case_results.get('info', {}).get('type', c_type)
         self._opensees_nonlinear = self.is_opensees and result_type == 'Nonlinear Static'
+        from core.opensees_port.os_th_results import is_opensees_th
+        self._opensees_th = is_opensees_th(self._selected_case_results.get("info"))
+        self.th_envelope.setVisible(self._opensees_th)
+        if self._opensees_th:
+            self.gb_multi.setTitle("Time History forces")
+            self.gb_multi.show(); self.saved_state_label.show()
+            self.rb_envelope.setText("Envelope"); self.rb_envelope.setChecked(True)
+            self.rb_step.setText("Saved state"); self.rb_step.setEnabled(bool(self._opensees_saved_states))
+            self.sb_step.setRange(1,max(1,len(self._opensees_saved_states)))
+            self._update_saved_state_details()
+            return
         self.saved_state_label.setVisible(self._opensees_nonlinear)
         if self._opensees_nonlinear:
             self.gb_multi.setTitle('Nonlinear Saved States')
@@ -506,6 +530,9 @@ class DisplayForcesDialog(QDialog):
                                                                             
             is_envelope = step_number is None
 
+        if getattr(self,"_opensees_th",False):
+            is_envelope=self.rb_envelope.isChecked()
+            step_number=self.th_envelope.currentData() if is_envelope else self.sb_step.value()
         return {
             'component': component,
             'scale_factor': scale_factor,
@@ -555,6 +582,8 @@ class DisplayForcesDialog(QDialog):
 
         if s.get("is_envelope"):
             self.rb_envelope.setChecked(True)
+            if getattr(self, "_opensees_th", False):
+                self.th_envelope.setCurrentIndex(max(0, self.th_envelope.findData(s.get("step_number"))))
         else:
             self.rb_step.setChecked(True)
             if s.get("step_number") is not None:

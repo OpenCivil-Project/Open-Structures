@@ -11,7 +11,11 @@ if getattr(sys, 'frozen', False):
 else:
     current_dir = os.path.dirname(os.path.abspath(__file__))
     root_dir = os.path.dirname(current_dir)
-if root_dir not in sys.path:
+if sys.flags.isolated and not getattr(sys, 'frozen', False):
+    sys.path.insert(0, root_dir)
+    from app import prefer_checkout_imports
+    prefer_checkout_imports(root_dir)
+elif root_dir not in sys.path:
     sys.path.append(root_dir)
 
 if "--run-opensees-rung" in sys.argv:
@@ -1576,7 +1580,8 @@ class MainWindow(QMainWindow):
             return
 
         saved_states = self.model.results.get("saved_states")
-        if saved_states:
+        from core.opensees_port.os_th_results import is_opensees_th
+        if saved_states and not is_opensees_th(self.model.results.get("info")):
             n_steps = len(saved_states)
             init_step = int(getattr(self.canvas, 'ltha_current_step', n_steps - 1))
         else:
@@ -1666,6 +1671,9 @@ class MainWindow(QMainWindow):
                 continue
 
             info_type = meta["type"]
+            os_th = meta.get("engine") == "opensees" and info_type == "Time History"
+            if os_th and meta.get("status") not in ("SUCCESS", "INCOMPLETE"):
+                continue
 
             if info_type in ["Modal Analysis", "Buckling Analysis"]:
                 first_mode_for_case = True
@@ -1683,6 +1691,8 @@ class MainWindow(QMainWindow):
                     display_name += " (LTHA Envelope)"
                 elif info_type == "Nonlinear Static":
                     display_name += f" ({meta['geom']})"
+                elif os_th:
+                    display_name += " (Time History, incomplete)" if meta["status"] == "INCOMPLETE" else " (Time History)"
 
                 mode_for_item = "LTHA_LIVE" if is_nl_multistep else "MAIN"
                 add_item(display_name, {"path": path, "mode": mode_for_item})
@@ -1691,6 +1701,10 @@ class MainWindow(QMainWindow):
 
                 if info_type == "Linear Time History Analysis":
                     add_item(f"{case_name} - LTHA Live", {"path": path, "mode": "LTHA_LIVE"})
+                    if case_name == current_case_name and getattr(self.canvas, 'ltha_mode', False):
+                        target_idx = combo.count() - 1
+                elif os_th:
+                    add_item(f"{case_name} - Time History Live", {"path": path, "mode": "LTHA_LIVE"})
                     if case_name == current_case_name and getattr(self.canvas, 'ltha_mode', False):
                         target_idx = combo.count() - 1
 
@@ -1722,6 +1736,15 @@ class MainWindow(QMainWindow):
         except Exception as e:
             self.status.showMessage(f"Could not load {label}: {e}", 8000)
             return False
+
+        from core.opensees_port.os_th_results import history_file, is_opensees_th
+        if is_opensees_th(new_res.get("info")):
+            if new_res.get("status") not in ("SUCCESS", "INCOMPLETE"):
+                self.status.showMessage(str(new_res.get("error", "Time History result unavailable.")), 8000)
+                return False
+            archive = history_file(new_res, path)
+            if archive:
+                new_res["history_path"] = str(archive)
 
         for cvs in (self.canvas, getattr(self, 'canvas2', None)):
             if cvs is not None:
@@ -4778,6 +4801,11 @@ class MainWindow(QMainWindow):
 
         worker = getattr(self, 'worker', None)
         if worker is not None:
+            if getattr(worker, "is_transient_running", lambda: False)():
+                worker.cancel()
+                self.status.showMessage("Stopping Time History and saving the last committed state…")
+                # Keep the worker, progress channel and solver mesh until finish_analysis_sequence.
+                return False
             try:
                 worker.signal_finished.disconnect(self.finish_analysis_sequence)
             except Exception:
@@ -4832,7 +4860,8 @@ class MainWindow(QMainWindow):
         w = getattr(self, 'worker', None)
         bt = getattr(self, '_buckling_thread', None)
         if (w is not None and w.isRunning()) or (bt is not None and bt.isRunning()):
-            self.stop_analysis_and_return_to_modeling()
+            if self.stop_analysis_and_return_to_modeling() is False:
+                return
 
         if not hasattr(self.model, 'file_path') or not self.model.file_path:
             QMessageBox.warning(self, "Save Required", "Please save the model file before running analysis.")
@@ -5015,8 +5044,12 @@ class MainWindow(QMainWindow):
                 if case_failures and getattr(self.model, "analysis_engine", "native") == "opensees":
                     # Keep invalid receipts on disk, but do not display an invalid
                     # standalone AXIAL result ahead of a usable dependent case.
-                    usable = [p for p in self.model.valid_result_paths
-                              if (self._get_result_case_meta(p) or {}).get("status") == "SUCCESS"]
+                    from core.opensees_port.os_th_results import is_opensees_th
+                    usable = []
+                    for p in self.model.valid_result_paths:
+                        meta = self._get_result_case_meta(p) or {}
+                        if meta.get("status") == "SUCCESS" or (is_opensees_th(meta) and meta.get("status") == "INCOMPLETE"):
+                            usable.append(p)
                     self.model.valid_result_paths = usable
                     if not usable:
                         self.set_interface_state(True)
@@ -5036,6 +5069,13 @@ class MainWindow(QMainWindow):
             if data is None:
                 self.set_interface_state(True)
                 self.status.showMessage("Analysis results could not be loaded.")
+            elif (data.get("info", {}).get("engine") == "opensees" and data["info"].get("type") == "Time History"
+                  and data.get("status") == "INCOMPLETE"):
+                info = data["info"]
+                stopped = f"{info['case_name']}: {info['analysis_outcome']} at t = {info['stopped_time_s']:.3f} s."
+                self.status.showMessage(stopped)
+                if not case_failures:
+                    case_failures = [{"case": info["case_name"], "message": stopped, "transient_history": True}]
             elif case_failures:
                 self.status.showMessage(message)
             else:
@@ -5307,6 +5347,14 @@ class MainWindow(QMainWindow):
                 return
 
             info = data.get("info") or {}
+            from core.opensees_port.os_th_results import history_file, is_opensees_th
+            if is_opensees_th(info):
+                if data.get("status") not in ("SUCCESS", "INCOMPLETE"):
+                    QMessageBox.warning(self, "OpenSees result unavailable", str(data.get("error", "Invalid transient result.")))
+                    return
+                archive = history_file(data, res_path)
+                if archive is not None:
+                    data["history_path"] = str(archive)
             if info.get("engine") == "opensees" and info.get("type") == "Nonlinear Static" and data.get("status") != "SUCCESS":
                 failure = next(iter(info.get("failed_steps") or []), {})
                 reason = failure.get("reason") or "This file does not contain a successful nonlinear static result."
@@ -5368,9 +5416,13 @@ class MainWindow(QMainWindow):
                                                                           
                 _os_nonlinear = (_po_info.get("engine") == "opensees"
                                  and _po_info.get("type") == "Nonlinear Static")
+                _os_nonlinear = _os_nonlinear or is_opensees_th(_po_info)
                 if not _os_nonlinear:
                     for _rpath in getattr(self.model, 'valid_result_paths', []) or []:
                         _meta = self._get_result_case_meta(_rpath)
+                        if is_opensees_th(_meta) and _meta.get("status") in ("SUCCESS", "INCOMPLETE"):
+                            _os_nonlinear = True
+                            break
                         if (_meta and _meta["status"] == "SUCCESS"
                                 and _meta["engine"] == "opensees"
                                 and _meta["type"] == "Nonlinear Static"):
@@ -5405,6 +5457,8 @@ class MainWindow(QMainWindow):
                                              
                 self.switch_modal_view("LTHA_LIVE")
                 
+            elif is_opensees_th(info) and data.get("history_path"):
+                self.switch_modal_view("LTHA_LIVE")
             elif info_type == "Nonlinear Static":
                 if "saved_states" in data:
                     self.switch_modal_view("LTHA_LIVE")
@@ -5619,6 +5673,9 @@ class MainWindow(QMainWindow):
         settings = getattr(self, '_last_force_diagram_settings', {}).get(self.active_canvas, {})
         if settings.get('load_case') != results.get('info', {}).get('case_name'):
             return None
+        from core.opensees_port.os_th_results import is_opensees_th
+        if is_opensees_th(results.get("info")):
+            return settings.get("step_number")
         return settings.get('step_number') if not settings.get('is_envelope', True) else None
 
     def apply_force_diagrams_from_dialog(self, settings):
@@ -5746,6 +5803,10 @@ class MainWindow(QMainWindow):
                 if not settings.get('is_envelope', True) and settings.get('step_number') is not None:
                     step_idx = settings['step_number'] - 1
                     if hasattr(self.active_canvas, 'animation_manager') and getattr(self.active_canvas, 'ltha_mode', False):
+                        times = getattr(self.active_canvas, "opensees_th_times", None)
+                        if times is not None and case_data.get("info", {}).get("engine") == "opensees" and case_data["info"].get("type") == "Time History":
+                            from core.opensees_port.os_th_results import nearest_time
+                            step_idx = nearest_time(times, case_data["saved_states"][step_idx]["time_s"])
                         self._is_syncing_forces = True
                         self.active_canvas.animation_manager.scrub_to_step(step_idx)
                         self._is_syncing_forces = False
@@ -6102,12 +6163,16 @@ class MainWindow(QMainWindow):
             except (OSError, ValueError):
                 continue
             _i = _d.get("info", {})
+            if (_i.get("engine") == "opensees" and _i.get("type") == "Time History"
+                    and _d.get("status") in ("SUCCESS", "INCOMPLETE")):
+                found.append((_i.get("case_name") or os.path.basename(_p), _p))
+                continue
             if (_i.get("engine") == "opensees" and _i.get("type") == "Nonlinear Static"
                     and (_i.get("analysis_outcome") or (_i.get("opensees_history") or {}).get("u_m"))):
                 found.append((_i.get("case_name") or os.path.basename(_p), _p))
         if not found:
             QMessageBox.warning(self, "No OpenSees Results",
-                                "Run an OpenSees Nonlinear Static case with Displacement Control first.")
+                                "Run an OpenSees Time History or a Nonlinear Static case with Displacement Control first.")
             return
         path = found[0][1]
         if len(found) > 1:
@@ -6295,6 +6360,7 @@ class MainWindow(QMainWindow):
             contour_absolute=getattr(cvs, 'contour_absolute', False),
             step_mode=step_mode,
             step_numbers=step_numbers,
+            opensees_th_times=getattr(cvs, "opensees_th_times", None),
         )
 
         self._deformed_dlg.setWindowModality(Qt.WindowModality.NonModal)
@@ -6490,6 +6556,13 @@ class MainWindow(QMainWindow):
         
         if forces_active and last_settings:
             if not last_settings.get('is_envelope', True):
+                times = getattr(cvs, "opensees_th_times", None)
+                if times is not None:
+                    from core.opensees_port.os_th_results import nearest_time
+                    states = self.model.results.get("saved_states", [])
+                    if not states:
+                        return
+                    t_index = nearest_time([s["time_s"] for s in states], times[t_index])
                 if last_settings.get('step_number') != t_index + 1:
                     self._is_syncing_forces = True
                     
@@ -6534,9 +6607,15 @@ class MainWindow(QMainWindow):
         last_step = self.canvas.ltha_n_steps - 1
         start = max(0, min(last_step, int(round(start_time / dt))))
         end = max(0, min(last_step, int(round(end_time / dt))))
+        times = getattr(self.canvas, "opensees_th_times", None)
+        if times is not None:
+            from core.opensees_port.os_th_results import nearest_time
+            start, end = nearest_time(times, start_time), nearest_time(times, end_time)
         if not mgr.set_ltha_playback_range(start, end):
             return False
         highlight = None if (start == 0 and end == last_step) else (start * dt, end * dt)
+        if times is not None and highlight is not None:
+            highlight = (times[start], times[end])
         for cvs in (self.canvas, getattr(self, 'canvas2', None)):
             if cvs is None or not getattr(cvs, 'ltha_mode', False):
                 continue
@@ -6674,6 +6753,8 @@ class MainWindow(QMainWindow):
         
         target_data = {}
         info_type = self.model.results.get("info", {}).get("type", "")
+        from core.opensees_port.os_th_results import is_opensees_th
+        os_th = is_opensees_th(self.model.results.get("info"))
 
         if mode_key == "MAIN_RESULT" and info_type == "Nonlinear Static" and self.model.results.get("saved_states"):
             mode_key = "LTHA_LIVE"
@@ -6688,7 +6769,7 @@ class MainWindow(QMainWindow):
                 history_path = self.model.results.get("history_path", "")
                 case_name = info.get("case_name", "")
 
-                is_multistep_live = bool(self.model.results.get("saved_states"))
+                is_multistep_live = not os_th and bool(self.model.results.get("saved_states"))
                 if is_multistep_live:
                     source = (info_type, case_name, id(self.model.results["saved_states"]))
                 elif history_path and os.path.exists(history_path):
@@ -6736,7 +6817,12 @@ class MainWindow(QMainWindow):
                     if needs_history:
                         dt = info.get("dt", 0.01)
                         accel = self.model.results.get("accel_history", None)
-                        if not self.canvas.load_ltha_history(history_path, dt, accel=accel):
+                        if os_th:
+                            dt = info.get("history_dt", dt)
+                            loaded = self.canvas.load_ltha_history(history_path, dt, accel=accel, opensees_th=True)
+                        else:
+                            loaded = self.canvas.load_ltha_history(history_path, dt, accel=accel)
+                        if not loaded:
                             self._teardown_ltha_playback()
                             return self.switch_modal_view("MAIN_RESULT")
                         self.canvas._ltha_loaded_case = case_name
@@ -6773,6 +6859,9 @@ class MainWindow(QMainWindow):
                         secondary.ltha_history = self.canvas.ltha_history
                         secondary.ltha_n_steps = self.canvas.ltha_n_steps
                         secondary.ltha_dt = self.canvas.ltha_dt
+                        if os_th:
+                            secondary.opensees_th_times = self.canvas.opensees_th_times
+                            secondary.ltha_accel = self.canvas.ltha_accel
                         secondary.ltha_mode = True
                         secondary._ltha_loaded_case = case_name
                         secondary._ltha_loaded_source = source
@@ -6787,7 +6876,7 @@ class MainWindow(QMainWindow):
                                 pass
                             secondary.animation_manager.signal_ltha_frame_update.connect(sig_target)
 
-            if mode_key == "LTHA_LIVE" and "saved_states" in self.model.results:
+            if mode_key == "LTHA_LIVE" and not os_th and "saved_states" in self.model.results:
                     target_data = self.model.results["saved_states"][-1].get("displacements", {})
             else:
                 target_data = self.model.results.get("_base_displacements", self.model.results.get("displacements", {}))
@@ -6841,7 +6930,7 @@ class MainWindow(QMainWindow):
         if getattr(self.canvas, 'ltha_mode', False):
             for cvs in (self.canvas, self.canvas2):
                 cvs._ltha_vbo_built = False
-                if "saved_states" in self.model.results:
+                if not os_th and "saved_states" in self.model.results:
                     last_idx = max(0, len(self.model.results["saved_states"]) - 1)
                     cvs.ltha_current_step = last_idx
                     if hasattr(cvs, 'animation_manager'):
@@ -6900,7 +6989,13 @@ class MainWindow(QMainWindow):
                     data = json.load(f)
             except Exception:
                 return False
-            if data.get("status") != "SUCCESS":
+            from core.opensees_port.os_th_results import history_file, is_opensees_th
+            if is_opensees_th(data.get("info")):
+                archive = history_file(data, res_path)
+                if data.get("status") not in ("SUCCESS", "INCOMPLETE") or not archive or not archive.is_file():
+                    return False
+                data["history_path"] = str(archive)
+            elif data.get("status") != "SUCCESS":
                 return False
 
             self.solver_output_path = res_path

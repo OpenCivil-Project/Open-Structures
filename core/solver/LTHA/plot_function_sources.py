@@ -18,9 +18,8 @@ Data assumptions (LTHA v1, per ltha_engine.py):
         info: {dt, n_steps, directions, case_name, type}
         accel_history: {direction: [n_steps]}   ground motion, m/s^2
 
-Deliberately NOT implemented — no data exists yet, not stubbed:
-    Frame/element internal forces  (needs internal force recovery)
-    Input Energy                   (needs solver-side energy bookkeeping)
+OpenSees direct integration records a separate archive with actual step times,
+member end forces and energy terms. OpenSeesTHCaseData reads that archive.
 """
 
 import json
@@ -168,6 +167,9 @@ class JointResponseSource(PlotFunctionSource):
 
         if self.absolute:
             direction = DOF_TO_DIR.get(self.component)
+            if isinstance(case, OpenSeesTHCaseData) and direction not in case.ground_accel:
+                # Ground motion has no rotational or unexcited translational component.
+                return case.time[:len(values)], values, self.display_name()
             if direction is None or direction not in case.ground_accel:
                 raise ValueError(
                     f"No ground motion drives component {self.component}; "
@@ -348,3 +350,98 @@ PLOT_FUNCTION_TYPES = {
     "Element Force": ElementForceSource,                    
     "Virtual Measurement": VirtualMeasurementSource,
 }
+
+
+class OpenSeesTHCaseData(LTHACaseData):
+    """Use the recorded time grid, including cutbacks and the last partial interval."""
+    def __init__(self,path,result):
+        from core.opensees_port.os_th_results import history_file, is_opensees_th
+        self.results=result
+        info=result["info"]
+        if not is_opensees_th(info) or result["status"] not in ("SUCCESS","INCOMPLETE"):
+            raise ValueError("Time History result unavailable.")
+        self.case_name=info["case_name"]
+        self.is_multistep=False
+        self._npz=np.load(history_file(result,path),allow_pickle=False)
+        self.time=self._npz["time"]
+        self.n_steps=len(self.time)
+        self.dt=info.get("history_dt",info["dt"])
+        self.directions=info["directions"]
+        self.ground_accel={d:np.array(a) for d,a in result["accel_history"].items()}
+
+    def ground_velocity(self,direction):
+        return self._npz["ground_velocity"][:,"XYZ".index(direction)]
+
+    def close(self):
+        self._npz.close()
+
+
+def plot_case_data(path):
+    from core.opensees_port.os_th_results import is_opensees_th
+    with open(path,encoding="utf-8-sig") as f:
+        data=json.load(f)
+    return OpenSeesTHCaseData(path,data) if is_opensees_th(data.get("info")) else LTHACaseData(path)
+
+
+class TransientSource(PlotFunctionSource):
+    def __init__(self,quantity,component="FX",section=None,fiber=0,name=None):
+        self.quantity,self.component,self.section,self.fiber=quantity,component,section,int(fiber)
+        suffix = (" "+component if quantity.startswith("Base") else
+                  f" · {section}" if section else "")
+        self.name=name or quantity+suffix
+
+    def display_name(self):
+        return self.name
+
+    def get_series(self,case):
+        if not isinstance(case,OpenSeesTHCaseData):
+            raise ValueError("Select an OpenSees Time History case.")
+        q=self.quantity
+        if q.startswith("Energy "):
+            y=case.npz_array("energy_"+q.split()[-1].lower())
+        elif q.startswith("Base "):
+            key={"Base resisting force":"base_reaction_history","Base damping force":"base_damping_history",
+                 "Base dynamic reaction":"base_dynamic_history"}[q]
+            y=case.npz_array(key)[:,BaseReactionSource._COMPONENTS[self.component]]
+        else:
+            info=case.results["info"]
+            if q in ("Monitored displacement","Monitored base shear"):
+                nid=info["disp_control_node_id"]
+                dof=info["disp_control_dof"]
+                i=int(dof[1])-1+(3 if dof.startswith("R") else 0)
+                y=(case.npz_array("node_"+str(nid))[:,i] if q=="Monitored displacement"
+                   else -case.npz_array("base_reaction_history")[:,i])
+            elif q in ("Hinge moment","Hinge curvature"):
+                h=info["opensees_hinge_history"][self.section]
+                time=np.array(info["accepted_times"])[h["steps"]]
+                k=1 if self.component=="2" else 2
+                y=np.array(h["f" if q=="Hinge moment" else "d"])[:,k]*(1 if k==1 else -1)
+                return time,y,self.name
+            else:
+                key="fiber_strain" if q=="Fiber strain" else "fiber_stress"
+                pairs=[(s["time_s"],s["hinge_states"][self.section][key][self.fiber])
+                       for s in case.results["saved_states"] if self.section in (s.get("hinge_states") or {})]
+                if not pairs: raise ValueError("No recorded fiber states.")
+                t,y=np.asarray(pairs).T
+                return t,y,self.name
+        return case.time,y,self.name
+
+
+class OpenSeesJointSource(JointResponseSource):
+    """Absolute translation has a defined origin here: zero initial ground velocity and displacement."""
+    def __init__(self, joint_id, vector_type="Displ", component="UX", absolute=False, name=None):
+        super().__init__(joint_id, vector_type, component, False, name)
+        self.absolute = absolute
+        self.name = name or self._auto_name()
+
+    def get_series(self, case):
+        if self.absolute and self.vector_type == "Displ":
+            if not isinstance(case, OpenSeesTHCaseData):
+                raise ValueError("Absolute displacement requires an OpenSees Time History case.")
+            index = DOF_INDEX[self.component]
+            disp = case.npz_array("node_" + self.joint_id)
+            ground = case.npz_array("ground_displacement")
+            if disp is None or ground is None:
+                raise ValueError("No recorded displacement for this joint or ground motion.")
+            return case.time, disp[:, index] + ground[:, index], self.name
+        return super().get_series(case)

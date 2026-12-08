@@ -1208,6 +1208,16 @@ class LoadCaseDetailDialog(QDialog):
                 dir_map   = {"X": "U1", "Y": "U2", "Z": "U3"}
                 u_dir     = dir_map.get(direction, "U1")
                 real_case.rsa_loads = [(u_dir, func, 9.81)]
+            elif c_type == "Time History":
+                from core.model import TH_CASE_DEFAULTS, normalize_th_loads
+                for key in (*TH_CASE_DEFAULTS, "mass_source", "geom_nonlin", "num_modes", "opensees"):
+                    if key in case:
+                        setattr(real_case, key, copy.deepcopy(case[key]))
+                real_case.th_loads = normalize_th_loads(case.get("th_loads", []))
+                for key in ("continue_from_case", "disp_control_node_id", "disp_control_dof",
+                            "results_saved", "max_saved_states"):
+                    if key in (case.get("nl_params") or {}):
+                        setattr(real_case, key, case["nl_params"][key])
             self.case = real_case
         else:
             self.case = copy.deepcopy(case) if getattr(case, 'case_type', '') == "Staged Analysis" else case
@@ -1236,6 +1246,8 @@ class LoadCaseDetailDialog(QDialog):
         h_top.addWidget(QLabel("Load Case Type:"))
         self.combo_type = QComboBox()
         self.combo_type.addItems(["Linear Static", "Nonlinear Static", "Staged Analysis", "Modal", "Response Spectrum", "LTHA", "Buckling"])
+        if self.opensees:
+            self.combo_type.addItem("Time History")
         self.combo_type.setCurrentText(self.case.case_type)
         self.combo_type.currentTextChanged.connect(self.on_type_changed)
         h_top.addWidget(self.combo_type)
@@ -1546,6 +1558,9 @@ class LoadCaseDetailDialog(QDialog):
         v_ltha.addLayout(h_ltha_btns)
 
         layout.addWidget(self.group_ltha)
+        self.th_panel = None
+        if self.opensees:
+            self._th_layout, self._th_index = layout, layout.count()
 
         self.group_nonlinear = QGroupBox("Geometric Nonlinearity Parameters")
         v_geom = QVBoxLayout(self.group_nonlinear)
@@ -1631,6 +1646,9 @@ class LoadCaseDetailDialog(QDialog):
         self._refresh_results_saved_label()
 
         form_other.addRow(self.lbl_row_load_app, btn_mod_load)
+        self._th_static_button = btn_mod_load
+        self._th_params_button = btn_mod_nl
+        self._can_continue = bool(prior_nl_cases)
         form_other.addRow(self.lbl_row_results, btn_mod_results)
         form_other.addRow("Nonlinear Parameters (OpenSees)" if self.opensees else "Nonlinear Parameters (Default)", btn_mod_nl)
         layout.addWidget(self.group_other_params)
@@ -1730,6 +1748,25 @@ class LoadCaseDetailDialog(QDialog):
         self.group_other_params.setVisible(is_nonlinear)
         
         self.group_damping.setVisible(is_rsa)
+        if self.opensees and text == "Time History" and self.th_panel is None:
+            from app.dialogs.opensees_time_history_panel import TimeHistoryPanel
+            self.th_panel = TimeHistoryPanel(self.model, self.case)
+            self.th_panel.subtype.currentTextChanged.connect(
+                lambda _: self.on_type_changed(self.combo_type.currentText()))
+            self._th_layout.insertWidget(self._th_index, self.th_panel)
+        if self.th_panel is not None:
+            th = text == "Time History"
+            self.th_panel.setVisible(th)
+            nonlinear_th = th and self.th_panel.subtype.currentText() == "Nonlinear"
+            self.group_other_params.layout().setRowVisible(self._th_static_button, not th)
+            self.group_other_params.layout().setRowVisible(self._th_params_button, not th or nonlinear_th)
+            self.radio_continue.setEnabled(self._can_continue and (not th or nonlinear_th))
+            if th:
+                self.group_loads.hide()
+                self.group_other_params.show()
+                self.group_nonlinear.show()
+                if not nonlinear_th:
+                    self.radio_zero.setChecked(True)
         
         self.setWindowTitle("Load Case Data - " + text)
 
@@ -1809,6 +1846,12 @@ class LoadCaseDetailDialog(QDialog):
             self.table_ltha.setItem(row, 2, QTableWidgetItem(f"{display_scale:.4f}"))
 
     def on_ok(self):
+        if self.opensees and self.combo_type.currentText()=="Time History":
+            try:
+                self.get_data()
+            except ValueError as exc:
+                QMessageBox.warning(self,"Invalid Time History case",str(exc))
+                return
         new_name = self.input_name.text().strip()
         if not new_name:
             QMessageBox.warning(self, "Error", "Name cannot be empty.")
@@ -1932,6 +1975,8 @@ class LoadCaseDetailDialog(QDialog):
                     except ValueError: scale = 1.0
                     c.ltha_loads.append((cmb_dir.currentText(), cmb_func.currentText(), scale))
 
+        elif self.opensees and c.case_type == "Time History":
+            self.th_panel.save(c)
         elif c.case_type == "Buckling":
             c.num_modes = self.spin_buck_modes.value()
             try: c.eigen_tol = float(self.input_buck_tol.text())
@@ -2071,6 +2116,12 @@ class LoadCaseDetailDialog(QDialog):
 
     def open_results_saved(self):
         dlg = ResultsSavedDialog(self.case, self)
+        if self.opensees and self.combo_type.currentText() == "Time History":
+            dlg.setWindowTitle("Time History — Results Saved")
+            dlg.group_stage.setTitle("Snapshots across the analysis")
+            dlg.group_stage.layout().setRowVisible(dlg.in_min_saved, False)
+            dlg.chk_positive_only.hide()
+            dlg.radio_multiple.setToolTip("Save committed forces and fiber states at intervals across the history.")
         if dlg.exec():
             dlg.save_to_case()
             self._refresh_results_saved_label()

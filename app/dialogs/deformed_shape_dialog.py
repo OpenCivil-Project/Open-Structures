@@ -17,7 +17,7 @@ class DeformedShapeDialog(QDialog):
                  contour_enabled=False, contour_component="Resultant",
                  contour_range_auto=True, contour_min=0.0, contour_max=1.0,
                  contour_absolute=False,
-                 step_mode=False, step_numbers=None):
+                 step_mode=False, step_numbers=None, opensees_th_times=None):
         super().__init__(parent)
         apply_dialog_style(self)
         self.setWindowTitle("Deformed Shape & Animation")
@@ -46,6 +46,7 @@ class DeformedShapeDialog(QDialog):
         self.ltha_mode = ltha_mode
         self.ltha_n_steps = ltha_n_steps
         self.ltha_dt = ltha_dt
+        self.opensees_th_times = opensees_th_times
                                                                                 
         self.step_mode = bool(step_mode) and bool(ltha_mode)
         self.step_numbers = list(step_numbers) if step_numbers else None
@@ -229,17 +230,24 @@ class DeformedShapeDialog(QDialog):
 
         if self.ltha_mode:
             total_dur = max(self.ltha_n_steps - 1, 0) * self.ltha_dt
+            if self.opensees_th_times is not None:
+                total_dur = float(self.opensees_th_times[-1])
             start_value, end_value = 0.0, total_dur
             if self.parent() and hasattr(self.parent(), 'canvas'):
                 mgr = getattr(self.parent().canvas, 'animation_manager', None)
                 if mgr is not None and getattr(mgr, 'ltha_playback_start', None) is not None:
                     start_value = mgr.ltha_playback_start * self.ltha_dt
                     end_value = mgr.ltha_playback_end * self.ltha_dt
+                    if self.opensees_th_times is not None:
+                        start_value = float(self.opensees_th_times[mgr.ltha_playback_start])
+                        end_value = float(self.opensees_th_times[mgr.ltha_playback_end])
 
             h_range = QHBoxLayout()
             h_range.addWidget(QLabel("Start (step):" if self.step_mode else "Start (s):"))
             self.spin_start = QDoubleSpinBox()
             self.spin_start.setDecimals(0 if self.step_mode else 2)
+            if self.opensees_th_times is not None:
+                self.spin_start.setDecimals(6)
             self.spin_start.setRange(0.0, total_dur)
             self.spin_start.setValue(start_value)
             self.spin_start.setSingleStep(1.0)
@@ -252,6 +260,8 @@ class DeformedShapeDialog(QDialog):
             h_range.addWidget(QLabel("End (step):" if self.step_mode else "End (s):"))
             self.spin_end = QDoubleSpinBox()
             self.spin_end.setDecimals(0 if self.step_mode else 2)
+            if self.opensees_th_times is not None:
+                self.spin_end.setDecimals(6)
             self.spin_end.setRange(0.0, total_dur)
             self.spin_end.setValue(end_value)
             self.spin_end.setSingleStep(1.0)
@@ -293,6 +303,9 @@ class DeformedShapeDialog(QDialog):
             num = self.step_numbers[idx] if (self.step_numbers and idx < len(self.step_numbers)) else idx + 1
             return f"Step {num}  ({idx + 1} of {n})"
         total_duration = self.ltha_n_steps * self.ltha_dt
+        times = getattr(self, "opensees_th_times", None)
+        if times is not None:
+            return f"t = {times[idx]:.3f} s  /  {times[-1]:.3f} s"
         return f"t = {idx * self.ltha_dt:.2f} s  /  {total_duration:.2f} s"
 
     def update_color_button(self):

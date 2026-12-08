@@ -59,11 +59,29 @@ class OpenSeesDiagnosticsDialog(QDialog):
         self.u = np.asarray(hist.get("u_m") or [], float) * 1e3
         self.V = np.asarray(hist.get("V_N") or [], float) / 1e3
         self.drift = info.get("opensees_drift_history")
+        from core.opensees_port.os_th_results import is_opensees_th
+        self.transient = is_opensees_th(info)
+        if self.transient:
+            from core.solver.LTHA.plot_function_sources import OpenSeesTHCaseData
+            with open(results_path,encoding="utf8") as f:
+                data=json.load(f)
+            run=OpenSeesTHCaseData(results_path,data)
+            try:
+                self.times=run.time
+                dof=info.get("disp_control_dof","U1")
+                if info.get("disp_control_node_id") is not None and dof.startswith("U"):
+                    i=int(dof[1])-1
+                    self.u=run.npz_array("node_"+str(info["disp_control_node_id"]))[:,i]*1e3
+                    self.V=-run.npz_array("base_reaction_history")[:,i]/1e3
+            finally:
+                run.close()
         self.events = info.get("opensees_damage_events") or []
         self.monitor_warnings = [w for w in (info.get("warnings") or []) if str(w).startswith("[monitor]")]
         self.outcome = info.get("analysis_outcome","unchecked")
         self.details = {k:info.get(k) for k in ("analysis_outcome","opensees_equilibrium","opensees_integration","opensees_bond_interfaces","warnings","engine_warnings","failed_steps")}
         self.failed = info.get("failed_steps") or []
+        if self.transient:
+            self.details["opensees_dynamic_equilibrium"]=info.get("opensees_dynamic_equilibrium")
         self.relaxed = info.get("relaxed_steps") or []
         self.ref_u = None if ref_u_mm is None else np.asarray(ref_u_mm, float)
         self.ref_V = None if ref_V_kN is None else np.asarray(ref_V_kN, float)
@@ -72,10 +90,20 @@ class OpenSeesDiagnosticsDialog(QDialog):
         self.status = QLabel(self._status_text())
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
+        if self.transient:
+            from PyQt6.QtWidgets import QComboBox
+            self.time_selector=QComboBox()
+            self.time_selector.addItems([f"t = {t:.3f} s" for t in self.times])
+            self.time_selector.currentIndexChanged.connect(self._selected_time)
+            lay.addWidget(self.time_selector)
         self.tabs = QTabWidget()
         lay.addWidget(self.tabs)
         self._build_tabs()
         on_theme_changed(self._on_theme_changed)
+
+    def _selected_time(self,i):
+        self.status.setText(f"{self.outcome} · t = {self.times[i]:.3f} s" +
+                            (f" · displacement {self.u[i]:.4g} mm · base shear {self.V[i]:.4g} kN" if len(self.u) else ""))
 
     def _build_tabs(self):
         current = self.tabs.currentIndex()
@@ -99,6 +127,8 @@ class OpenSeesDiagnosticsDialog(QDialog):
         super().done(r)
 
     def _status_text(self):
+        if self.transient:
+            return f"{self.outcome} · recorded through t = {self.times[-1]:.3f} s"
         bits = [f"{self.outcome}. {len(self.u)} accepted displacement steps."]
         if self.failed:
             f = self.failed[0]
@@ -137,13 +167,13 @@ class OpenSeesDiagnosticsDialog(QDialog):
         ax1, ax2 = fig.subplots(1, 2)
         style_plot_axes(fig, ax1)
         style_plot_axes(fig, ax2)
-        st = np.asarray(d["steps"], float)
+        st = np.asarray(d["time_s"] if self.transient else d["steps"], float)
         ut, us, uh, uf = (np.asarray(d[k], float) * 1e3 for k in ("u_total", "u_slip", "u_shear", "u_flex"))
         ax1.plot(st, us, color=C_SLIP, label="bar slip (fixed-end rotation)")
         ax1.plot(st, uh, color=C_SHEAR, label="shear spring")
         ax1.plot(st, uf, color=C_FLEX, label="flexure")
         ax1.plot(st, ut, color=COLORS["text_primary"], lw=0.8, ls="--", label="total")
-        ax1.set_xlabel("step")
+        ax1.set_xlabel("t (s)" if self.transient else "step")
         ax1.set_ylabel("control displacement (mm)")
         style_legend(ax1.legend(fontsize=8))
                                                   
@@ -187,11 +217,14 @@ class OpenSeesDiagnosticsDialog(QDialog):
         sp.addWidget(canvas)
         tbl = QTableWidget(len(self.events), 5)
         tbl.setHorizontalHeaderLabels(["Event", "Step", "u (mm)", "V (kN)", "Section / strain"])
+        if self.transient:
+            tbl.horizontalHeaderItem(1).setText("t (s)")
         tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         tbl.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for r, e in enumerate(self.events):
             V = "" if e.get("V_N") is None else f"{e['V_N'] / 1e3:.1f}"
-            for c, t in enumerate([e["label"], str(e["step"]), f"{e['u_m'] * 1e3:.3f}", V,
+            instant = f"{e['time_s']:.3f}" if self.transient else str(e["step"])
+            for c, t in enumerate([e["label"], instant, f"{e['u_m'] * 1e3:.3f}", V,
                                    f"{e['section']}  ({e['strain']:.4g})"]):
                 tbl.setItem(r, c, QTableWidgetItem(t))
         sp.addWidget(tbl)

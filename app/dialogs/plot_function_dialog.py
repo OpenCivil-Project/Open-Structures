@@ -38,7 +38,7 @@ from app.ui.theme import (apply_dialog_style, COLORS, style_pyqtgraph, curve_col
 from core.solver.LTHA.plot_function_sources import (
     LTHACaseData, PLOT_FUNCTION_TYPES, DOF_LABELS,
     JointResponseSource, ReactionSource, BaseReactionSource, GroundMotionSource,
-    ElementForceSource, VirtualMeasurementSource
+    ElementForceSource, VirtualMeasurementSource, OpenSeesTHCaseData, OpenSeesJointSource, plot_case_data, TransientSource
 )
 
 UNIT_SYSTEMS = [
@@ -60,9 +60,8 @@ FORCE_COMPONENTS = ["FX", "FY", "FZ", "MX", "MY", "MZ"]
 
 def discover_ltha_cases(model):
     """
-    Returns [(case_name, results_json_path), ...] for every completed case
-    on this model whose analysis type is LTHA. Non-LTHA cases from the same
-    batch run (static, modal, RSA, etc.) are silently excluded.
+    Find native LTHA and saved step histories, and usable OpenSees transient
+    archives including the committed portion of incomplete runs.
     """
     cases = []
     file_path = getattr(model, 'file_path', None)
@@ -79,6 +78,14 @@ def discover_ltha_cases(model):
         except Exception:
             continue
 
+        from core.opensees_port.os_th_results import is_opensees_th, history_file
+        if is_opensees_th(data.get("info")):
+            h=history_file(data,path)
+            if data.get("status") in ("SUCCESS","INCOMPLETE") and h and h.is_file():
+                cases.append((data["info"]["case_name"],path))
+            continue
+        if (data.get("info") or {}).get("type") == "Time History":
+            continue
         if data.get("status") != "SUCCESS":
             continue
         if data.get("info", {}).get("type") != "Linear Time History Analysis" and "saved_states" not in data:
@@ -92,8 +99,7 @@ def discover_ltha_cases(model):
     return cases
 
 def has_ltha_results(model):
-    """For main.py: gate the launch button on this — True only if a batch
-    run produced at least one successful LTHA case."""
+    """Whether the Plot Function window has at least one usable history."""
     return len(discover_ltha_cases(model)) > 0
 
 class AddPlotFunctionDialog(QDialog):
@@ -118,6 +124,13 @@ class AddPlotFunctionDialog(QDialog):
         layout.addWidget(QLabel("Function Type"))
         self.type_combo = QComboBox()
         self.type_combo.addItems(list(PLOT_FUNCTION_TYPES.keys()))
+        if isinstance(self.case_data,OpenSeesTHCaseData):
+            self.type_combo.addItems(["Base resisting force","Base damping force","Base dynamic reaction","Energy balance"])
+            info=self.case_data.results["info"]
+            if info.get("disp_control_node_id") is not None:
+                self.type_combo.addItem("Monitored shear and displacement")
+            if info.get("opensees_hinge_history"):
+                self.type_combo.addItems(["Hinge moment and curvature","Fiber stress and strain"])
         self.type_combo.currentTextChanged.connect(self._rebuild_fields)
         layout.addWidget(self.type_combo)
 
@@ -220,7 +233,20 @@ class AddPlotFunctionDialog(QDialog):
             self.component_combo.addItems(FORCE_COMPONENTS)
             self.fields_layout.addRow("Component", self.component_combo)
 
-        elif type_name == "Base Reaction":
+        elif type_name == "Energy balance":
+            self.energy_combo=QComboBox()
+            self.energy_combo.addItems(["All","Input","Kinetic","Damping","Strain","Residual"])
+            self.fields_layout.addRow("Energy (J)",self.energy_combo)
+        elif type_name in ("Hinge moment and curvature","Fiber stress and strain"):
+            self.section_combo=QComboBox()
+            self.section_combo.addItems(list(self.case_data.results["info"]["opensees_hinge_history"]))
+            self.fields_layout.addRow("Integration section",self.section_combo)
+            if type_name.startswith("Fiber"):
+                self.fiber_edit=QLineEdit("1"); self.fields_layout.addRow("Fiber (1-based)",self.fiber_edit)
+            else:
+                self.component_combo=QComboBox(); self.component_combo.addItems(["2","3"])
+                self.fields_layout.addRow("Local axis",self.component_combo)
+        elif type_name in ("Base Reaction","Base resisting force","Base damping force","Base dynamic reaction"):
             self.component_combo = QComboBox()
             self.component_combo.addItems(FORCE_COMPONENTS)
             self.fields_layout.addRow("Component", self.component_combo)
@@ -266,6 +292,9 @@ class AddPlotFunctionDialog(QDialog):
             self.fields_layout.addRow("Vector Type", vec_widget)
 
     def _on_vector_type_changed(self, button):
+        if isinstance(self.case_data, OpenSeesTHCaseData):
+            self.absolute_check.setEnabled(True)
+            return
                                                                             
         is_displ = (button.text() == "Displ")
         self.absolute_check.setEnabled(not is_displ)
@@ -295,7 +324,8 @@ class AddPlotFunctionDialog(QDialog):
                 vector_type = self.vector_group.checkedButton().text()
                 for jid in joint_ids:
                     name = f"{base_name} - {jid}" if (base_name and len(joint_ids) > 1) else base_name
-                    sources.append(JointResponseSource(
+                    joint_source = OpenSeesJointSource if isinstance(self.case_data, OpenSeesTHCaseData) else JointResponseSource
+                    sources.append(joint_source(
                         joint_id=jid,
                         vector_type=vector_type,
                         component=self.component_combo.currentText(),
@@ -313,6 +343,23 @@ class AddPlotFunctionDialog(QDialog):
                         component=self.component_combo.currentText(),
                         name=name,
                     ))
+            elif type_name in ("Base resisting force","Base damping force","Base dynamic reaction"):
+                sources.append(TransientSource(type_name,self.component_combo.currentText(),name=base_name))
+            elif type_name == "Energy balance":
+                k=self.energy_combo.currentText()
+                for name in (["Input","Kinetic","Damping","Strain","Residual"] if k=="All" else [k]):
+                    sources.append(TransientSource("Energy "+name,name=(base_name+" "+name if base_name else None)))
+            elif type_name == "Monitored shear and displacement":
+                sources.extend(TransientSource(k) for k in ("Monitored base shear","Monitored displacement"))
+            elif type_name == "Hinge moment and curvature":
+                sources.extend(TransientSource(k,self.component_combo.currentText(),self.section_combo.currentText())
+                               for k in ("Hinge moment","Hinge curvature"))
+            elif type_name == "Fiber stress and strain":
+                key=self.section_combo.currentText()
+                index=int(self.fiber_edit.text())-1
+                if not 0<=index<len(self.case_data.results["info"]["opensees_hinge_sections"][key]["fibers"]):
+                    raise ValueError("Choose a recorded fiber number.")
+                sources.extend(TransientSource(k,section=key,fiber=index) for k in ("Fiber stress","Fiber strain"))
             elif type_name == "Base Reaction":
                 sources.append(BaseReactionSource(
                     component=self.component_combo.currentText(), name=base_name
@@ -531,9 +578,13 @@ class PlotFunctionDisplayDialog(QDialog):
         explicit accept."""
         off_theme_changed(self._on_theme_changed)
         self._save_functions_to_model()
+        if isinstance(self.current_case,OpenSeesTHCaseData):
+            self.current_case.close()
         super().done(r)
 
     _SOURCE_KIND_FIELDS = {
+        "OpenSeesJointSource": ("joint_id", "vector_type", "component", "absolute"),
+        "TransientSource": ("quantity","component","section","fiber"),
         "JointResponseSource": ("joint_id", "vector_type", "component", "absolute"),
         "ReactionSource": ("joint_id", "component"),
         "BaseReactionSource": ("component",),
@@ -546,6 +597,8 @@ class PlotFunctionDisplayDialog(QDialog):
         """Turns the current func_list into plain JSON-safe dicts, including
         each item's checked state, keyed by source class name."""
         _SOURCE_CLASSES = {
+            "OpenSeesJointSource": OpenSeesJointSource,
+            "TransientSource": TransientSource,
             "JointResponseSource": JointResponseSource,
             "ReactionSource": ReactionSource,
             "BaseReactionSource": BaseReactionSource,
@@ -591,7 +644,12 @@ class PlotFunctionDisplayDialog(QDialog):
         for d in saved:
             kind = d.get("kind")
             try:
-                if kind == "JointResponseSource":
+                if kind == "TransientSource":
+                    source=TransientSource(**{k:v for k,v in d.items() if k in (*self._SOURCE_KIND_FIELDS[kind],"name")})
+                elif kind == "OpenSeesJointSource":
+                    source = OpenSeesJointSource(d["joint_id"], d["vector_type"], d["component"],
+                                                 d.get("absolute", False), d.get("name"))
+                elif kind == "JointResponseSource":
                     source = JointResponseSource(
                         joint_id=d["joint_id"], vector_type=d["vector_type"],
                         component=d["component"], absolute=d.get("absolute", False),
@@ -959,7 +1017,7 @@ class PlotFunctionDisplayDialog(QDialog):
         else:
             QMessageBox.information(
                 self, "No LTHA Results",
-                "No completed Linear Time History cases were found for this model."
+                "No recorded time or step histories were found for this model."
             )
 
     def _on_case_changed(self, index):
@@ -968,7 +1026,9 @@ class PlotFunctionDisplayDialog(QDialog):
             return
         path = self.case_combo.itemData(index)
         try:
-            self.current_case = LTHACaseData(path)
+            if isinstance(self.current_case,OpenSeesTHCaseData):
+                self.current_case.close()
+            self.current_case = plot_case_data(path)
         except Exception as e:
             QMessageBox.warning(self, "Error Loading Case", str(e))
             self.current_case = None
@@ -1130,6 +1190,19 @@ class PlotFunctionDisplayDialog(QDialog):
         already-scaled curve data), and CSV/Excel export.
         """
         u = self.local_units
+        if isinstance(source,TransientSource):
+            q=source.quantity
+            if q.startswith("Energy "): return values,"J"
+            if q=="Hinge curvature": return values,"1/m"
+            if q=="Fiber strain": return values,"strain"
+            if q=="Fiber stress": return values/1e6,"MPa"
+            if q=="Monitored displacement":
+                if self.current_case.results["info"]["disp_control_dof"].startswith("R"): return values,"rad"
+                return u.to_display_length(values),u.length_unit_name
+            if q=="Hinge moment" or source.component.startswith("M") or (
+                    q=="Monitored base shear" and self.current_case.results["info"]["disp_control_dof"].startswith("R")):
+                return values*u.force_scale*u.length_scale,f"{u.force_unit_name}·{u.length_unit_name}"
+            return u.to_display_force(values),u.force_unit_name
 
         if isinstance(source, JointResponseSource):
             if source.vector_type == "Displ":

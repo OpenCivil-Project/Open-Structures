@@ -45,6 +45,10 @@ def _load_combination_name(results, model):
 
 def _force_state_label(results, step_number):
     """Describe the saved-state ordinal separately from the solver step."""
+    from core.opensees_port.os_th_results import is_opensees_th
+    transient = is_opensees_th(results.get("info"))
+    if transient and step_number in ("max","min","abs"):
+        return {"max":"Maximum","min":"Minimum","abs":"Absolute maximum"}[step_number]
     if step_number is None:
         return opensees_force_state_label(results)
     label = f'Saved state {step_number}'
@@ -54,6 +58,8 @@ def _force_state_label(results, step_number):
         solver_step = states[index].get('step')
         if solver_step is not None:
             label += f' — step {solver_step}'
+        if transient and "time_s" in states[index]:
+            label += f" · t = {states[index]['time_s']:.3f} s"
     return label
 
 def _populate_force_state_combo(combo, results, step_number=None):
@@ -62,6 +68,10 @@ def _populate_force_state_combo(combo, results, step_number=None):
     try:
         combo.clear()
         combo.addItem(_force_state_label(results, None), None)
+        from core.opensees_port.os_th_results import is_opensees_th
+        if is_opensees_th(results.get("info")):
+            for ext in ("max","min","abs"):
+                combo.addItem(_force_state_label(results,ext),ext)
         for ordinal, state in enumerate(results.get('saved_states') or [], start=1):
             label = _force_state_label(results, ordinal)
             if not isinstance(state, dict) or not isinstance(state.get('opensees_forces'), dict):
@@ -329,11 +339,12 @@ class MemberAnalyzer:
         for name in ('Defl_2_Rel', 'Defl_3_Rel', 'Defl_2_Abs', 'Defl_3_Abs'):
             setattr(self, name, np.full(self.n_stations, np.nan))
         try:
-            state = select_opensees_force_state(results, step_number)
+            from core.opensees_port.os_th_results import force_state, diagram
+            state = force_state(results, step_number)
             record = state['opensees_forces'].get(str(self.el.id))
             if record is None:
                 raise ValueError(f"OpenSees force data for element {self.el.id} is unavailable. Rerun the analysis to export member forces.")
-            recovered = recover_member_forces(record, num_stations=self.n_stations)
+            recovered = diagram(results,step_number,record,self.n_stations)
             self._opensees_force_record = record
             for name in ('stations', 'P', 'T', 'V2', 'V3', 'M2', 'M3', 'end_forces'):
                 setattr(self, name, np.asarray(recovered[name], dtype=float))
@@ -1087,7 +1098,8 @@ class MatrixSpyDialog(QDialog):
                     raise ValueError(analyzer.force_recovery_error)
                 forces = analyzer.end_forces
             else:
-                state = select_opensees_force_state(self.results, step_number)
+                from core.opensees_port.os_th_results import force_state
+                state = force_state(self.results, step_number)
                 record = state['opensees_forces'].get(self.element_id)
                 if not record:
                     raise ValueError(f"No OpenSees force data for element {self.element_id}.")

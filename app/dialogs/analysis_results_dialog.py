@@ -252,10 +252,13 @@ class AnalysisResultsDialog(QDialog):
         self.step_combo.clear()
 
         states = self.full_results.get("saved_states")
+        from core.opensees_port.os_th_results import is_opensees_th
         if states:
             self.step_combo.addItem("Final State", None)
             for st in states:
                 label = f"Step {st['step']} (load frac {st['step_frac']:.3f})"
+                if is_opensees_th(self.full_results.get("info")):
+                    label=f"Step {st['step']} · t = {st['time_s']:.3f} s"
                 self.step_combo.addItem(label, st)
             self.step_combo.setCurrentIndex(0)
             self.lbl_step.setVisible(True)
@@ -324,6 +327,8 @@ class AnalysisResultsDialog(QDialog):
         nl = self._nl_meta()                                                   
         NL_HEADERS = ["OutputCase", "CaseType", "Step", "StepFrac"]
 
+        from core.opensees_port.os_th_results import is_opensees_th
+        os_th = is_opensees_th(self.results.get("info"))
         if "base_reaction_min" in self.results and "base_reaction_max" in self.results:
             br_min = self.results["base_reaction_min"]
             br_max = self.results["base_reaction_max"]
@@ -341,6 +346,11 @@ class AnalysisResultsDialog(QDialog):
             ]
             headers = ["Envelope", f"Global FX ({u_force})", f"Global FY ({u_force})", f"Global FZ ({u_force})",
                        f"Global MX ({u_force}-{u_len})", f"Global MY ({u_force}-{u_len})", f"Global MZ ({u_force}-{u_len})"]
+            if os_th:
+                for label, key in (("Abs Max", "base_reaction_abs"), ("Selected state", "base_reaction")):
+                    if key in self.results:
+                        br_list.append(dict(Case=label, **{d: self.results[key][d] * (sf if d.startswith("F") else s_mom)
+                                                            for d in ("Fx","Fy","Fz","Mx","My","Mz")}))
             self.tab_base_reac = self.create_table(headers, br_list, ["Case", "Fx", "Fy", "Fz", "Mx", "My", "Mz"])
             self.tabs.addTab(self.tab_base_reac, "Base Reactions")
         elif "base_reaction" in self.results:
@@ -364,6 +374,8 @@ class AnalysisResultsDialog(QDialog):
         case_name = self.results.get("info", {}).get("case_name", "\u2014")
 
         is_ltha = "displacements_max" in self.results and "displacements_min" in self.results
+        if os_th:
+            is_ltha = False  # The final / selected committed state also has its own table.
 
         if "displacements" in self.results and not is_ltha:
             disp_data = []
@@ -405,6 +417,30 @@ class AnalysisResultsDialog(QDialog):
                 self._add_envelope_table(self.results[key], case_name, col_scales=[sl, sl, sl, 1.0, 1.0, 1.0], headers=disp_headers, tab_title=tab_name)
 
         self._add_virtual_measurements_tab(case_name, is_ltha, col_scales=[sl, sl, sl, 1.0, 1.0, 1.0])
+        if os_th and getattr(self.model, "virtual_measurements", None):
+            from core.opensees_port.os_th_results import history_file
+            from core.solver.LTHA.plot_function_sources import OpenSeesTHCaseData, VirtualMeasurementSource
+            path = self.case_combo.currentData() or self.results.get("history_path")
+            archive = history_file(self.results,path) if path else None
+            if archive and archive.is_file():
+                case = OpenSeesTHCaseData(path,self.results)
+                rows = []
+                try:
+                    for key,vm in self.model.virtual_measurements.items():
+                        if not vm.get("factors"): continue
+                        try:
+                            _,v,_=VirtualMeasurementSource(key,vm["factors"]).get_series(case)
+                        except (ValueError, KeyError):
+                            continue
+                        rotation=vm.get("type")=="Rotational"
+                        v=v*(1. if rotation else sl)
+                        rows.append(dict(name=vm.get("name",key),minimum=min(v),maximum=max(v),
+                                         absolute=max(abs(v)),unit="rad" if rotation else u_len))
+                finally:
+                    case.close()
+                table=self.create_table(["Measurement","Min","Max","Abs Max","Unit"],rows,
+                                        ["name","minimum","maximum","absolute","unit"])
+                self.tabs.addTab(table,"Virtual Measurements (Recorded History)")
 
         u_vel = f"{u_len}/s"
         vel_headers = ["Joint", "Load Case", f"V1 ({u_vel})", f"V2 ({u_vel})", f"V3 ({u_vel})", "RV1 (rad/s)", "RV2 (rad/s)", "RV3 (rad/s)"]

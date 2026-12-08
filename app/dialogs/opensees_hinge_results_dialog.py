@@ -308,7 +308,7 @@ def _build_geometry(model, section):
             nl_model = getattr(getattr(getattr(sec, "material", None), "nonlinear", None),
                                "os_confinement_model", None)
             tie_geometry = section_tie_geometry(shape, reinforcement, dia_lookup, opensees=True,
-                                                confinement_model=nl_model or "Mander")
+                                                confinement_model=nl_model)
             ties = [path for rows in tie_geometry.get("paths", [])
                     if (path := display_rows(rows, 2, 3))]
             segments = [segment for rows in tie_geometry.get("segments", [])
@@ -320,6 +320,14 @@ def _build_geometry(model, section):
         nl = getattr(getattr(sec, "material", None), "nonlinear", None)
         if nl is not None:
             confinement_model = str(getattr(nl, "os_confinement_model", "Mander") or "Mander")
+    # Recorded cells and section outlines must share the recorder's map frame.
+    # Convert both the saved drawing and the fallback current-model drawing.
+    if saved_geometry or sec is not None:
+        pts = pts[:, ::-1]
+        outline = [(z, y) for y, z in outline]
+        rebars = [(z, y, dia) for y, z, dia in rebars]
+        ties = [[(z, y) for y, z in path] for path in ties]
+        segments = [[(z, y) for y, z in line] for line in segments]
     source = "Saved analysis geometry" if saved_geometry else "Current model geometry (older results)"
     reference = "saved analysis" if saved_geometry else "model's"
     layout_names = {"rect": "Rectangular", "rect_octagonal": "RO: outer + octagonal hoop",
@@ -378,7 +386,9 @@ def _build_geometry(model, section):
     matched_bars = sum(h is not None for h in use_hits)
     know_concrete = bool(rebars) and matched_bars >= 0.5 * len(rebars)
     kinds = [k or ("Concrete" if know_concrete else "Fiber") for k in kinds]
-    cells = _cells_in_map_frame(build_fiber_cells(fibers, kinds), fibers)
+    cells = build_fiber_cells(fibers, kinds)
+    if not saved_geometry and sec is None:
+        cells = _cells_in_map_frame(cells, fibers)
     return {"xy": pts, "area": area, "kind": kinds, "tags": [_tag_text(f) for f in fibers],
             "cells": cells, "cell_paths": [Path(cell) if cell is not None else None for cell in cells],
             "outline": outline, "rebars": rebars, "tie": tie, "ties": ties, "segments": segments,
@@ -513,10 +523,12 @@ def _load_opensees_case(path, case_name):
             data = json.load(stream)
     except (OSError, ValueError, TypeError):
         return None
-    if not isinstance(data, dict) or data.get("status") != "SUCCESS":
+    from core.opensees_port.os_th_results import is_opensees_th
+    transient = isinstance(data,dict) and is_opensees_th(data.get("info"))
+    if not isinstance(data, dict) or (data.get("status") != "SUCCESS" and not (transient and data.get("status")=="INCOMPLETE")):
         return None
     info = data.get("info")
-    if not isinstance(info, dict) or info.get("type") != "Nonlinear Static":
+    if not isinstance(info, dict) or (info.get("type") != "Nonlinear Static" and not transient):
         return None
     if info.get("engine") != "opensees":
         return None
@@ -524,7 +536,7 @@ def _load_opensees_case(path, case_name):
     if not isinstance(raw_sections, dict) or not raw_sections:
         return None
     warnings = []
-    if info.get("failed_steps"):
+    if info.get("failed_steps") or (transient and data.get("status") == "INCOMPLETE"):
         warnings.append("Analysis stopped early. These are partial results through the last converged state.")
     for source in ("opensees_hinge_warnings", "hinge_warnings"):
         values = info.get(source) or []
@@ -557,6 +569,7 @@ def _load_opensees_case(path, case_name):
             records = state.get("hinge_states")
             steps.append({
                 "step": state.get("step", index),
+                **({"time_s":state.get("time_s")} if transient else {}),
                 "factor": state.get("load_factor", state.get("factor")),
                 "records": records if isinstance(records, dict) else {},
             })
@@ -668,7 +681,7 @@ class OpenSeesHingeResultsDialog(QDialog):
         self.status = "ok" if self._cases else "no_hinge_results"
         if self.status != "ok":
             self.build_warnings = [
-                "No successful OpenSees nonlinear static result contains recorded "
+                "No available OpenSees nonlinear result contains recorded "
                 "section responses. Run the OpenSees analysis again to record them."
             ]
             return
@@ -1002,8 +1015,8 @@ class OpenSeesHingeResultsDialog(QDialog):
         self.f_table.setRowCount(len(fibers))
         for row, fiber in enumerate(fibers):
             values = [str(row + 1), geo["kind"][row], geo["tags"][row],
-                      f"{geo['xy'][row, 1] * units['L']:.6g}",
-                      f"{0.0 - geo['xy'][row, 0] * units['L']:.6g}",
+                      f"{float(fiber['z']) * units['L']:.6g}",
+                      f"{-float(fiber['y']) * units['L']:.6g}",
                       f"{fiber['area'] * units['L'] ** 2:.6g}", "—", "—"]
             for column, value in enumerate(values):
                 self.f_table.setItem(row, column, QTableWidgetItem(value))
@@ -1108,6 +1121,8 @@ class OpenSeesHingeResultsDialog(QDialog):
         index = self.spin_step.value()
         step = case["steps"][index]
         self.lbl_step.setText(f"Step {step['step']} · {index + 1} / {len(case['steps'])}")
+        if step.get("time_s") is not None:
+            self.lbl_step.setText(f"t = {step['time_s']:.3f} s · {index+1} / {len(case['steps'])}")
         if section is None:
             self.lbl_section.setText("No recorded sections match the selected-frame filter.")
             self.lbl_warning.setText("")
@@ -1351,8 +1366,8 @@ class OpenSeesHingeResultsDialog(QDialog):
                     geo = self._geometry()
                     values += [self._fiber_index + 1, geo["kind"][self._fiber_index],
                                fiber_record.get("material_tag"),
-                               geo["xy"][self._fiber_index, 1] * units["L"],
-                               0.0 - geo["xy"][self._fiber_index, 0] * units["L"],
+                               float(fiber_record["z"]) * units["L"],
+                               -float(fiber_record["y"]) * units["L"],
                                history["strain"][index, self._fiber_index],
                                history["stress"][index, self._fiber_index] * units["S"]]
                 else:

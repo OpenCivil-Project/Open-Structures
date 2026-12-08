@@ -94,9 +94,17 @@ validation/peerV2
 validation/peerV3
 Output
 scratch
+/.pytest-work/
+/.pytest_cache/
 validation/V3_blind
 validation/V3_calib
 tests
+# Keep the three maintained OpenSees transient regression files.
+!/tests/
+/tests/*
+!/tests/test_opensees_time_history_linear.py
+!/tests/test_opensees_time_history_nonlinear.py
+!/tests/test_opensees_time_history_ui.py
 validation/V4
 validation/V5
 validation/V6

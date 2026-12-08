@@ -42,15 +42,16 @@ class _WorkerShim:
         self.output_path = payload["output_path"]
         self.case_type = payload["case_type"]
         self.case_name = payload["case_name"]
+        self._cancel_path = payload.get("cancel_path")
+        self.transient_marker = self._cancel_path + ".transient" if self._cancel_path else None
         self.signal_progress = _Signal(on_progress)
         self.signal_finished = _Signal(on_finished)
         self.batch_failed_steps = []
         self.batch_case_failures = []
 
     def isInterruptionRequested(self):
-        # Desktop process cancellation terminates this child. Cooperative
-        # checks are used by the in-process worker and headless runner.
-        return False
+        # Transient analysis checks between increments and solver retries.
+        return bool(self._cancel_path and os.path.exists(self._cancel_path))
 
 def _lower_priority():
     """
@@ -90,7 +91,11 @@ def main(argv=None):
                                                                                      
     if not getattr(sys, "frozen", False):
         root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        if root_dir not in sys.path:
+        if sys.flags.isolated:
+            sys.path.insert(0, root_dir)
+            from app import prefer_checkout_imports
+            prefer_checkout_imports(root_dir)
+        elif root_dir not in sys.path:
             sys.path.append(root_dir)
 
     chan = open(channel_path, "a", encoding="utf-8", buffering=1)

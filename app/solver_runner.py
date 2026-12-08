@@ -49,6 +49,7 @@ class SolverProcessRunner(QObject):
                 "output_path": self.output_path,
                 "case_type": self.case_type,
                 "case_name": self.case_name,
+                "cancel_path": self._payload_path + ".cancel",
             }, f)
         fd, self._channel_path = tempfile.mkstemp(prefix="oc_solver_", suffix=".log")
         os.close(fd)
@@ -85,7 +86,16 @@ class SolverProcessRunner(QObject):
     def isRunning(self):
         return self._proc is not None and self._proc.state() != QProcess.ProcessState.NotRunning
 
+    def is_transient_running(self):
+        return self.isRunning() and self._payload_path and (
+                self.case_type == "Time History" or os.path.exists(self._payload_path + ".cancel.transient"))
+
     def cancel(self):
+        if self.is_transient_running():
+            # Let the child serialize its last committed step before completing the run.
+            with open(self._payload_path + ".cancel", "a"):
+                pass
+            return
         self._emitted = True
         if self._timer is not None:
             self._timer.stop()
@@ -153,7 +163,9 @@ class SolverProcessRunner(QObject):
     def _cleanup(self):
         if self._timer is not None:
             self._timer.stop()
-        for p in (self._payload_path, self._channel_path):
+        for p in (self._payload_path, self._channel_path,
+                  self._payload_path and self._payload_path + ".cancel",
+                  self._payload_path and self._payload_path + ".cancel.transient"):
             if p:
                 try:
                     os.remove(p)

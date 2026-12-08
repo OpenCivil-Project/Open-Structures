@@ -1272,6 +1272,12 @@ class OpenCivilToOpenSees:
                     self.nl_elements.append(tag)
                     return
             if section.get("reinforcement"): self.unsupported.append(f"member {eid} (section '{sec_name}'): no convertible fiber section; kept elastic")
+        if self._transf_kind != "Linear" and self.load_cases.get(self.case_name, {}).get("type") == "Time History":
+            # ElasticTimoshenkoBeam uses a fixed local basis. A shear-flexible
+            # elastic section in forceBeamColumn honors the requested geometric transformation.
+            from core.opensees_port.os_th_input import geometric_elastic_beam
+            geometric_elastic_beam(self, tag, ni, nj, transf_tag, E, A, I22, I33, G, J, As3, As2)
+            return
         ops.element('ElasticTimoshenkoBeam',tag,ni,nj,E,G,A,J,I33,I22,As3,As2,transf_tag)
 
     def _cantilever_end(self, el, selection):
@@ -1366,11 +1372,13 @@ class OpenCivilToOpenSees:
     NL_LADDER_DEPTH = 4                                                                                     
     NL_RELAX_CEIL = 1e-5                                                                    
 
-    def _last_resort(self, size):
+    def _last_resort(self, size, analyze_step=None):
         """Smallest-increment step that still failed. Try (1) other algorithms with a real
         iteration budget, then (2) the same algorithms with a progressively relaxed tolerance.
         A step accepted at a relaxed tolerance is recorded in self._relaxed so the run can
         report it as approximate. Returns 0 on success, last OpenSees status otherwise."""
+        if analyze_step is None:
+            analyze_step = lambda _: ops.analyze(1)  # static integrator owns the increment
         perf = self._perf
         t, tol, mi = self._test
         strict_algs = [("ModifiedNewton", "-initial"), ("KrylovNewton",), ("NewtonLineSearch",), ("Broyden", 8)]
@@ -1392,7 +1400,7 @@ class OpenCivilToOpenSees:
                         ops.algorithm(*a)
                     except Exception:
                         continue
-                    ok = ops.analyze(1)
+                    ok = analyze_step(size)
                     perf["analyze_n"] += 1
                     if hasattr(self,"recovery"):
                         self.recovery.append(dict(case=self.active_case,size=size,algorithm=list(a),test=t,tolerance=tv,status=int(ok)))
@@ -1406,19 +1414,21 @@ class OpenCivilToOpenSees:
             self._restore_primary_alg()
         return ok
 
-    def _robust_step(self, set_integrator, size, on_ok, depth=0):
+    def _robust_step(self, set_integrator, size, on_ok, depth=0, analyze_step=None):
         """One increment of `size`. On failure the increment is halved (up to
         NL_MAX_CUTBACK_DEPTH times) -- cheap, and usually enough. The alternative
         algorithms are only tried at the smallest increment, as a last resort, so a
         stuck step no longer costs 4 full iteration limits at every cutback level.
         Cutback attempts are capped at 50 iterations (a converging Newton step does not
         need more). Returns 0 on success, non-zero OpenSees status on failure."""
+        if analyze_step is None:
+            analyze_step = lambda _: ops.analyze(1)  # static integrator owns the increment
         perf = self._perf
         set_integrator(size)
         if depth > 0:
             self._set_test(50)
         t0 = time.perf_counter()
-        ok = ops.analyze(1)
+        ok = analyze_step(size)
         perf["analyze_n"] += 1
         if ok or depth:
             if hasattr(self,"recovery"):
@@ -1430,13 +1440,13 @@ class OpenCivilToOpenSees:
                 try:
                     ops.algorithm("Newton")
                     self._set_test(50)
-                    ok = ops.analyze(1)
+                    ok = analyze_step(size)
                     perf["analyze_n"] += 1
                 finally:
                     self._restore_primary_alg()
                     self._set_test(50 if depth > 0 else None)
             if ok != 0 and depth >= self.NL_LADDER_DEPTH:
-                ok = self._last_resort(size)
+                ok = self._last_resort(size, analyze_step)
         perf["analyze_s"] += time.perf_counter() - t0
         if depth > 0:
             self._set_test()
@@ -1445,17 +1455,20 @@ class OpenCivilToOpenSees:
         if depth >= self.NL_MAX_CUTBACK_DEPTH:
             return ok
         half = size / 2.0
-        r = self._robust_step(set_integrator, half, on_ok, depth + 1)
+        r = self._robust_step(set_integrator, half, on_ok, depth + 1, analyze_step)
         if r != 0:
             return r
-        return self._robust_step(set_integrator, half, on_ok, depth + 1)
+        return self._robust_step(set_integrator, half, on_ok, depth + 1, analyze_step)
 
     def run_nonlinear_static_chain(self, chain, progress_callback=None, want_states=False, max_states=0):
         """Runs the cases in `chain` in order inside ONE OpenSees domain, so every
         case starts from the stressed state the previous one ended in (loadConst
         between cases = SAP2000's 'stiffness at end of nonlinear case').
         Returns an info dict describing the LAST case."""
-        from error_definitions import SolverException
+        try:
+            from error_definitions import SolverException
+        except ModuleNotFoundError:
+            from core.solver.linear_static.error_definitions import SolverException
         if progress_callback is None:
             def progress_callback(msg, pct):
                 pass
@@ -2180,34 +2193,26 @@ def _run_static_attempt(oc_data, output_json_path, case_name, progress_callback=
         progress_callback("Static analysis complete; equilibrium checked.",100)
     return ok
 
-def _nonlinear_static(oc_data, output_json_path, case_name, progress_callback=None):
+def build_nonlinear_domain(oc_data, case_name, progress_callback, *, for_transient=False):
+    """Build one domain using the target's elements and the strongest transformation in the chain.
+
+    For a transient target the returned chain contains only its static predecessors.
     """
-    Run one static case and return its success flag and result payload. Use the
-    native solver's JSON shape, plus the full control-node history and a CSV
-    alongside the results for comparison with test data.
-
-    Chaining: if the case has nl_params.continue_from_case, the predecessor
-    chain is re-run inside the same OpenSees domain first (gravity -> loadConst
-    -> next case), so no solver_worker state hand-off is needed. Only the target
-    case's results are written.
-
-    Everything in oc_data is SI (m, N); the CSV also gets display-unit columns.
-    """
-    import time
-    from error_definitions import SolverException
-
-    if progress_callback is None:
-        def progress_callback(msg, pct):
-            pass
-
-    progress_callback = _opensees_progress(progress_callback)
-
-    start_time = time.time()
+    try:
+        from error_definitions import SolverException
+    except ModuleNotFoundError:
+        from core.solver.linear_static.error_definitions import SolverException
     lcs = {lc['name']: lc for lc in oc_data.get('load_cases', [])}
     if case_name not in lcs:
         raise SolverException("E104", f"Case '{case_name}' not found (OpenSees engine).")
 
-    chain, cur = [], case_name
+    target = lcs[case_name]
+    cur = case_name
+    if for_transient:
+        if target.get("type") != "Time History" or target.get("th_subtype", "Nonlinear") != "Nonlinear":
+            raise SolverException("E104", "Static preload requires a nonlinear Time History target.")
+        cur = (target.get("nl_params") or {}).get("continue_from_case") or target.get("continue_from_case")
+    chain = []
     while cur:
         if cur in chain:
             raise SolverException("E104", f"Circular 'continue from case' chain at '{cur}'.")
@@ -2223,7 +2228,7 @@ def _nonlinear_static(oc_data, output_json_path, case_name, progress_callback=No
 
     rank = {"None": 0, "P-Delta": 1, "Large Displacements": 2}
     kinds = ["Linear", "PDelta", "Corotational"]
-    worst = max(rank.get(lcs[c].get('geom_nonlin', 'None'), 0) for c in chain)
+    worst = max(rank.get(lcs[c].get('geom_nonlin', 'None'), 0) for c in [*chain, case_name])
     target_blk = dict(OpenCivilToOpenSees.NL_DEFAULT_BLOCK)
     target_blk.update(lcs[case_name].get('opensees') or {})
 
@@ -2232,6 +2237,46 @@ def _nonlinear_static(oc_data, output_json_path, case_name, progress_callback=No
     conv.configure_nonlinear(kinds[worst], target_blk)
     progress_callback(f"INTEGRATION: {conv._nl_hinge}",11)
     conv.build_model(case_name)
+
+    return conv, chain, worst
+
+
+def run_static_preloads(conv, chain, progress_callback):
+    """Leave verified static loads and stresses committed at time zero for the next analysis."""
+    if not chain:
+        return {"verified_cases": [], "equilibrium": None, "failed": None}
+    info = conv.run_nonlinear_static_chain(chain, progress_callback)
+    if not info["failed"]:
+        for receipt in info["verified_cases"]:
+            receipt["role"] = "internal preload"
+        ops.loadConst("-time", 0.0)
+    return info
+
+
+def _nonlinear_static(oc_data, output_json_path, case_name, progress_callback=None):
+    """
+    Run one static case and return its success flag and result payload. Use the
+    native solver's JSON shape, plus the full control-node history and a CSV
+    alongside the results for comparison with test data.
+
+    Chaining: if the case has nl_params.continue_from_case, the predecessor
+    chain is re-run inside the same OpenSees domain first (gravity -> loadConst
+    -> next case), so no solver_worker state hand-off is needed. Only the target
+    case's results are written.
+
+    Everything in oc_data is SI (m, N); the CSV also gets display-unit columns.
+    """
+    import time
+
+    if progress_callback is None:
+        def progress_callback(msg, pct):
+            pass
+
+    progress_callback = _opensees_progress(progress_callback)
+
+    start_time = time.time()
+    conv, chain, worst = build_nonlinear_domain(oc_data, case_name, progress_callback)
+    lcs = conv.load_cases
 
     progress_callback(f"OPENSEES NONLINEAR STATIC  | chain: {' -> '.join(chain)}", 12)
     if len(chain) > 1:

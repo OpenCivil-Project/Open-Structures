@@ -390,7 +390,10 @@ class ForceDiagramBuilder:
         """Use recorded OpenSees forces without importing the Qt/native analyzer."""
         self.force_recovery_error = None
         try:
-            state = select_opensees_force_state(results, self.step_number)
+            from core.opensees_port.os_th_results import force_state, diagram, is_opensees_th
+            transient = is_opensees_th(results.get("info"))
+            state = (force_state(results, self.step_number) if transient else
+                     select_opensees_force_state(results, self.step_number))
             records = state['opensees_forces']
             recovered = {}
             for el_id in self.model.elements:
@@ -399,7 +402,8 @@ class ForceDiagramBuilder:
                 record = records.get(str(el_id))
                 if record is None:
                     raise ValueError(f"OpenSees force data for element {el_id} is unavailable.")
-                recovered[el_id] = recover_member_forces(record, num_stations=self.n_stations)
+                recovered[el_id] = (diagram(results, self.step_number, record, self.n_stations) if transient else
+                                    recover_member_forces(record, num_stations=self.n_stations))
             return recovered
         except (KeyError, TypeError, ValueError) as exc:
             self.force_recovery_error = f"OpenSees member forces unavailable: {exc}"

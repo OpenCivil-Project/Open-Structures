@@ -963,12 +963,14 @@ class AddSectionDialog(QDialog):
                 shape = ({"type": "rectangular", "b": p["b"], "h": p["h"]}
                          if st == "rect" else {"type": "octagonal" if st == "oct" else "circular",
                                                 "d": p["oct_d"] if st == "oct" else p["circ_d"]})
+                open_sees = str(getattr(self.model, "analysis_engine", "native")).lower() == "opensees"
+                material = self.model.materials.get(self.mat_combo.currentText())
+                default_law = None if open_sees and material is None else "Mander"
                 tie_geometry = section_tie_geometry(
                     shape, reinf,
                     {bar["id"]: bar["diameter"] for bar in getattr(self.model, "rebar_sizes", [])},
-                    opensees=str(getattr(self.model, "analysis_engine", "native")).lower() == "opensees",
-                    confinement_model=getattr(getattr(self.model.materials.get(self.mat_combo.currentText()),
-                                                      "nonlinear", None), "os_confinement_model", "Mander"),
+                    opensees=open_sees,
+                    confinement_model=getattr(getattr(material, "nonlinear", None), "os_confinement_model", default_law),
                 )
 
         p["rebars"] = rebars

@@ -609,7 +609,9 @@ class StructuralModel:
                 **({"staged_initial_active": copy.deepcopy(lc.staged_initial_active),
                     "stages": copy.deepcopy(lc.stages)}
                    if lc.case_type == "Staged Analysis" else {}),
-                "mass_source": lc.mass_source,
+                "mass_source": (next(iter(self.mass_sources), "Default")
+                                if lc.case_type == "Time History" and lc.mass_source == "Default"
+                                and "Default" not in self.mass_sources else lc.mass_source),
                 "geom_nonlin": getattr(lc, 'geom_nonlin', 'None'),
                 "nl_params": {
                     "max_total_steps": getattr(lc, 'max_total_steps', 200),
@@ -633,7 +635,8 @@ class StructuralModel:
                     "min_saved_states": getattr(lc, 'min_saved_states', 1),
                     "max_saved_states": getattr(lc, 'max_saved_states', 100),
                     "save_positive_disp_only": getattr(lc, 'save_positive_disp_only', False),
-                    "continue_from_case": getattr(lc, 'continue_from_case', None),
+                    "continue_from_case": (None if lc.case_type == "Time History" and lc.th_subtype == "Linear"
+                                           else getattr(lc, 'continue_from_case', None)),
                     "load_application": getattr(lc, 'load_application', "Full Load"),
                     "disp_control_node_id": getattr(lc, 'disp_control_node_id', None),
                     "disp_control_dof": getattr(lc, 'disp_control_dof', "U1"),
@@ -649,6 +652,7 @@ class StructuralModel:
                     "max_step_attempts": getattr(lc, 'max_step_attempts', 0)
                 },
                 "opensees": get_opensees_block(lc),
+                **(lc.time_history_settings() if lc.case_type == "Time History" else {}),
                 "num_modes": getattr(lc, 'num_modes', 12),
                 **({"eigen_tol": getattr(lc, 'eigen_tol', 1e-9),
                     "buckling_segments": getattr(lc, 'buckling_segments', 8)}
@@ -1536,6 +1540,15 @@ class StructuralModel:
                 new_lc.modal_damping = lc_data.get("modal_damping", 0.05)
                 new_lc.damping = lc_data.get("ltha_damping", 0.05)
                 new_lc.ltha_loads = [tuple(x) for x in lc_data.get("ltha_loads", [])]
+                if c_type == "Time History":
+                    for key in TH_CASE_DEFAULTS:
+                        if key in lc_data:
+                            setattr(new_lc, key, lc_data[key])
+                    new_lc.th_loads = normalize_th_loads(lc_data.get("th_loads", []))
+                    if not lc_data.get("mass_source"):
+                        new_lc.mass_source = next((s["name"] for s in data.get("mass_sources", [])), "Default")
+                    if new_lc.th_subtype == "Linear":
+                        new_lc.continue_from_case = None
 
                 self.load_cases[name] = new_lc
 
@@ -3836,6 +3849,32 @@ def get_opensees_block(case):
     blk["load_history"] = list(blk.get("load_history") or [])
     return blk
 
+TH_CASE_DEFAULTS = {
+    "th_subtype": "Nonlinear",
+    "th_dt": 0.0, "th_duration": 0.0, "th_free_vib_tail": 0.0,
+    "th_integrator": "Newmark", "th_gamma": 0.5, "th_beta": 0.25, "th_alpha": 0.9,
+    "th_damping_mode": "Rayleigh", "th_t1": 0.0, "th_t2": 0.0, "th_zeta": 0.05,
+    "th_rayleigh_override": False, "th_alpha_m": 0.0, "th_beta_k": 0.0,
+    "th_rayleigh_stiffness": None, "th_output_stride": 1, "th_collapse_drift_limit": None,
+}
+
+
+def normalize_th_loads(loads):
+    """Canonical OpenSees excitation directions; the multiplier converts the record to m/s²."""
+    from math import isfinite
+    directions = {"X": "U1", "Y": "U2", "Z": "U3", "U1": "U1", "U2": "U2", "U3": "U3"}
+    rows, used = [], set()
+    for direction, function, scale in loads:
+        dof = directions.get(str(direction).strip().upper())
+        if not dof or dof in used:
+            raise ValueError("Time History requires at most one motion per direction (U1, U2, U3).")
+        if not function or not isfinite(float(scale)):
+            raise ValueError(f"Time History {dof} requires a function name and a finite scale factor.")
+        rows.append((dof, str(function), float(scale)))
+        used.add(dof)
+    return rows
+
+
 class LoadCase:
     def __init__(self, name, case_type="Linear Static"):
         self.name = name
@@ -3895,6 +3934,26 @@ class LoadCase:
         self.num_modes = 12
         self.modal_fiber_hinges = False                                                                 
         self.ltha_loads = []
+        self.th_loads = []
+        for key, value in TH_CASE_DEFAULTS.items():
+            setattr(self, key, value)
+
+    @property
+    def th_rayleigh_stiffness(self):
+        return self._th_stiffness or ("Initial" if self.th_subtype == "Linear" else "Committed")
+
+    @th_rayleigh_stiffness.setter
+    def th_rayleigh_stiffness(self, value):
+        if value not in (None, "Initial", "Committed"):
+            raise ValueError("Rayleigh stiffness must be Initial or Committed.")
+        self._th_stiffness = value
+
+    def time_history_settings(self):
+        settings = {key: getattr(self, key) for key in TH_CASE_DEFAULTS}
+        # Preserve an implicit subtype default across a save, reload and subtype change.
+        settings["th_rayleigh_stiffness"] = self._th_stiffness
+        settings["th_loads"] = normalize_th_loads(self.th_loads)
+        return settings
 
 class LoadCombination:
     def __init__(self, name, combo_type="Linear Add"):

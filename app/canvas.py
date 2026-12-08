@@ -5156,7 +5156,7 @@ void main() {
             self._rebuild_area_interior_lines()
         self.update()
         
-    def load_ltha_history(self, npz_path, dt, accel=None):
+    def load_ltha_history(self, npz_path, dt, accel=None, *, opensees_th=False):
         """
         Loads the LTHA time history from a .npz file saved by ltha_engine.
         accel can be:
@@ -5182,6 +5182,8 @@ void main() {
         try:
             with np.load(npz_path, allow_pickle=False) as data:
                 history = {k[5:]: data[k] for k in data.files if k.startswith("node_")}
+                if opensees_th:
+                    self.opensees_th_times = data["time"]
             if not history:
                 raise ValueError("No nodal displacement history found")
             n_steps = next(iter(history.values())).shape[0]
@@ -5217,6 +5219,7 @@ void main() {
             if hasattr(self, attr):
                 delattr(self, attr)
         self.ltha_accel = None
+        self.opensees_th_times = None
         self.ltha_highlight = None
         self._selection_ltha_live = False
         self.ltha_hinge_state_idx = None
@@ -8804,6 +8807,10 @@ void main() {
         t_tot    = (ltha_n - 1) * ltha_dt if ltha_n > 1 else 1.0
         current_step = getattr(self, 'ltha_current_step', 0)
         t_cur    = current_step * ltha_dt
+        times = getattr(self, "opensees_th_times", None)
+        if times is not None:
+            t_tot = float(times[-1]) or 1.0
+            t_cur = float(times[current_step])
 
         dir_colors = {
             "X": QColor(80,  200, 120, 220),
@@ -8862,6 +8869,8 @@ void main() {
                 prev_pt  = None
                 for i in range(0, n, step):
                     pxi = plot_x0 + (i / (n - 1)) * plot_w
+                    if times is not None:
+                        pxi = plot_x0 + times[i] / t_tot * plot_w
                     pyi = mid_y - (accel[i] / a_max) * (row_h_p / 2.0) * 0.82
                     pt  = QPointF(pxi, pyi)
                     if prev_pt is not None:

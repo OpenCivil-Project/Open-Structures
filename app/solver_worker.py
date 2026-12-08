@@ -109,6 +109,29 @@ def _opensees_static(input_path, output_path, name, progress):
     return False, outcome, f"{location}: {outcome}. {reason}"
 
 
+def _opensees_th(worker, output, name, progress):
+    from core.opensees_port.os_time_history import run_opensees_time_history
+    with open(worker.input_path, encoding="utf-8-sig") as stream:
+        raw = json.load(stream)
+    if (raw.get("info") or {}).get("analysis_engine") != "opensees":
+        raise ValueError("Time History requires the OpenSees analysis engine.")
+    marker = getattr(worker, "transient_marker", None)
+    if marker:
+        open(marker, "a").close()
+    try:
+        ok = run_opensees_time_history(raw, output, name, progress, cancel_check=worker.isInterruptionRequested)
+    finally:
+        if marker and os.path.exists(marker):
+            os.remove(marker)
+    with open(output, encoding="utf8") as stream:
+        result = json.load(stream)
+    outcome = result["info"]["analysis_outcome"]
+    message = f"{name}: {outcome}"
+    if result["status"] == "INCOMPLETE":
+        message += f" at t = {result['info']['stopped_time_s']:.3f} s; partial history saved"
+    return ok, outcome, message + ". " + (result.get("error") or "")
+
+
 def run_staged_analysis(*args, **kwargs):
     from core.solver.staged_analysis import run_staged_analysis as run
     return run(*args, **kwargs)
@@ -219,6 +242,12 @@ class SolverWorker(QThread):
             self.batch_failed_steps = []
                                                                           
             self.batch_case_failures = []
+            if self.case_type == "Time History":
+                from progress import make_callback
+                ok, outcome, message = _opensees_th(self,self.output_path,self.case_name,make_callback(self.signal_progress.emit))
+                # The first signal argument tells the desktop whether it can open results.
+                self.signal_finished.emit(ok or outcome in ("incomplete", "collapse_limit_reached", "cancelled"), message)
+                return
 
             # A single OpenSees static job writes its own result and replays
             # preload in memory. Keep independently requested sibling results.
@@ -299,6 +328,19 @@ class SolverWorker(QThread):
                                                              "message": "Staged sequence stopped; accepted stages are retained."})
                             raise RuntimeError(f"Staged sequence '{base_case_name}' stopped; later batch cases were not run.")
 
+                    elif c_type == "Time History":
+                        ok, outcome, message = _opensees_th(self,case_output_path,base_case_name,cb)
+                        self.batch_case_details[base_case_name] = {"status":outcome,"message":message}
+                        # A dynamic history has no single simultaneous static combination state.
+                        excluded_from_combos[base_case_name] = f"{base_case_name}: transient case"
+                        if not ok:
+                            self.batch_case_failures.append({"case":base_case_name,"message":message,
+                                                           "transient_history":outcome in ("incomplete","cancelled","collapse_limit_reached")})
+                        cb(message,progress_val)
+                        if outcome == "cancelled":
+                            self.signal_finished.emit(True, message)
+                            return
+                        continue
                     elif c_type == "Nonlinear Static":
                         if getattr(temp_model, "analysis_engine", "native") == "opensees":
                             ok, outcome, message = _opensees_static(self.input_path, case_output_path, base_case_name, cb)
@@ -1136,6 +1178,11 @@ class SolverWorker(QThread):
                         failure["batch_outcome"] = "partial success" if complete else "failed"
                         failure["completed_cases"] = complete
                         failure["verified_siblings"] = details
+                    partial_histories = [n for n, detail in self.batch_case_details.items()
+                                         if detail["status"] in ("incomplete", "collapse_limit_reached")]
+                    if partial_histories and not complete:
+                        self.signal_finished.emit(True, "Incomplete Time History results: " + ", ".join(partial_histories))
+                        return
                     self.signal_finished.emit(bool(complete), "Partial success: "+", ".join(complete)+
                         ". Failed: "+", ".join(sorted(failed_names)) if complete else "All requested cases failed: "+", ".join(sorted(failed_names)))
                 else:
