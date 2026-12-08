@@ -104,8 +104,10 @@ class ActualCompatibilityMatrixTests(unittest.TestCase):
                         before["load_cases"][0]["opensees"].update(fiber_size_ratio=4, n_int_pts=3)
                         self.assertEqual(data, before)
                         AUDIT_ROWS.append(row)
-        self.assertEqual(len(AUDIT_ROWS), 120)
-        self.assertEqual(sum(r["status"] == "passed" for r in AUDIT_ROWS), 104)
+        total = len(osc.MODELS) * len(osm.CONCRETE_MODELS) * len(LAYOUTS)
+        unsupported = len(osm.CONCRETE_MODELS) * len({"hoop", "spiral"}.intersection(LAYOUTS))
+        self.assertEqual(len(AUDIT_ROWS), total)
+        self.assertEqual(sum(r["status"] == "passed" for r in AUDIT_ROWS), total - unsupported)
 
     def test_reference_envelope_tracks_equations_and_is_reversible(self):
         for choice in ("ModifiedKentPark", "SaatciogluRazvi"):
@@ -208,6 +210,47 @@ class ActualCompatibilityMatrixTests(unittest.TestCase):
                 data["materials"][0]["nonlinear"].update(core_eps_cu_mode="User", core_eps_cu_user=-1e-5)
                 actual = NonlinearSectionBuilder(data).plan_section(data["sections"][0]["name"]).concrete["core"]["params"]
                 self.assertEqual(actual, expected)
+
+    def test_high_strength_peak_strain_reaches_native_compression_laws(self):
+        fc, ec, eps_c0 = 99.5e6, 33.24e9, .0033
+        for choice, layout in (("ModifiedKentPark", "rect"),
+                               ("SaatciogluRazvi", "rect"),
+                               ("SaatciogluRazvi", "spiral")):
+            for law in ("Concrete04", "Concrete02", "Concrete07"):
+                with self.subTest(calculator=choice, layout=layout, law=law):
+                    data = combination_data(choice, law, layout)
+                    data["materials"][0].update(fy=fc, E=ec)
+                    data["materials"][0]["nonlinear"].update(eps_c0=eps_c0)
+                    self.ops.wipe()
+                    self.ops.model("basic", "-ndm", 3, "-ndf", 6)
+                    builder = NonlinearSectionBuilder(data, self.ops, fiber_size_ratio=4)
+                    built = builder.build_section(data["sections"][0]["name"])
+                    self.assertIsNotNone(built, builder.warnings)
+                    for role in ("cover", "core"):
+                        material = built["plan"].concrete[role]
+                        ctx = material["params"]
+                        peak, strength = -ctx["epsc0"], -ctx["fpc"]
+                        if role == "core":
+                            conf = ctx["confinement"]
+                            if choice == "ModifiedKentPark":
+                                self.assertAlmostEqual(peak, eps_c0 * conf["K"])
+                                self.assertAlmostEqual(conf["eps20"] - peak, .8 / conf["Z_m"])
+                                self.assertGreaterEqual(conf["epscu"], peak + eps_c0 - .002)
+                            else:
+                                self.assertAlmostEqual(peak, eps_c0 * (1 + 5 * conf["K_sr"]))
+                                self.assertAlmostEqual(conf["eps85"], 260 * conf["rho_s"] * peak + eps_c0 + .0018)
+                        else:
+                            self.assertAlmostEqual(peak, eps_c0)
+                        self.assertLess(strength / peak, ec)
+                        # Concrete02 fixes its tangent at twice the peak secant.
+                        expected = 2 * strength / peak if law == "Concrete02" else ec
+                        self.ops.testUniaxialMaterial(builder._mat_cache[material["key"]])
+                        self.assertAlmostEqual(self.ops.getTangent(), expected, delta=expected * .02)
+                        self.ops.setStrain(-1e-7)
+                        self.assertAlmostEqual(self.ops.getTangent(), expected, delta=expected * .02)
+                        self.assertAlmostEqual(self.ops.getStress() / -1e-7, expected, delta=expected * .02)
+                        self.ops.setStrain(-peak)
+                        self.assertAlmostEqual(self.ops.getStress(), -strength, delta=strength * .015)
 
     def test_invalid_peak_secant_modulus_is_rejected_with_the_material_name(self):
         for law in ("ConcreteCM", "Concrete06", "Concrete07"):

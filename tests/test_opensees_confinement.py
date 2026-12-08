@@ -44,6 +44,16 @@ class ModifiedKentParkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceed peak"):
             modified_kent_park(30e6, .01, 400e6, .3, .1, ultimate_strain=.001)
 
+    def test_increased_unconfined_peak_moves_the_tail_without_changing_its_slope(self):
+        args = (99.5e6, 0., 400e6, .3, .1)
+        original = modified_kent_park(*args)
+        revised = modified_kent_park(*args, eps_c0=.0033)
+        self.assertEqual(revised["Z_m"], original["Z_m"])
+        self.assertAlmostEqual(revised["eps20"] - original["eps20"], .0013)
+        self.assertAlmostEqual(revised["epscu"], .0046)
+        with self.assertRaisesRegex(ValueError, "exceed peak"):
+            modified_kent_park(*args, eps_c0=.0033, ultimate_strain=.003)
+
 
 class SaatciogluRazviTests(unittest.TestCase):
     def test_fixed_mpa_conversion_reference(self):

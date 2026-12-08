@@ -3766,11 +3766,14 @@ class StructuralModel:
                 load_direction=load_direction, load_type=load_type
             )
 
-from core.opensees_port.os_rung_worker import DEFAULT_RUNG_SECONDS
+from core.opensees_port.os_rung_worker import DEFAULT_RUNG_SECONDS, DEFAULT_STALL_SECONDS, DEFAULT_WALL_SECONDS
 
 OPENSEES_CASE_DEFAULTS = {
     "equilibrium_recovery": False,
     "recovery_rung_timeout_seconds": DEFAULT_RUNG_SECONDS,
+    "recovery_marching_watchdog": False,
+    "recovery_stall_timeout_seconds": DEFAULT_STALL_SECONDS,
+    "recovery_max_wall_seconds": DEFAULT_WALL_SECONDS,
     "test_type": "NormDispIncr",
     "tolerance": 1e-6,
     "max_iter": 50,

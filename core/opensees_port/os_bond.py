@@ -23,8 +23,9 @@ def _keys(value, allowed, path):
 def validate_member_settings(block):
     if not isinstance(block, dict):
         raise ValueError("OpenSees settings must be an object")
-    from core.opensees_port.os_rung_worker import rung_seconds
+    from core.opensees_port.os_rung_worker import rung_seconds, watchdog_settings
     rung_seconds(block)
+    watchdog_settings(block)
     for name in ("bar_slip", "safety_check", "relax_on_fail", "equilibrium_recovery"):
         if name in block and type(block[name]) is not bool:
             raise ValueError(f"{name} must be true or false")
@@ -104,20 +105,25 @@ def interface(conv, builder, ni, nj, sec_name, axes, assignment, concrete_tag):
     """
     ops = builder.ops
     plan = builder.plan_section(sec_name)
-    if plan.design != "column" or not plan.slip:
-        raise ValueError("fully anchored uniform longitudinal column bars with known fy/fu are required")
+    if plan.design != "column" or not plan.slip or (plan.intermediate_bars and not plan.intermediate_slip):
+        raise ValueError("fully anchored longitudinal column bars with known fy/fu for every group are required")
     if assignment.get("anchorage") not in ("measured","assumed") or not str(assignment.get("source","")).strip():
         raise ValueError("identify the fully anchored connection and its source/assumption")
     fc, fc_source = assignment.get("fc_adj_Pa"), assignment.get("fc_source","missing")
     if (fc is None and fc_source!="missing") or (fc is not None and
             (fc_source not in ("measured","assumed") or not math.isfinite(fc) or fc<=0)):
         raise ValueError("adjoining concrete strength must have a positive value and measured/assumed source, or be missing")
-    p = parameters(**plan.slip,fc_adj=fc,b=builder.slip_b,R=builder.slip_R,
-                   sy_mult=builder.slip_sy_mult,su_mult=builder.slip_su_mult,
-                   sy_m=assignment.get("sy_m"),su_m=assignment.get("su_m"))
-    bond=builder._new("mat")
-    command=native_command(bond,p)
-    ops.uniaxialMaterial(*command)
+    def emit(bar):
+        p = parameters(**bar,fc_adj=fc,b=builder.slip_b,R=builder.slip_R,
+                       sy_mult=builder.slip_sy_mult,su_mult=builder.slip_su_mult,
+                       sy_m=assignment.get("sy_m"),su_m=assignment.get("su_m"))
+        tag = builder._new("mat")
+        command = native_command(tag, p)
+        ops.uniaxialMaterial(*command)
+        return tag, command, p
+    bond, command, p = emit(plan.slip)
+    if plan.intermediate_bars:
+        mid_bond, mid_command, mid_params = emit(plan.intermediate_slip)
     x, y, z = np.asarray(axes[0]), -np.asarray(axes[2]), np.asarray(axes[1])
     # Concrete and (zero-stress) bar areas share the original fiber centroid.
     mesh=builder.mesh_summary(plan,axes)
@@ -133,7 +139,7 @@ def interface(conv, builder, ni, nj, sec_name, axes, assignment, concrete_tag):
         by,bz=builder._to_os(cy,cz); area+=a; sy+=a*by; sz+=a*bz
     center=(sy/area,sz/area)
     bars=[]
-    for cy,cz,a in plan.bars:
+    for i, (cy,cz,a) in enumerate(plan.bars):
         by,bz=builder._to_os(cy,cz)
         arm=(by-center[0])*y+(bz-center[1])*z
         ends=[]
@@ -144,9 +150,14 @@ def interface(conv, builder, ni, nj, sec_name, axes, assignment, concrete_tag):
             conv.rigid_slaves.setdefault(master,[]).append(aux)
             ends.append(aux)
         tag=conv._next_free_ele_tag; conv._next_free_ele_tag+=1
-        ops.element("truss",tag,*ends,a*KSI,bond)
+        ops.element("truss",tag,*ends,a*KSI,mid_bond if i in plan.intermediate_bars else bond)
         bars.append(dict(element=tag,area_m2=a,y_m=by,z_m=bz,unit_gauge_nodes=ends))
-    return dict(formulation=FORMULATION,assignment=dict(assignment),parameters_SI=p,
+        if plan.intermediate_bars:
+            bars[-1]["bar_group"] = "intermediate" if i in plan.intermediate_bars else "corner"
+    result = dict(formulation=FORMULATION,assignment=dict(assignment),parameters_SI=p,
                 yield_slip_source="measured override" if assignment.get("sy_m") is not None else "published equation; alpha=0.4",
                 ultimate_slip_source="measured override" if assignment.get("su_m") is not None else "ultimate/yield ratio",
                 command_ksi_in=command,concrete_element=concrete_tag,bars=bars,centroid_yz_m=center)
+    if plan.intermediate_bars:
+        result.update(intermediate_parameters_SI=mid_params, intermediate_command_ksi_in=mid_command)
+    return result

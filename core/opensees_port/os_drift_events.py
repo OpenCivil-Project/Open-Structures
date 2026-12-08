@@ -75,7 +75,7 @@ class DriftEventMonitor:
         self._springs = []
         self._targets = []
         self._limits = {}
-        self._masks = {}
+        self._fiber_indices = {}
         self._disabled = False
         self._init_springs()
         self._init_fibers()
@@ -195,38 +195,55 @@ class DriftEventMonitor:
                              "u_m": float(u), "V_N": V, "section": key, "strain": float(val)}
 
     def _capture_events(self, step, u, base_vec):
-        if len(self.events) == len(EVENT_ORDER):
+        events = self.events
+        if len(events) == len(EVENT_ORDER):
             return
         for key, tag, index, sec in self._targets:
             flat = self.ops.eleResponse(tag, "section", index, "fiberData2")
-            arr = np.asarray(flat, float).reshape(-1, 6)
-            mk = self._masks.get(key)
-            if mk is None:
-                roles = np.array([self._tag_role.get(int(t), "") for t in arr[:, 3]])
-                mk = {r: roles == r for r in ("steel", "cover", "core")}
-                if not mk["steel"].any():
+            indices = self._fiber_indices.get(key)
+            if indices is None:
+                if len(flat) % 6:
+                    raise ValueError("incomplete fiberData2 response")
+                by_role = {role: [] for role in ("steel", "cover", "core")}
+                for offset in range(3, len(flat), 6):
+                    role = self._tag_role.get(int(flat[offset]))
+                    if role in by_role:
+                        by_role[role].append(offset + 2)  # Strain in the native six-value fiber row.
+                if not by_role["steel"]:
                     raise RuntimeError("no fibers matched to the bar material tag")
-                self._masks[key] = mk
-            eps = arr[:, 5]
+                indices = self._fiber_indices[key] = (len(flat), by_role["steel"], by_role["cover"], by_role["core"])
+            expected, steel, cover, core = indices
+            if len(flat) != expected:
+                raise ValueError("fiberData2 response size changed")
             lim = self._limits[sec]
-            st = eps[mk["steel"]]
-            smax, smin = float(st.max()), float(st.min())
-            if smax >= lim["ey"]:
-                self._fire("first_yield", step, u, base_vec, key, smax)
-            if smin <= -lim["ey"]:
-                self._fire("bar_compression_yield", step, u, base_vec, key, smin)
-            if smax >= lim["esh"]:
-                self._fire("bar_hardening", step, u, base_vec, key, smax)
-            if smax >= lim["esu"]:
-                self._fire("bar_ultimate", step, u, base_vec, key, smax)
-            if mk["cover"].any() and "cover_cu" in lim:
-                cmin = float(eps[mk["cover"]].min())
+            # Only strain values can affect the event thresholds. Keep the native
+            # read at each accepted step and the ordering of first occurrences.
+            if "bar_ultimate" not in events or "bar_hardening" not in events or "first_yield" not in events:
+                st = np.asarray([flat[i] for i in steel], float)
+                smax = float(st.max())
+                if smax >= lim["ey"]:
+                    self._fire("first_yield", step, u, base_vec, key, smax)
+            else:
+                st = smax = None
+            if "bar_compression_yield" not in events:
+                if st is None:
+                    st = np.asarray([flat[i] for i in steel], float)
+                smin = float(st.min())
+                if smin <= -lim["ey"]:
+                    self._fire("bar_compression_yield", step, u, base_vec, key, smin)
+            if smax is not None:
+                if smax >= lim["esh"]:
+                    self._fire("bar_hardening", step, u, base_vec, key, smax)
+                if smax >= lim["esu"]:
+                    self._fire("bar_ultimate", step, u, base_vec, key, smax)
+            if cover and "cover_cu" in lim and ("cover_peak" not in events or "cover_spalling" not in events):
+                cmin = float(np.asarray([flat[i] for i in cover], float).min())
                 if cmin <= lim["cover_e0"]:
                     self._fire("cover_peak", step, u, base_vec, key, cmin)
                 if cmin <= lim["cover_cu"]:
                     self._fire("cover_spalling", step, u, base_vec, key, cmin)
-            if mk["core"].any() and "core_cu" in lim:
-                cmin = float(eps[mk["core"]].min())
+            if core and "core_cu" in lim and "core_crushing" not in events:
+                cmin = float(np.asarray([flat[i] for i in core], float).min())
                 if cmin <= lim["core_cu"]:
                     self._fire("core_crushing", step, u, base_vec, key, cmin)
 

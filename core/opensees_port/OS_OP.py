@@ -1460,6 +1460,7 @@ class OpenCivilToOpenSees:
             def progress_callback(msg, pct):
                 pass
         progress_callback = _opensees_progress(progress_callback)
+        watchdog_event = getattr(progress_callback, "watchdog_event", None)
         info = {"history": None, "states": [], "failed": None, "steps": 0,
                 "control_node": None, "control_dof": None}
         self.recovery=[]
@@ -1538,6 +1539,16 @@ class OpenCivilToOpenSees:
             base_pct = 20 + 70 * ci / n_cases
             span_pct = 70 / n_cases
 
+            def target_reached(index, total, *, display=False):
+                pct = base_pct + span_pct * index / total
+                message = f"Case '{name}': target {index}/{total} reached" if display else None
+                if watchdog_event:
+                    watchdog_event("target", ci, index, total, message, pct)
+                    if is_last and index == total:
+                        watchdog_event("finalizing", ci, index, total, "Finalizing OpenSees results...", 91)
+                elif message:
+                    progress_callback(message, pct)
+
             for pat_name, mult in lc.get('loads', []):
                 if mult == 0:
                     continue
@@ -1576,6 +1587,8 @@ class OpenCivilToOpenSees:
                 if is_last:
                     _set_strides(lam_total)
                 progress_callback(f"Case '{name}': load control, {len(lam_targets)} target(s), {lam_total} steps...", base_pct)
+                if watchdog_event:
+                    watchdog_event("targets", ci, 0, len(lam_targets))
                 self._setup_solution(blk)
                 set_int = lambda size: ops.integrator('LoadControl', size)
                 accepted = {"n": 0, "fraction": 0.0}
@@ -1596,6 +1609,8 @@ class OpenCivilToOpenSees:
                 for ti, tgt in enumerate(lam_targets):
                     delta = tgt - lam_cur
                     if abs(delta) <= 1e-15:
+                        if watchdog_event:
+                            target_reached(ti + 1, len(lam_targets))
                         continue
                     n = max(1, int(np.ceil(abs(delta) * lam_steps - 1e-9)))
                     dlam = delta / n
@@ -1611,6 +1626,8 @@ class OpenCivilToOpenSees:
                             info["failed"]={"case":name,"step":k,"status":int(r),"target_index":ti+1}
                             return info
                     lam_cur = tgt
+                    if watchdog_event:
+                        target_reached(ti + 1, len(lam_targets))
             else:
                 node = nlp.get('disp_control_node_id')
                 if node is None:
@@ -1679,6 +1696,8 @@ class OpenCivilToOpenSees:
                 set_int = lambda size, node=node, dof=dof: ops.integrator('DisplacementControl', node, dof, size)
                 progress_callback(f"Case '{name}': displacement control on joint {node}, "
                                   f"{len(targets)} target(s), ~{total} steps...", base_pct)
+                if watchdog_event:
+                    watchdog_event("targets", ci, 0, len(targets))
                 info["control_node"], info["control_dof"] = node, dof
                 if is_last and dof <= 3:
                     try:
@@ -1697,7 +1716,10 @@ class OpenCivilToOpenSees:
                 failed = False
                 for k, t in enumerate(targets):
                     delta = t - state["cmd"]
+                    display = (k + 1) % 20 == 0 or k + 1 == len(targets)
                     if abs(delta) <= 1e-15:
+                        if watchdog_event:
+                            target_reached(k + 1, len(targets), display=display)
                         continue
                     n = max(1, int(np.ceil(abs(delta) / step - 1e-9)))
                     du = delta / n
@@ -1715,9 +1737,8 @@ class OpenCivilToOpenSees:
                     if failed:
                         break
                     state["cmd"] = t                                                   
-                    if (k + 1) % 20 == 0 or k + 1 == len(targets):
-                        progress_callback(f"Case '{name}': target {k + 1}/{len(targets)} reached",
-                                          base_pct + span_pct * (k + 1) / len(targets))
+                    if watchdog_event or display:
+                        target_reached(k + 1, len(targets), display=display)
                 info["steps"] = done["n"]
                 if self._relaxed:
                     info["relaxed_steps"] = list(self._relaxed)
@@ -1741,6 +1762,8 @@ class OpenCivilToOpenSees:
                     "status":"balanced","checked_increments":balance.report["checked_increments"]-case_start_count})
             if not is_last:
                 ops.loadConst('-time', 0.0)
+                if watchdog_event:
+                    watchdog_event("preload", ci, 0, 0, f"Case '{name}': preload completed and balanced", base_pct + span_pct)
         _finish()
         return info
 
@@ -2007,11 +2030,17 @@ def _opensees_progress(cb):
     """Wraps a progress callback so (a) the percentage is always an int and
     (b) every status line is visibly tagged as coming from the OpenSees engine.
     Indented lines (warnings/sub-items) and blank lines are passed through as-is."""
-    def wrapped(msg, pct):
+    def tagged(msg):
         text = str(msg)
         if text and not text[0].isspace() and 'opensees' not in text.lower():
-            text = f"[OpenSees] {text}"
-        cb(text, int(round(pct)))
+            return f"[OpenSees] {text}"
+        return text
+    def wrapped(msg, pct):
+        cb(tagged(msg), int(round(pct)))
+    if event := getattr(cb, "watchdog_event", None):
+        def forward(kind, stage, index, total, message=None, percent=0):
+            event(kind, stage, index, total, tagged(message) if message is not None else None, percent)
+        wrapped.watchdog_event = forward
     return wrapped
 
 def run_opensees_linear_static(oc_data, output_json_path, case_name, progress_callback=None):
@@ -2109,14 +2138,13 @@ def _run_static_attempt(oc_data, output_json_path, case_name, progress_callback=
     log=path.with_suffix(".opensees.log")
     ops.logFile(str(log), "-noEcho")
     try:
-        ok=_nonlinear_static(oc_data,str(path),case_name,progress_callback)
+        ok,payload=_nonlinear_static(oc_data,str(path),case_name,progress_callback)
     except MechanismError as error:
         error.record.setdefault("case", case_name)
         if progress_callback:
             progress_callback(f"OpenSees {error.record['case']}: {error}", 98)
         payload={"status":"INVALID","info":{"engine":"opensees","type":"Nonlinear Static","case_name":case_name,
                  "analysis_outcome":error.record["outcome"],"failed_steps":[error.record],"warnings":[str(error)]}}
-        path.write_text(json.dumps(payload,indent=2),encoding="utf8")
         ok=False
     finally:
         import os
@@ -2125,12 +2153,12 @@ def _run_static_attempt(oc_data, output_json_path, case_name, progress_callback=
     if log.exists():
         with log.open(encoding="utf8",errors="replace") as lines:
             for line in lines:
-                if any(s in line.lower() for s in ("warning","unknown","not supported","failed","invalid")):
+                lower=line.lower()
+                if any(s in lower for s in ("warning","unknown","not supported","failed","invalid")):
                     message=line.strip()
-                    if any(s in message.lower() for s in ("input values in ksi","unknown","not supported","not implemented","ignoring","invalid material")) and message not in validity:
+                    if any(s in lower for s in ("input values in ksi","unknown","not supported","not implemented","ignoring","invalid material")) and message not in validity:
                         validity.append(message)
                     if message not in engine_warnings and len(engine_warnings)<100: engine_warnings.append(message)
-    payload=json.loads(path.read_text(encoding="utf8"))
     meta=payload["info"]
     meta.update(engine_log=str(log),engine_warnings=engine_warnings)
     # Convergence/cutback messages accompany rejected numerical attempts. A
@@ -2141,18 +2169,22 @@ def _run_static_attempt(oc_data, output_json_path, case_name, progress_callback=
         meta["warnings"].extend(validity)
         ok=False
     if not ok: payload["status"]="INCOMPLETE" if meta.get("analysis_outcome")=="incomplete" else "INVALID"
+    if progress_callback:
+        progress_callback("Writing results to disk...",96)
     with path.open("w",encoding="utf8") as stream:
         write_compact(payload,stream,n_items=1000000)
+    if progress_callback and not ok and meta.get("opensees_equilibrium") and meta["failed_steps"]:
+        failed=meta["failed_steps"][0]
+        progress_callback(f"OpenSees stopped in {failed['case']}: {failed}",98)
     if ok and progress_callback:
         progress_callback("Static analysis complete; equilibrium checked.",100)
     return ok
 
 def _nonlinear_static(oc_data, output_json_path, case_name, progress_callback=None):
     """
-    Runs one Nonlinear Static case through OpenSees (openseespy) -- v1: it runs,
-    and writes displacements / reactions / base reaction in the same JSON shape
-    as the native solver, plus the full control-node history (and a CSV next to
-    the results file) for comparing against test data.
+    Run one static case and return its success flag and result payload. Use the
+    native solver's JSON shape, plus the full control-node history and a CSV
+    alongside the results for comparison with test data.
 
     Chaining: if the case has nl_params.continue_from_case, the predecessor
     chain is re-run inside the same OpenSees domain first (gravity -> loadConst
@@ -2161,8 +2193,7 @@ def _nonlinear_static(oc_data, output_json_path, case_name, progress_callback=No
 
     Everything in oc_data is SI (m, N); the CSV also gets display-unit columns.
     """
-    import time, os
-    from result_writer import ResultWriter
+    import time
     from error_definitions import SolverException
 
     if progress_callback is None:
@@ -2221,6 +2252,9 @@ def _nonlinear_static(oc_data, output_json_path, case_name, progress_callback=No
     info = conv.run_nonlinear_static_chain(chain, progress_callback, want_states=want_states,
                                            max_states=int(tnl.get('max_saved_states', 100) or 0))
 
+    if watchdog_event := getattr(progress_callback, "watchdog_event", None):
+        # Give incomplete rungs time to serialize their failure evidence too.
+        watchdog_event("finalizing", len(chain) - 1, 0, 0)
     progress_callback("Extracting results...", 92)
     failed=info.get("failed")
     invalid=bool(failed and failed.get("outcome"))
@@ -2336,17 +2370,19 @@ def _nonlinear_static(oc_data, output_json_path, case_name, progress_callback=No
                      + ([f"[monitor] {info['monitor_error']}"] if info.get("monitor_error") else [])
                      + ([f"[monitor] {w}" for w in mon.warnings] if mon is not None else [])),
     }
-    progress_callback("Writing results to disk...", 96)
-    if invalid:
-        info["hinge_states"] = {}
-    writer = ResultWriter(output_json_path)
-    writer.write_results(results, meta_info, saved_states=saved_states,
-                         hinge_states=info["hinge_states"])
-
-    if failed:
-        progress_callback(f"OpenSees stopped in {failed['case']}: {failed}",98)
-        return False
-    return True
+    # Match ResultWriter's top-level schema. The attempt adds native log
+    # diagnostics in memory, then serializes this payload exactly once.
+    payload = {"status": "SUCCESS", "info": meta_info,
+               "restrained_nodes": results.get("restrained_nodes", []),
+               "displacements": results["displacements"], "reactions": results["reactions"],
+               "base_reaction": results.get("base_reaction", {})}
+    if "opensees_forces" in results:
+        payload["opensees_forces"] = results["opensees_forces"]
+    if saved_states is not None:
+        payload["saved_states"] = saved_states
+    if invalid or info["hinge_states"] is not None:
+        payload["hinge_states"] = {} if invalid else info["hinge_states"]
+    return not bool(failed),payload
 
 if __name__ == '__main__':
     import sys

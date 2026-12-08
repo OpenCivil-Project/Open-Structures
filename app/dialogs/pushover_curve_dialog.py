@@ -1295,7 +1295,7 @@ class PushoverCurveDialog(QDialog):
                       rc.get("x_unit"), rc.get("y_unit"), rc.get("flip_x"), rc.get("flip_y"),
                       rc.get("scale_x"), rc.get("scale_y"), rc.get("ram_to_fh", False),
                       rc.get("L_top"), rc.get("L_bottom"), rc.get("arm_unit"),
-                      rc.get("L_inflection_m")) for _, rc in refs))
+                      rc.get("L_inflection_m"), rc.get("ram_moment_mode")) for _, rc in refs))
         if key == self._metrics_key:
             return
         self._metrics_key = key

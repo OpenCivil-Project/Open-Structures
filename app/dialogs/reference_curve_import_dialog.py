@@ -28,7 +28,7 @@ from app.ui.theme import apply_dialog_style, style_plot_axes, COLORS, CurveStyle
 from core.reference_curve import (
     parse_numeric_table, make_reference_curve, curve_raw, LENGTH_UNITS, FORCE_UNITS,
     read_peer_reference_metadata,
-    ram_correction_unavailable, ram_force_adjustment, reference_curve_label,
+    ram_correction_unavailable, ram_force_adjustment, reference_curve_label, RAM_FIELDS, RAM_MOMENT_MODES,
 )
 
 
@@ -93,6 +93,11 @@ class ReferenceForceConversionDialog(QDialog):
             arm_unit = length_unit
         self.combo_arm_unit.setCurrentIndex(max(0, self.combo_arm_unit.findData(arm_unit)))
         self.parameter_form.addRow("Pin geometry unit", self.combo_arm_unit)
+        self.combo_ram_moment_mode = QComboBox()
+        for mode, title in RAM_MOMENT_MODES.items():
+            self.combo_ram_moment_mode.addItem(title, mode)
+        self.combo_ram_moment_mode.setCurrentIndex(max(0, self.combo_ram_moment_mode.findData(record.get("ram_moment_mode"))))
+        self.parameter_form.addRow("Type IV conversion", self.combo_ram_moment_mode)
         self.edits = {}
         for key, caption in (("Lmeas_m", "Displacement measurement height"),
                              ("L_inflection_m", "Lateral load height"),
@@ -102,7 +107,7 @@ class ReferenceForceConversionDialog(QDialog):
             self.edits[key] = edit
             self.parameter_form.addRow(caption, edit)
         self.edit_axial_load.setToolTip("Positive for compression. Enter the load used in the model or test.")
-        self.edits["L_top"].setToolTip("Upper fixed-pin separation; zero for the lower rotating-pin convention.")
+        self.edits["L_top"].setToolTip("Upper fixed pin separation for Type III; axial load offset for Type IV.")
         self.edits["L_bottom"].setToolTip("Distance from the lower ram pin to the specimen base.")
         outer.addWidget(self.parameters)
         self.lbl_geometry = QLabel()
@@ -141,6 +146,7 @@ class ReferenceForceConversionDialog(QDialog):
             edit.setText(f"{value:.17g}")
         self._arm_unit = self.combo_arm_unit.currentData()
         self.combo_convention.currentIndexChanged.connect(self._update_parameters)
+        self.combo_ram_moment_mode.currentIndexChanged.connect(self._update_parameters)
         self.combo_force_unit.currentTextChanged.connect(self._change_force_unit)
         self.combo_geometry_unit.currentTextChanged.connect(self._change_geometry_unit)
         self.combo_arm_unit.currentIndexChanged.connect(self._change_arm_unit)
@@ -150,17 +156,26 @@ class ReferenceForceConversionDialog(QDialog):
     def _update_parameters(self, *_):
         label = self.combo_convention.currentData()
         effective = label == "Feff provided"
-        ram = label in ("P Ram rotation increases V", "P Ram rotation decreases V")
+        lower = label == "P Ram rotation decreases V"
+        ram = lower or label == "P Ram rotation increases V"
+        mode = self.combo_ram_moment_mode.currentData() if lower else "strict_fh"
         self.chk_apply.setEnabled(effective or ram)
+        self.chk_apply.setText("Convert to PEER Eq. 3.7 equivalent force" if mode == "peer_eq37_equivalent"
+                               else "Convert to horizontal force")
         if not self.chk_apply.isEnabled():
             self.chk_apply.setChecked(False)
         self.parameters.setVisible(effective or ram)
         for key in ("L_inflection_m", "L_top", "L_bottom"):
             self.parameter_form.setRowVisible(self.edits[key], ram)
         self.parameter_form.setRowVisible(self.combo_arm_unit, ram)
+        self.parameter_form.setRowVisible(self.combo_ram_moment_mode, lower)
         top_caption = "Axial load offset" if label == "P Ram rotation decreases V" else "Upper pin separation"
         self.parameter_form.labelForField(self.edits["L_top"]).setText(top_caption)
         self.lbl_geometry.setText(
+            "Measurement and lateral load heights must match. The upper offset contributes a base moment."
+            if mode == "peer_eq37_equivalent" else
+            "Use a separate displacement control node below the lateral load. Axial load offset must be zero."
+            if mode == "lmeas_chord_fh" else
             "Measurement and lateral load heights must match. Axial load offset must be zero."
             if label == "P Ram rotation decreases V" else
             "Measurement and lateral load heights must match. Upper pin separation must be positive."
@@ -173,6 +188,12 @@ class ReferenceForceConversionDialog(QDialog):
             "FH = reported force + P·sin(atan(Δ / upper pin separation)). "
             "The upper ram pin stays fixed while the specimen displaces."
             if label == "P Ram rotation increases V" else
+            "α = atan(Δ (L + a) / (Lmeas (L + a + b))). FH = reported force − P sin(α). "
+            "Feq = FH + P Δ a / (L Lmeas), so Feq L + P Δ gives the PEER Eq. 3.7 base moment."
+            if mode == "peer_eq37_equivalent" else
+            "FH = reported force − P sin(atan(Δmeas L / (Lmeas (L + b)))). "
+            "The model applies lateral and axial loads at L and drives displacement at Lmeas."
+            if mode == "lmeas_chord_fh" else
             "FH = reported force − P·sin(atan(Δ / (lateral load height + lower pin offset))). "
             "The lower ram pin rotates; this conversion requires zero axial load offset."
             if ram else "")
@@ -219,6 +240,12 @@ class ReferenceForceConversionDialog(QDialog):
         label = self.combo_convention.currentData()
         active = self.chk_apply.isChecked()
         record["p_delta_label"] = label
+        if label == "P Ram rotation decreases V":
+            mode = self.combo_ram_moment_mode.currentData()
+            if mode != "strict_fh" or record.get("ram_moment_mode"):
+                record["ram_moment_mode"] = mode
+        else:
+            record.pop("ram_moment_mode", None)
         if label in {value for _, value in self.CONVENTIONS[1:]}:
             try:
                 if self._input_values() != self._initial_values:
@@ -259,9 +286,7 @@ class ReferenceCurveImportDialog(QDialog):
         self._table = None
         self._path = ""
         self._curve = None
-        self._record = {key: curve[key] for key in
-                        ("p_delta_label", "axial_load_N", "Lmeas_m", "L_top", "L_bottom",
-                         "arm_unit", "configuration", "L_inflection_m") if curve and key in curve}
+        self._record = {key: curve[key] for key in (*RAM_FIELDS, "configuration") if curve and key in curve}
         if reference_data_path:
             # The parent resolves this only after matching the retained raw data.
             linked = read_peer_reference_metadata(reference_data_path)
@@ -543,14 +568,15 @@ class ReferenceCurveImportDialog(QDialog):
             self.chk_ram_to_fh.blockSignals(True)
             self.chk_ram_to_fh.setChecked(False)
             self.chk_ram_to_fh.blockSignals(False)
-        self.lbl_ram_reason.setText(reason or "Reference-only geometry: axial/lateral load and displacement at the same height.")
+        mode = self._record.get("ram_moment_mode") or "strict_fh"
+        self.lbl_ram_reason.setText(reason or RAM_MOMENT_MODES[mode])
         active = self.chk_feff_to_fh.isChecked() or self.chk_ram_to_fh.isChecked()
-        self.lbl_conversion.setText("Converted to horizontal force" if active else "")
+        self.lbl_conversion.setText(RAM_MOMENT_MODES[mode] if self.chk_ram_to_fh.isChecked() and not reason
+                                    else "Converted to horizontal force" if active else "")
         self.lbl_conversion.setVisible(active)
 
     def _ram_fields(self):
-        fields = {key: self._record.get(key) for key in
-                  ("p_delta_label", "axial_load_N", "Lmeas_m", "L_inflection_m", "L_top", "L_bottom")}
+        fields = {key: self._record.get(key) for key in RAM_FIELDS}
         fields["arm_unit"] = self.combo_arm_unit.currentData() or ""
         return fields
 
@@ -675,7 +701,7 @@ class ReferenceCurveImportDialog(QDialog):
             arm_unit=self.combo_arm_unit.currentData() or "",
             configuration=self._record.get("configuration", ""),
             L_inflection_m=self._record.get("L_inflection_m"),
-            ram_to_fh=self.chk_ram_to_fh.isChecked())
+            ram_to_fh=self.chk_ram_to_fh.isChecked(), ram_moment_mode=self._record.get("ram_moment_mode", ""))
 
     def _preview(self, *_):
         self.ax.clear()

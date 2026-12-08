@@ -160,6 +160,10 @@ def _support_stations(bars, legs, explicit):
 
 
 RJ_LAYOUT = "rect_j_hooks"
+OPEN_TIE_LAYOUT = "rect_volumetric_open"
+OPEN_TIE_NOTE = ("Open or unreviewed cage: report the effective steel legs in each direction. "
+                 "Modified Kent-Park uses their volume; hook anchorage and tie paths are unspecified. "
+                 "An Unconfined core is also available.")
 RJ_NOTE = ("RJ: one perimeter hoop and open, full-span crosstie shanks at the specified "
            "opposite face bars. Modified Kent–Park uses their geometric steel volume. "
            "Hook returns are not closed hoops; bend lengths, weld strength and anchorage "
@@ -236,6 +240,9 @@ def section_tie_geometry(shape, reinforcement, dia_lookup=None, *, opensees=True
         hc = float(_get(shape, "h")) - 2 * c3 - td
         if not all(math.isfinite(v) and v > 0 for v in (bc, hc)):
             raise ValueError("cover and tie diameter leave no core")
+        if layout == OPEN_TIE_LAYOUT:
+            result["note"] = OPEN_TIE_NOTE
+            return result
         outer = [[0.0, 0.0], [bc, 0.0], [bc, hc], [0.0, hc]]
         raw_paths = _get(reinforcement, "tie_paths", [])
         if confinement_model == "Mander" and layout != RJ_LAYOUT and raw_paths:

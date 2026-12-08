@@ -86,10 +86,11 @@ class ManderConfinementData:
     long_bar_stations_local2: list[float] = field(default_factory=list)
     long_bar_stations_local3: list[float] = field(default_factory=list)
     long_bar_diameter: float = 0.0
+    intermediate_bar_size: str = ""
 
     def to_dict(self):
         data = dict(self.__dict__)
-        for key in ("long_bar_stations_local2", "long_bar_stations_local3", "long_bar_diameter"):
+        for key in ("long_bar_stations_local2", "long_bar_stations_local3", "long_bar_diameter", "intermediate_bar_size"):
             if not data[key]:
                 del data[key]
         return data
@@ -240,6 +241,9 @@ class ReinforcementData:
     # list applies to both opposite faces, starting at the negative local end.
     long_bar_gaps_local2: list[float] = field(default_factory=list)
     long_bar_gaps_local3: list[float] = field(default_factory=list)
+    # An empty value inherits the corner bar size or material on rectangular columns.
+    intermediate_bar_size: str = ""
+    intermediate_bar_material: str | None = None
 
     def to_dict(self):
         data = dict(self.__dict__)
@@ -247,6 +251,9 @@ class ReinforcementData:
             del data["clear_cover_local3"]
         for key in ("long_bar_gaps_local2", "long_bar_gaps_local3"):
             if data[key] == []:
+                del data[key]
+        for key in ("intermediate_bar_size", "intermediate_bar_material"):
+            if not data[key]:
                 del data[key]
         return data
 

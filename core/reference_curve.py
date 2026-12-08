@@ -8,7 +8,8 @@ into a plain dict that is saved with the model (model.reference_curves).
 Stored curve (all arrays in BASE units: x in m, y in N):
     {"name", "x": [...], "y": [...], "x_unit", "y_unit",   # units of the SOURCE file
      "source", "notes", "p_delta_label", "axial_load_N", "Lmeas_m", "feff_to_fh",
-     "L_top", "L_bottom", "arm_unit", "configuration", "L_inflection_m", "ram_to_fh"}
+     "L_top", "L_bottom", "arm_unit", "configuration", "L_inflection_m", "ram_to_fh",
+     "ram_moment_mode"}
 """
 
 import math
@@ -81,7 +82,7 @@ def make_reference_curve(name, raw_x, raw_y, x_unit, y_unit, flip_x=False, flip_
                          color="", linewidth=1.2, linestyle="--",
                          p_delta_label="", axial_load_N=None, Lmeas_m=None, feff_to_fh=False,
                          L_top=None, L_bottom=None, arm_unit="", configuration="",
-                         L_inflection_m=None, ram_to_fh=False):
+                         L_inflection_m=None, ram_to_fh=False, ram_moment_mode=""):
     """
     Builds the storable dict. The RAW columns (in the source file's units) are kept
     together with the unit/flip/scale settings, and x/y (base units m, N) are derived
@@ -105,7 +106,7 @@ def make_reference_curve(name, raw_x, raw_y, x_unit, y_unit, flip_x=False, flip_
         if feff_to_fh:
             raise ValueError("Choose one reference force convention.")
         ys = ys + ram_force_adjustment(xs, p_delta_label, axial_load_N, Lmeas_m,
-                                      L_inflection_m, L_top, L_bottom, arm_unit)
+                                      L_inflection_m, L_top, L_bottom, arm_unit, ram_moment_mode=ram_moment_mode)
     return {
         "name": name.strip(),
         "x": xs.tolist(), "y": ys.tolist(),                                                             
@@ -122,6 +123,7 @@ def make_reference_curve(name, raw_x, raw_y, x_unit, y_unit, flip_x=False, flip_
         "L_top": L_top, "L_bottom": L_bottom, "arm_unit": arm_unit,
         "configuration": configuration,
         "L_inflection_m": L_inflection_m, "ram_to_fh": bool(ram_to_fh),
+        **({"ram_moment_mode": ram_moment_mode} if ram_moment_mode else {}),
     }
 
 
@@ -145,10 +147,17 @@ def _feff_correction_ratio(p_delta_label, axial_load_N, Lmeas_m):
 
 
 RAM_TYPES = {"P Ram rotation increases V": "III", "P Ram rotation decreases V": "IV"}
+RAM_MOMENT_MODES = {
+    "strict_fh": "Net horizontal force (same measurement and load height)",
+    "peer_eq37_equivalent": "PEER Eq. 3.7 base moment equivalent force",
+    "lmeas_chord_fh": "Net horizontal force (separate measurement node)",
+}
+RAM_FIELDS = ("p_delta_label", "axial_load_N", "Lmeas_m", "L_inflection_m",
+              "L_top", "L_bottom", "arm_unit", "ram_moment_mode")
 
 
 def ram_correction_unavailable(p_delta_label, axial_load_N, Lmeas_m, L_inflection_m,
-                               L_top, L_bottom, arm_unit):
+                               L_top, L_bottom, arm_unit, ram_moment_mode=""):
     """One-line reason, or empty when the reference alone defines net FH.
 
     Eq. 3.7 reduces to FH*L + P*Delta only when measurement and lateral-load
@@ -167,9 +176,19 @@ def ram_correction_unavailable(p_delta_label, axial_load_N, Lmeas_m, L_inflectio
         return "Requires axial load, lateral-load height and measured-displacement height."
     if not all(map(math.isfinite, (p, lm, length, a, b))) or p < 0 or min(lm, length) <= 0 or min(a, b) < 0:
         return "Requires finite compression-positive P, positive heights and nonnegative arms."
-    if not math.isclose(lm, length, rel_tol=1e-10, abs_tol=0.):
+    mode = ram_moment_mode or "strict_fh"
+    equal = math.isclose(lm, length, rel_tol=1e-10, abs_tol=0.)
+    if mode not in RAM_MOMENT_MODES:
+        return "Choose a supported ram force conversion."
+    if mode != "strict_fh" and RAM_TYPES[p_delta_label] != "IV":
+        return "This force conversion requires Type IV (lower rotating pin)."
+    if mode == "lmeas_chord_fh":
+        if a != 0 or equal or lm >= length:
+            return "The separate measurement node requires Type IV with L-Top = 0 and 0 < Lmeas < L."
+        return ""
+    if not equal:
         return "Displacement must be measured at the lateral-load height (Lmeas = L)."
-    if RAM_TYPES[p_delta_label] == "IV" and a != 0:
+    if mode == "strict_fh" and RAM_TYPES[p_delta_label] == "IV" and a != 0:
         return "Axial and lateral loads must act at the same height (Type IV: L-Top = 0)."
     if RAM_TYPES[p_delta_label] == "III" and a <= 0:
         return "Type III requires a positive upper ram-pin separation."
@@ -177,10 +196,10 @@ def ram_correction_unavailable(p_delta_label, axial_load_N, Lmeas_m, L_inflectio
 
 
 def ram_force_adjustment(displacement_m, p_delta_label, axial_load_N, Lmeas_m,
-                         L_inflection_m, L_top, L_bottom, arm_unit, *, small_angle=False):
+                         L_inflection_m, L_top, L_bottom, arm_unit, ram_moment_mode="", *, small_angle=False):
     """Signed additive correction to FRep, in N. No model/analysis state is used."""
     reason = ram_correction_unavailable(p_delta_label, axial_load_N, Lmeas_m,
-                                       L_inflection_m, L_top, L_bottom, arm_unit)
+                                       L_inflection_m, L_top, L_bottom, arm_unit, ram_moment_mode)
     if reason:
         raise ValueError(reason)
     delta = np.asarray(displacement_m, dtype=float)
@@ -190,17 +209,26 @@ def ram_force_adjustment(displacement_m, p_delta_label, axial_load_N, Lmeas_m,
         t = delta / a
         sign = 1.
     else:
-        t = delta * (length + a) / (length * (length + a + b))
+        measured = length if not ram_moment_mode or ram_moment_mode == "strict_fh" else float(Lmeas_m)
+        t = delta * (length + a) / (measured * (length + a + b))
         sign = -1.
     if not np.all(np.isfinite(t)):
         raise ValueError("Ram geometry and signed displacement must produce finite angles.")
     # sin(atan(t)); hypot avoids overflow in the exact signed component.
-    return sign * float(axial_load_N) * (t if small_angle else t / np.hypot(1., t))
+    p = float(axial_load_N)
+    force = sign * p * (t if small_angle else t / np.hypot(1., t))
+    if ram_moment_mode == "peer_eq37_equivalent":
+        force = force + (p * a / (length * float(Lmeas_m))) * delta
+    return force
 
 
 def reference_curve_label(curve):
-    suffix = f" (Type {RAM_TYPES[curve['p_delta_label']]} → FH)" if curve.get("ram_to_fh") else ""
-    return curve["name"] + suffix
+    if not curve.get("ram_to_fh"):
+        return curve["name"]
+    mode = curve.get("ram_moment_mode")
+    observable = {"peer_eq37_equivalent": "PEER Eq. 3.7 base moment equivalent force",
+                  "lmeas_chord_fh": "FH at separate measurement height"}.get(mode, "FH")
+    return f"{curve['name']} (Type {RAM_TYPES[curve['p_delta_label']]} → {observable})"
 
 
 def read_peer_reference_metadata(data_path=None, metadata_path=None):
@@ -266,9 +294,7 @@ def curve_raw(curve):
         ys = ys + _feff_correction_ratio(curve.get("p_delta_label"),
                                         curve.get("axial_load_N"), curve.get("Lmeas_m")) * xs
     if curve.get("ram_to_fh"):
-        ys = ys - ram_force_adjustment(xs, **{key: curve.get(key) for key in
-                       ("p_delta_label", "axial_load_N", "Lmeas_m", "L_inflection_m",
-                        "L_top", "L_bottom", "arm_unit")})
+        ys = ys - ram_force_adjustment(xs, **{key: curve.get(key) for key in RAM_FIELDS})
     return (xs / LENGTH_UNITS[xu], ys / FORCE_UNITS[yu], xu, yu, False, False, 1.0, 1.0)
 
 def sanitize_loaded_curves(raw):
@@ -290,9 +316,7 @@ def sanitize_loaded_curves(raw):
                 if c.get("feff_to_fh"):
                     _feff_correction_ratio(c.get("p_delta_label"), c.get("axial_load_N"), c.get("Lmeas_m"))
                 if c.get("ram_to_fh"):
-                    ram_force_adjustment([0.], **{key: c.get(key) for key in
-                               ("p_delta_label", "axial_load_N", "Lmeas_m", "L_inflection_m",
-                                "L_top", "L_bottom", "arm_unit")})
+                    ram_force_adjustment([0.], **{key: c.get(key) for key in RAM_FIELDS})
                     if c.get("feff_to_fh"):
                         continue
                 if not np.all(np.isfinite(np.asarray([x, y], dtype=float))):
@@ -308,7 +332,7 @@ def sanitize_loaded_curves(raw):
                         p_delta_label=c["p_delta_label"], axial_load_N=c["axial_load_N"],
                         Lmeas_m=c["Lmeas_m"], feff_to_fh=c.get("feff_to_fh", False),
                         ram_to_fh=c.get("ram_to_fh", False),
-                        **{key: c.get(key) for key in ("L_inflection_m", "L_top", "L_bottom", "arm_unit")})
+                        **{key: c.get(key) for key in ("L_inflection_m", "L_top", "L_bottom", "arm_unit", "ram_moment_mode")})
                     if not np.all(np.isfinite(np.asarray([derived["x"], derived["y"]], dtype=float))):
                         continue
                     c["x"], c["y"] = derived["x"], derived["y"]

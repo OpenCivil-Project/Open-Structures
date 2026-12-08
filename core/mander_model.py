@@ -353,7 +353,10 @@ def rectangular_confinement(mander, area_lookup: dict | None = None, *, effectiv
     n_ly = int(getattr(mander, "num_long_y", 0) or 0)                          
     a_long = bar_area_m2(getattr(mander, "long_bar_size_rect", ""), area_lookup)
     n_long = 2 * (n_lx + n_ly) - 4 if (n_lx >= 2 and n_ly >= 2) else 0
-    rho_cc = min(max(n_long * a_long / (bc * dc), 0.0), 0.5) if bc * dc > 0 else 0.0
+    mid_size = getattr(mander, "intermediate_bar_size", "")
+    as_long = (4 * a_long + (n_long - 4) * bar_area_m2(mid_size, area_lookup)
+               if mid_size and n_long > 4 else n_long * a_long)
+    rho_cc = min(max(as_long / (bc * dc), 0.0), 0.5) if bc * dc > 0 else 0.0
 
     ke = (
         (1.0 - sum_wi2 / (6.0 * bc * dc))

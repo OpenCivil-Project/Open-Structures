@@ -6,7 +6,7 @@ import tempfile
 
 from core.compact_json import write_json
 from core.opensees_port.os_equilibrium import POLICY
-from core.opensees_port.os_rung_worker import RungTimeout, rung_seconds, timed_solve
+from core.opensees_port.os_rung_worker import RungTimeout, rung_seconds, timed_solve, watchdog_settings
 
 ALGORITHMS = ("Newton", "Newton", "ModifiedNewton", "KrylovNewton", "Newton")
 RETRYABLE = {"incomplete", "invalid_equilibrium"}
@@ -32,7 +32,9 @@ def settings_for_rung(data, name, rung):
 def checked_recovery(data, output, name, callback):
     path = Path(output)
     case = next(c for c in data["load_cases"] if c["name"] == name)
-    seconds = rung_seconds(case.get("opensees") or {})
+    block = case.get("opensees") or {}
+    seconds = rung_seconds(block)
+    marching, stall, wall = watchdog_settings(block)
     control = case.get("nl_params") or {}
     translation = (control.get("load_application", case.get("load_application")) == "Displacement Control"
                    and str(control.get("disp_control_dof", "U1")).upper() in ("U1", "U2", "U3"))
@@ -55,7 +57,7 @@ def checked_recovery(data, output, name, callback):
                 result = {"status": "TIMEOUT", "info": {"case_name": name, "engine": "opensees",
                           "type": "Nonlinear Static", "analysis_outcome": "timeout",
                           "failed_steps": [{"case": name, "rung": rung, "reason": str(exc)}],
-                          "warnings": [str(exc)]}}
+                          "warnings": [str(exc)], "recovery_timeout_kind": exc.kind}}
             else:
                 result = json.loads(trial.read_bytes())
             info = result["info"]
@@ -72,7 +74,8 @@ def checked_recovery(data, output, name, callback):
             if complete or outcome not in RETRYABLE:
                 break
         info.update(recovery_rung=rung, recovery_attempts=attempts, analysis_outcome=outcome,
-                    recovery_rung_timeout_seconds=seconds)
+                    recovery_rung_timeout_seconds=seconds, recovery_marching_watchdog=marching,
+                    recovery_stall_timeout_seconds=stall, recovery_max_wall_seconds=wall)
         if not complete and outcome != "timeout":
             result["status"] = "INCOMPLETE" if outcome == "incomplete" else "INVALID"
         for field in ("engine_log", "history_csv"):

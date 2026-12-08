@@ -239,22 +239,36 @@ class NonlinearParametersDialog(QDialog):
         self.chk_recovery.setToolTip("Replay the full case and preload until equilibrium passes: Newton / displacement, "
                                      "then Newton, ModifiedNewton, KrylovNewton / force (1.0), and Newton / force "
                                      "with a 0.06 mm maximum displacement increment. No tolerance relaxation.")
-        from core.opensees_port.os_rung_worker import MAX_RUNG_SECONDS, rung_seconds
+        from core.opensees_port.os_rung_worker import (MAX_RUNG_SECONDS, MIN_STALL_SECONDS, MAX_STALL_SECONDS,
+                                                       rung_seconds, stall_seconds)
         self.rung_timeout = QSpinBox()
         self.rung_timeout.setRange(1, MAX_RUNG_SECONDS)
         self.rung_timeout.setValue(rung_seconds(blk))
         self.rung_timeout.setSuffix(" s")
         self.rung_timeout.setToolTip("Each rung gets this much wall time, including its preload. "
                                     "If a rung times out, the case ends and no later rung is tried.")
-        def sync_recovery(on):
+        self.chk_marching_watchdog = QCheckBox("Marching watchdog (do not stop while targets advance)")
+        self.chk_marching_watchdog.setChecked(blk.get("recovery_marching_watchdog", False))
+        self.stall_timeout = QSpinBox()
+        self.stall_timeout.setRange(MIN_STALL_SECONDS, MAX_STALL_SECONDS)
+        self.stall_timeout.setValue(stall_seconds(blk))
+        self.stall_timeout.setSuffix(" s")
+        def sync_recovery(*_):
+            on = self.chk_recovery.isChecked()
+            marching = self.chk_marching_watchdog.isChecked()
             for control in (self.chk_os_relax, self.in_os_relax, self.cmb_os_test, self.cmb_os_algo):
                 control.setEnabled(not on)
-            self.rung_timeout.setEnabled(on)
+            self.chk_marching_watchdog.setEnabled(on)
+            self.rung_timeout.setEnabled(on and not marching)
+            self.stall_timeout.setEnabled(on and marching)
         self.chk_recovery.toggled.connect(sync_recovery)
+        self.chk_marching_watchdog.toggled.connect(sync_recovery)
         self.chk_recovery.setChecked(blk.get("equilibrium_recovery", False))
-        sync_recovery(self.chk_recovery.isChecked())
+        sync_recovery()
         form_os.addRow(self.chk_recovery)
         form_os.addRow("Time limit per recovery rung", self.rung_timeout)
+        form_os.addRow(self.chk_marching_watchdog)
+        form_os.addRow("Stall limit without target progress", self.stall_timeout)
 
         grp_el = QGroupBox("OpenSees Element Settings")
         form_el = QFormLayout(grp_el)
@@ -586,6 +600,8 @@ class NonlinearParametersDialog(QDialog):
             blk["algorithm"] = self.cmb_os_algo.currentText()
             blk["equilibrium_recovery"] = self.chk_recovery.isChecked()
             blk["recovery_rung_timeout_seconds"] = self.rung_timeout.value()
+            blk["recovery_marching_watchdog"] = self.chk_marching_watchdog.isChecked()
+            blk["recovery_stall_timeout_seconds"] = self.stall_timeout.value()
             blk["relax_on_fail"] = self.chk_os_relax.isChecked() and not blk["equilibrium_recovery"]
             try:
                 _rc = float(self.in_os_relax.text())

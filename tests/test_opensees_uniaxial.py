@@ -18,6 +18,7 @@ import math
 from pathlib import Path
 import sys
 import time
+from types import SimpleNamespace
 import unittest
 
 import numpy as np
@@ -353,6 +354,120 @@ class GillNo3UniaxialTests(unittest.TestCase):
         print(f"Gill No.3 planar mesh: {full['fiber_count']} -> {strips['fiber_count']} fibers; "
               f"max hysteresis error={normalized_error:.3g}; "
               f"solve wall={full['wall_s']:.3f}s -> {strips['wall_s']:.3f}s")
+
+
+class SlipSectionTests(unittest.TestCase):
+    """Exercise the actual six DOF joint through compression and opening."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import openseespy.opensees as ops
+        except ImportError as error:
+            raise unittest.SkipTest(f"OpenSeesPy unavailable: {error}")
+        cls.ops = ops
+
+    def tearDown(self):
+        self.ops.wipe()
+
+    def make_joint(self):
+        ops = self.ops
+        ops.wipe()
+        ops.model("basic", "-ndm", 3, "-ndf", 6)
+        ops.node(1, 0., 0., 0.)
+        ops.node(2, 0., 0., 0.)
+        ops.fix(1, 1, 1, 1, 1, 1, 1)
+        data = gill_no3_model()
+        # Distinct shear areas make a Vy/Vz swap detectable.
+        data["sections"][0]["properties"]["As2"] *= .8
+        builder = NonlinearSectionBuilder(data, ops, fiber_size_ratio=20)
+        converter = SimpleNamespace(_next_free_node_tag=3, _next_free_ele_tag=2, rigid_slaves={})
+        # Horizontal joint with zeroLengthSection local axes equal to global.
+        axes = ((1., 0., 0.), (0., 0., 1.), (0., -1., 0.))
+        bond = builder.add_slip_spring(
+            converter, 1, 1, 2, "Gill", axes,
+            {"anchorage": "assumed", "source": "Synthetic joint", "fc_source": "assumed", "fc_adj_Pa": 21.4e6},
+        )
+        ops.constraints("Transformation")
+        ops.numberer("RCM")
+        ops.system("BandGeneral")
+        ops.test("NormDispIncr", 1e-12, 30)
+        ops.algorithm("Newton")
+        ops.analysis("Static")
+        return builder.plan_section("Gill"), bond
+
+    def load(self, pattern, vector, steps=1):
+        ops = self.ops
+        ops.timeSeries("Linear", pattern)
+        ops.pattern("Plain", pattern, pattern)
+        ops.load(2, *vector)
+        ops.integrator("LoadControl", 1 / steps)
+        self.assertEqual(ops.analyze(steps), 0)
+
+    def test_transverse_shear_and_torsion_use_the_thin_joint_gauge(self):
+        plan, _ = self.make_joint()
+        vy, vz, torque = 81e3, -52e3, 8e3
+        self.load(1, (-450e3, vy, vz, torque, 0., 0.))
+        for dof, load, rigidity in ((2, vy, plan.G * plan.As3),
+                                    (3, vz, plan.G * plan.As2),
+                                    (4, torque, plan.G * plan.J)):
+            with self.subTest(dof=dof):
+                self.assertAlmostEqual(self.ops.nodeDisp(2, dof) * rigidity / load, .001, delta=1e-10)
+
+    def test_compressed_joint_bears_stiffly_and_open_joint_loads_bond_bars(self):
+        ops = self.ops
+        plan, bond = self.make_joint()
+        n, mz = -1200e3, 40e3
+        self.load(1, (n, 0., 0., 0., 0., mz), steps=10)
+        ux, *_, rotation = ops.nodeDisp(2)
+        depth = .55
+        self.assertLess(ux + abs(rotation) * depth / 2, 0.)  # all concrete remains in contact
+        E = plan.concrete["cover"]["params"]["Ec"]
+        p = bond["parameters_SI"]
+        lsp = .022 * plan.slip["fy"] * 1e-6 * plan.slip["db"]
+        h_bearing = max(.05 * lsp, .005)
+
+        # The first branch of the virgin bond law is linear in slip.
+        Abar = sum(b["area_m2"] for b in bond["bars"])
+        E_bond = p["fy"] / p["sy"]
+        expected_ux = n / (E / h_bearing * depth**2 + E_bond * Abar)
+        expected_rot = mz / (E / h_bearing * depth**4 / 12
+                             + E_bond * sum(b["area_m2"] * b["y_m"]**2 for b in bond["bars"]))
+        self.assertAlmostEqual(ux / expected_ux, 1., delta=.01)
+        self.assertAlmostEqual(rotation / expected_rot, 1., delta=.02)
+
+        # Reverse the axial load and cancel the moment. The opened concrete
+        # section carries no axial force; the native bond bars carry it all.
+        pull = 75e3
+        ops.loadConst("-time", 0.)
+        self.load(2, (pull - n, 0., 0., 0., 0., -mz), steps=30)
+        ux, *_, rotation = ops.nodeDisp(2)
+        self.assertGreater(ux - abs(rotation) * depth / 2, 0.)
+        self.assertAlmostEqual(ops.eleForce(1)[6], 0., delta=1e-5)
+        bar_forces = [ops.eleResponse(b["element"], "axialForce")[0] for b in bond["bars"]]
+        self.assertTrue(all(f > 0 for f in bar_forces))
+        self.assertAlmostEqual(sum(bar_forces), pull, delta=1e-5)
+        self.assertGreater(ux, 10 * abs(expected_ux) * pull / abs(n))
+
+    def test_explicit_concrete04_cutoff_preserves_tension_envelope_end(self):
+        ops = self.ops
+        ops.wipe()
+        ops.model("basic", "-ndm", 3, "-ndf", 6)
+        data = gill_no3_model()
+        concrete = data["materials"][0]
+        target_et, ft = .00048, 2.8e6
+        concrete["nonlinear"]["os_params"].update(ft=ft, et=target_et)
+        builder = NonlinearSectionBuilder(data, ops)
+        plan = builder.plan_section("Gill")
+        for role in ("cover", "core"):
+            tag = builder._emit_material(plan.concrete[role])
+            ops.testUniaxialMaterial(tag)
+            ops.setStrain(ft / concrete["E"])
+            self.assertAlmostEqual(ops.getStress(), ft, delta=.01)
+            ops.setStrain(.99 * target_et)
+            self.assertGreater(ops.getStress(), 0.)
+            ops.setStrain(1.01 * target_et)
+            self.assertEqual(ops.getStress(), 0.)
 
 
 if __name__ == "__main__":

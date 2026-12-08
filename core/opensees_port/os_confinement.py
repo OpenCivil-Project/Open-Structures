@@ -10,18 +10,21 @@ from __future__ import annotations
 import math
 
 from core.mander_model import bar_area_m2, effective_leg_count
-from core.reinforcement_geometry import RJ_LAYOUT, j_hook_stations, rectangular_octagonal_paths
+from core.reinforcement_geometry import OPEN_TIE_LAYOUT, RJ_LAYOUT, j_hook_stations, rectangular_octagonal_paths
 
 
 MODELS = {
     "Mander": "Mander",
     "ModifiedKentPark": "Modified Kent-Park (Scott, Park & Priestley, 1982)",
     "SaatciogluRazvi": "Saatcioglu-Razvi (1992)",
+    "Unconfined": "Unconfined core",
 }
 
 
 def compatibility_note(model, concrete_model):
     """User-facing description of the properties actually consumed by a law."""
+    if model == "Unconfined":
+        return "Core and cover keep their fiber geometry and both use unconfined concrete properties."
     if concrete_model == "ConfinementEnvelope":
         sampling = ("MKP/SR compression sampled to 0.01% of peak stress. " if model != "Mander" else
                     "Native Mander reference sampled at 512 compression intervals. ")
@@ -83,7 +86,8 @@ def _number(value, name, *, zero=False):
     return value
 
 
-def modified_kent_park(fc, rho_s, fyh, h_core, spacing, *, ultimate_strain=None):
+def modified_kent_park(fc, rho_s, fyh, h_core, spacing, *, ultimate_strain=None,
+                       eps_c0: float = 0.002):
     """Scott-Park-Priestley equations; automatic epscu uses the Scott rule.
 
 An explicit ultimate_strain (e.g. 0.04) selects the other user-supplied
@@ -94,20 +98,26 @@ termination convention. eps20 is the residual onset, distinct from epscu.
     fyh = _number(fyh, "transverse steel yield strength")
     h_core = _number(h_core, "core width")
     spacing = _number(spacing, "tie spacing")
+    eps_c0 = _number(eps_c0, "unconfined peak strain")
     fc_mpa, fyh_mpa = fc / 1e6, fyh / 1e6
     if fc <= 1000e6 / 145.0:
         raise ValueError("Modified Kent-Park requires f'c > 1000/145 MPa")
     K = 1.0 + rho_s * fyh / fc
-    eps_peak = 0.002 * K
+    eps_peak = eps_c0 * K
     eps50_unconfined = (3.0 + 0.29 * fc_mpa) / (145.0 * fc_mpa - 1000.0)
     eps50_confinement = 0.75 * rho_s * math.sqrt(h_core / spacing)
-    denominator = eps50_unconfined + eps50_confinement - eps_peak
+    # Keep Scott's empirical softening slope while moving the peak strain.
+    denominator = eps50_unconfined + eps50_confinement - 0.002 * K
     if denominator <= 0.0:
         raise ValueError("Modified Kent-Park descending-branch denominator must be positive")
     Z_m = 0.5 / denominator
     eps20 = eps_peak + 0.8 / Z_m
-    epscu = (0.004 + 0.9 * rho_s * fyh_mpa / 300.0 if ultimate_strain is None
-             else _number(ultimate_strain, "ultimate strain"))
+    if ultimate_strain is None:
+        epscu = 0.004 + 0.9 * rho_s * fyh_mpa / 300.0
+        if eps_c0 > 0.002:
+            epscu = max(epscu, eps_peak + (eps_c0 - 0.002))
+    else:
+        epscu = _number(ultimate_strain, "ultimate strain")
     if epscu <= eps_peak:
         raise ValueError("Modified Kent-Park ultimate strain must exceed peak strain")
     return {"model": "ModifiedKentPark", "fcc": K * fc, "fcc_ratio": K,
@@ -129,17 +139,18 @@ def sr_effective_pressure(fl, bc, spacing, sl):
     return k2, k2 * fl
 
 
-def _sr_from_effective_pressure(fc, rho_s, fle):
+def _sr_from_effective_pressure(fc, rho_s, fle, *, eps_c0: float = 0.002):
     fc = _number(fc, "unconfined strength")
     rho_s = _number(rho_s, "volumetric transverse steel ratio", zero=True)
     fle = _number(fle, "effective pressure", zero=True)
+    eps_c0 = _number(eps_c0, "unconfined peak strain")
     # Writing k1*fle as 6.7*fle**0.83 makes the zero-pressure limit explicit.
     fle_mpa = fle / 1e6
     k1 = 6.7 * fle_mpa ** -0.17 if fle_mpa > 0.0 else 0.0
     increment = 6.7 * fle_mpa ** 0.83 * 1e6
     K_sr = increment / fc
-    eps_peak = 0.002 * (1.0 + 5.0 * K_sr)
-    eps85 = 260.0 * rho_s * eps_peak + 0.0038
+    eps_peak = eps_c0 * (1.0 + 5.0 * K_sr)
+    eps85 = 260.0 * rho_s * eps_peak + max(0.0038, eps_c0 + 0.0018)
     if eps85 <= eps_peak:
         raise ValueError("Saatcioglu-Razvi strain at 85% strength must exceed peak strain")
     eps20 = eps_peak + (0.8 / 0.15) * (eps85 - eps_peak)
@@ -149,7 +160,8 @@ def _sr_from_effective_pressure(fc, rho_s, fle):
             "eps85": eps85, "eps20": eps20, "epscu": eps20}
 
 
-def saatcioglu_razvi(fc, rho_s, fl, *, bc=None, spacing=None, sl=None, circular=False):
+def saatcioglu_razvi(fc, rho_s, fl, *, bc=None, spacing=None, sl=None, circular=False,
+                    eps_c0: float = 0.002):
     """Single uniform/directional SR pressure; rectangular inputs require sl.
 
 Circular hoops/spirals use uniform pressure (k2=1). Rectangular geometry
@@ -157,7 +169,7 @@ is evaluated per direction by calculate_confinement before averaging.
 """
     fl = _number(fl, "lateral pressure", zero=True)
     k2, fle = (1.0, fl) if circular else sr_effective_pressure(fl, bc, spacing, sl)
-    result = _sr_from_effective_pressure(fc, rho_s, fle)
+    result = _sr_from_effective_pressure(fc, rho_s, fle, eps_c0=eps_c0)
     result.update(fl=fl, k2=k2)
     return result
 
@@ -323,13 +335,16 @@ def _supported_spacing(geometry, axis, span):
     return gap, stations
 
 
-def calculate_confinement(model, fc, geometry, area_lookup=None, dia_lookup=None):
+def calculate_confinement(model, fc, geometry, area_lookup=None, dia_lookup=None, *,
+                          eps_c0: float = 0.002):
     """Adapt the existing SI geometry record without using Mander mechanics.
 
 Rectangular/octagonal/interlocking reinforcement is evaluated independently from
 actual steel volume. Explicit hoop paths resolve interlocking geometry;
 supported bar indices resolve irregular SR support spacing.
 """
+    if model == "Unconfined":
+        return dict(fc=fc, fcc=fc, fcc_ratio=1., eps_peak=eps_c0, rho_s=0., rho_x=0., rho_y=0.)
     if model not in ("ModifiedKentPark", "SaatciogluRazvi"):
         raise ValueError(f"unknown independent confinement model '{model}'")
     area = _tie_area(geometry, area_lookup)
@@ -345,6 +360,14 @@ supported bar indices resolve irregular SR support spacing.
     if shape == "Confined_Rect":
         bc = _number(geometry.x_leg_spacing, "x core dimension")
         hc = _number(geometry.y_leg_spacing, "y core dimension")
+        if geometry.tie_layout == OPEN_TIE_LAYOUT:
+            if model != "ModifiedKentPark":
+                raise ValueError("Open/unreviewed cages support Modified Kent-Park by volume or Unconfined")
+            nx, ny = (effective_leg_count(x) for x in (geometry.num_x_legs, geometry.num_y_legs))
+            rho_x, rho_y = nx * area / (hc * spacing), ny * area / (bc * spacing)
+            result = modified_kent_park(fc, rho_x + rho_y, fyh, min(bc, hc), spacing, eps_c0=eps_c0)
+            result.update(bc=bc, hc=hc, rho_x=rho_x, rho_y=rho_y, tie_layout=OPEN_TIE_LAYOUT)
+            return result
         if geometry.tie_layout == RJ_LAYOUT:
             if model != "ModifiedKentPark":
                 raise ValueError("RJ supports Modified Kent–Park by geometric steel volume only; hook anchorage pressure is unreported")
@@ -355,14 +378,14 @@ supported bar indices resolve irregular SR support spacing.
             # close the shanks or count the unmeasured bend/return lengths.
             rho_x = (2 + len(sx)) * area / (hc * spacing)
             rho_y = (2 + len(sy)) * area / (bc * spacing)
-            result = modified_kent_park(fc, rho_x + rho_y, fyh, min(bc, hc), spacing)
+            result = modified_kent_park(fc, rho_x + rho_y, fyh, min(bc, hc), spacing, eps_c0=eps_c0)
             result.update(bc=bc, hc=hc, rho_x=rho_x, rho_y=rho_y, tie_layout=RJ_LAYOUT,
                           perimeter_m=2*(bc+hc), open_shank_length_m=len(sx)*bc + len(sy)*hc,
                           supported_x=list(geometry.tie_supported_x), supported_y=list(geometry.tie_supported_y))
             return result
         rho_x, rho_y, rho_s, paths = _rectangular_ratios(geometry, bc, hc, area, spacing)
         if model == "ModifiedKentPark":
-            result = modified_kent_park(fc, rho_s, fyh, min(bc, hc), spacing)
+            result = modified_kent_park(fc, rho_s, fyh, min(bc, hc), spacing, eps_c0=eps_c0)
         else:
             fl_x, fl_y = rho_x * fyh, rho_y * fyh
             long_area = _number(bar_area_m2(geometry.long_bar_size_rect, area_lookup),
@@ -378,7 +401,7 @@ supported bar indices resolve irregular SR support spacing.
             k2_x, fle_x = sr_effective_pressure(fl_x, hc, spacing, sl_x)
             k2_y, fle_y = sr_effective_pressure(fl_y, bc, spacing, sl_y)
             fle = (fle_x * bc + fle_y * hc) / (bc + hc)
-            result = _sr_from_effective_pressure(fc, rho_s, fle)
+            result = _sr_from_effective_pressure(fc, rho_s, fle, eps_c0=eps_c0)
             result.update(fl_x=fl_x, fl_y=fl_y, fle_x=fle_x, fle_y=fle_y,
                           k2_x=k2_x, k2_y=k2_y, sl_x=sl_x, sl_y=sl_y,
                           tie_diameter=tie_diameter, long_diameter=long_diameter,
@@ -392,7 +415,7 @@ supported bar indices resolve irregular SR support spacing.
             raise ValueError("Modified Kent-Park calculator supports rectangular cores")
         diameter = _number(geometry.core_diameter, "core diameter")
         rho_s = 4.0 * area / (diameter * spacing)
-        result = saatcioglu_razvi(fc, rho_s, 0.5 * rho_s * fyh, circular=True)
+        result = saatcioglu_razvi(fc, rho_s, 0.5 * rho_s * fyh, circular=True, eps_c0=eps_c0)
         result["core_diameter"] = diameter
         return result
     raise ValueError(f"unsupported confinement geometry '{shape}'")

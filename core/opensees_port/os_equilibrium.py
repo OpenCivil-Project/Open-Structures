@@ -11,7 +11,7 @@ def check(applied,reaction,count,**where):
         a,r=float(applied[k]),float(reaction[k])
         residual=a+r
         threshold=(POLICY["absolute_force_N"] if k<3 else POLICY["absolute_moment_Nm"])+POLICY["relative"]*abs(a)
-        if not all(map(math.isfinite,(a,r,residual))) or abs(residual)>threshold:
+        if not (math.isfinite(a) and math.isfinite(r) and math.isfinite(residual)) or abs(residual)>threshold:
             def number(v): return v if math.isfinite(v) else str(v)
             return dict(**where,outcome="invalid_equilibrium",component=COMPONENTS[k],
                         applied=number(a),reaction=number(r),residual=number(residual),
@@ -50,13 +50,16 @@ class StaticBalance:
         self.supports=[]
         for tag in o.getFixedNodes():
             fixed=set(o.getFixedDOFs(tag)); mask=np.array([i+1 in fixed for i in range(6)])
-            self.supports.append((tag,mask,np.array(o.nodeCoord(tag))))
+            self.supports.append((tag,mask,tuple(map(float,o.nodeCoord(tag)))))
     def reactions(self):
         self.ops.reactions()
         r=np.zeros(6)
-        for tag,mask,xyz in self.supports:
+        for tag,mask,(x,y,z) in self.supports:
             q=np.where(mask,self.conv._node_reaction(tag),0.)
-            r+=q; r[3:]+=np.cross(xyz,q[:3])
+            fx,fy,fz=q[:3].tolist()
+            # Same x × F about the global origin, without array broadcasting.
+            r+=q
+            r[3:]+=(y*fz-z*fy,z*fx-x*fz,x*fy-y*fx)
         return r
     def increment(self,**where):
         applied=sum((float(self.ops.getLoadFactor(t))*v for t,v in self.patterns.items()),start=np.zeros(6))

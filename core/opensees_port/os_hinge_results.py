@@ -20,7 +20,7 @@ from core.fiber_validity import FiberValidityTracker, section_strain_limits
 
 def _finite_vector(values, minimum=1):
     result = [float(v) for v in values]
-    if len(result) < minimum or not all(math.isfinite(v) for v in result):
+    if len(result) < minimum or not all(map(math.isfinite, result)):
         raise ValueError("empty, incomplete or non-finite response")
     return result
 
@@ -251,7 +251,9 @@ class OpenSeesHingeRecorder:
                 self.validity.unavailable(key, "Accepted-step section response is missing.")
                 continue
             self.validity.observe(key, step, d, f)
-            h = self.history.setdefault(key, {"steps": [], "d": [], "f": []})
+            h = self.history.get(key)
+            if h is None:
+                h = self.history[key] = {"steps": [], "d": [], "f": []}
             h["steps"].append(int(step))
             h["d"].append(_short(d))
             h["f"].append(_short(f))
