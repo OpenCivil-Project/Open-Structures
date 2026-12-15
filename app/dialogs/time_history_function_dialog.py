@@ -1,12 +1,15 @@
+import csv
+
 import numpy as np
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
                              QLineEdit, QGroupBox, QPushButton, QFormLayout,
                              QMessageBox, QFileDialog, QSpinBox, QRadioButton,
                              QButtonGroup, QWidget)
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QSignalBlocker, Qt
 from app.ui.function_plot import FunctionPlot
 from app.ui.theme import (apply_dialog_style,
                           on_theme_changed, off_theme_changed)
+from core.time_history_window import first_sample_at_or_after, sample_interval, trim_window
 
 class TimeHistoryFunctionDialog(QDialog):
     """
@@ -21,7 +24,9 @@ class TimeHistoryFunctionDialog(QDialog):
             "dt":         0.005,
             "header_skip": 0,
             "accel_col":  0,          # 0-based column index
-            "values":     [...]       # cached float list, loaded on OK
+            "trim_start_s": None,     # optional bounds in the original record
+            "trim_end_s":   None,
+            "values":     [...]       # only the selected acceleration samples
         }
     """
 
@@ -32,7 +37,10 @@ class TimeHistoryFunctionDialog(QDialog):
         self.resize(1200, 720)
         self.setMinimumSize(900, 540)
 
-        self._raw_values = []                                           
+        self._full_values = np.array([], dtype=float)
+        self._source_path = ""
+        self._first_sample = 0
+        self._cached_end = False
 
         main_layout = QVBoxLayout(self)
         main_layout.setSpacing(12)
@@ -103,7 +111,7 @@ class TimeHistoryFunctionDialog(QDialog):
         h_dt.addWidget(self.radio_equal)
         self.input_dt = QLineEdit("0.005")
         self.input_dt.setFixedWidth(90)
-        self.input_dt.editingFinished.connect(self._update_graph)
+        self.input_dt.textChanged.connect(self._update_graph)
         h_dt.addWidget(self.input_dt)
         h_dt.addWidget(QLabel("s"))
         h_dt.addStretch()
@@ -111,6 +119,25 @@ class TimeHistoryFunctionDialog(QDialog):
         f_vals.addWidget(self.radio_time)
 
         left.addWidget(grp_vals)
+
+        grp_trim = QGroupBox("Time Window (Optional Trim)")
+        f_trim = QFormLayout(grp_trim)
+        self.input_trim_start = QLineEdit()
+        self.input_trim_start.setPlaceholderText("0 (start)")
+        self.input_trim_end = QLineEdit()
+        self.input_trim_end.setPlaceholderText("Full duration")
+        f_trim.addRow("Start Time (s):", self.input_trim_start)
+        f_trim.addRow("End Time (s):", self.input_trim_end)
+        self.btn_reset_trim = QPushButton("Reset Full Record")
+        self.btn_reset_trim.setObjectName("secondary")
+        self.btn_reset_trim.setAutoDefault(False)
+        f_trim.addRow("", self.btn_reset_trim)
+        f_trim.setAlignment(self.btn_reset_trim, Qt.AlignmentFlag.AlignLeft)
+        left.addWidget(grp_trim)
+        self.input_trim_start.textChanged.connect(self._update_graph)
+        self.input_trim_end.textChanged.connect(self._update_graph)
+        self.btn_reset_trim.clicked.connect(self._reset_trim)
+        self.radio_time.toggled.connect(self._reload_and_plot)
         left.addStretch()
 
         self.plot = FunctionPlot(self)
@@ -146,7 +173,6 @@ class TimeHistoryFunctionDialog(QDialog):
 
     def _on_theme_changed(self, _name):
         apply_dialog_style(self)
-        self._style_loaded(bool(self.input_path.text().strip()))
 
     def _update_plot_title(self, _text=None):
         self.plot.header_title.setText(self.input_name.text().strip() or "Time history")
@@ -175,8 +201,8 @@ class TimeHistoryFunctionDialog(QDialog):
         self.lbl_loaded.setToolTip(self.input_path.text())
         self.input_path.setToolTip(self.input_path.text())
 
-    def _draw_empty(self):
-        self.plot.empty("Time (s)", "Acceleration (m/s²)", "No acceleration data loaded")
+    def _draw_empty(self, message="No acceleration data loaded"):
+        self.plot.empty("Time (s)", "Acceleration (m/s²)", message)
         self._update_plot_title()
         self._t = np.array([])
         self._a = np.array([])
@@ -189,22 +215,15 @@ class TimeHistoryFunctionDialog(QDialog):
         if not path:
             return
         self.input_path.setText(path)
-        self.lbl_loaded.setText(path)
-        self._style_loaded(True)
         self._reload_and_plot()
 
     def _read_file(self):
         """
-        Reads the file and returns a list of floats based on current settings.
-        Returns [] on any failure.
+        Return the samples for the current file settings, or None if unavailable.
         """
         path = self.input_path.text().strip()
         if not path:
-            return []
-
-        import csv, os
-        if not os.path.exists(path):
-            return []
+            return None
 
         header_skip = self.spin_header.value()
         col_idx     = self.spin_col.value()
@@ -234,40 +253,86 @@ class TimeHistoryFunctionDialog(QDialog):
                         values.append(float(row[target_col]))
                     except ValueError:
                         continue
-        except Exception:
-            return []
+        except (OSError, UnicodeError, csv.Error):
+            return None
 
         return values
 
-    def _reload_and_plot(self):
-        """Re-reads file with current settings and refreshes graph."""
-        self._raw_values = self._read_file()
+    def _reload_and_plot(self, *, saved=None):
+        path = self.input_path.text().strip()
+        values = self._read_file()
+        has_file = values is not None
+        if has_file or saved is not None or path != self._source_path:
+            self._source_path = path
+            self._first_sample = 0
+            self._cached_end = False
+            if not has_file:
+                # Saved values are already trimmed. Keep their original sample
+                # coordinates so reopening or narrowing never trims them twice.
+                saved = saved or {}
+                values = saved.get("values")
+                if values is None:
+                    values = []
+                if len(values):
+                    if saved.get("trim_start_s"):
+                        try:
+                            self._first_sample = first_sample_at_or_after(
+                                saved["trim_start_s"], sample_interval(saved.get("dt", 0.005)))
+                        except ValueError:
+                            pass  # The editable fields show the validation error in the plot.
+                    self._cached_end = bool(saved.get("trim_end_s"))
+            self._full_values = np.asarray(values, dtype=float)
+
+        message = path if has_file else "No file specified or file not found."
+        partial_cache = bool(self._first_sample or self._cached_end)
+        if not has_file and self._full_values.size:
+            message = ("Source file unavailable. Browse for it to restore the full record."
+                       if partial_cache else "Source file unavailable. Using saved samples.")
+        self.lbl_loaded.setText(message)
+        self._style_loaded(has_file)
+        self.btn_reset_trim.setEnabled(not partial_cache)
         self._update_graph()
 
+    def _reset_trim(self):
+        with QSignalBlocker(self.input_trim_start):
+            self.input_trim_start.clear()
+        with QSignalBlocker(self.input_trim_end):
+            self.input_trim_end.clear()
+        self._update_graph()
+
+    def _window(self):
+        dt = sample_interval(self.input_dt.text())
+        selection, start, end = trim_window(
+            len(self._full_values), dt, self.input_trim_start.text(), self.input_trim_end.text(),
+            first_sample=self._first_sample, trimmed_end=self._cached_end)
+        return dt, selection, start, end
+
     def _update_graph(self):
-        vals = self._raw_values
-        if not vals:
+        try:
+            dt, selection, start, end = self._window()
+        except ValueError as error:
+            self._draw_empty(str(error))
+            return
+        a = self._full_values[selection]
+        if not len(a):
             self._draw_empty()
-            self.lbl_stats.setText("")
             return
 
         self.plot.prepare("Time (s)", "Acceleration (m/s²)")
-
-        try:
-            dt = float(self.input_dt.text())
-        except ValueError:
-            dt = 0.005
-
-        t = np.arange(len(vals)) * dt
-        a = np.array(vals)
+        t = np.arange(len(a)) * dt
+        subtitle = "Acceleration record"
+        if start is not None or end is not None:
+            first = self._first_sample + selection.start
+            last = self._first_sample + selection.stop - 1
+            subtitle += f" (trimmed {first * dt:.2f} s – {last * dt:.2f} s)"
 
         self._t, self._a = t, a
         pga = float(np.max(np.abs(a)))
         self.plot.finish(
             t, a,
             title=self.input_name.text().strip() or "Time history",
-            subtitle="Acceleration record",
-            stats=f"{len(vals)} points    Duration: {t[-1]:.2f} s    PGA: {pga:.4f} m/s²",
+            subtitle=subtitle,
+            stats=f"{len(a)} points    Duration: {t[-1]:.2f} s    PGA: {pga:.4f} m/s²",
             linewidth=1.0,
             zero_line=True,
         )
@@ -276,34 +341,21 @@ class TimeHistoryFunctionDialog(QDialog):
         """Fill the dialog from a saved data dict (for Modify/Show)."""
         self.input_name.setText(data.get("name", "THFUNC1"))
         self.input_path.setText(data.get("file_path", ""))
-        self.lbl_loaded.setText(data.get("file_path", "No file specified or file not found."))
-        self._style_loaded(bool(data.get("file_path", "")))
-
-        dt = data.get("dt", 0.005)
-        self.input_dt.setText(str(dt))
-        self.spin_header.setValue(data.get("header_skip", 0))
-        self.spin_col.setValue(data.get("accel_col", 0))
-
-        if data.get("time_col_mode", False):
-            self.radio_time.setChecked(True)
-        else:
-            self.radio_equal.setChecked(True)
-
-        cached = data.get("values", [])
-        if cached:
-            self._raw_values = cached
-        else:
-            self._raw_values = self._read_file()
-
-        self._update_graph()
+        # Read and draw once, after all file settings and both bounds are restored.
+        with (QSignalBlocker(self.input_dt), QSignalBlocker(self.spin_header),
+              QSignalBlocker(self.spin_col), QSignalBlocker(self.radio_time),
+              QSignalBlocker(self.input_trim_start), QSignalBlocker(self.input_trim_end)):
+            self.input_dt.setText(str(data.get("dt", 0.005)))
+            self.spin_header.setValue(data.get("header_skip", 0))
+            self.spin_col.setValue(data.get("accel_col", 0))
+            (self.radio_time if data.get("time_col_mode") else self.radio_equal).setChecked(True)
+            self.input_trim_start.setText(str(data.get("trim_start_s") or ""))
+            self.input_trim_end.setText(str(data.get("trim_end_s") or ""))
+        self._reload_and_plot(saved=data)
 
     def get_data(self) -> dict:
         """Returns the data dict to store in model.th_functions."""
-        try:
-            dt = float(self.input_dt.text())
-        except ValueError:
-            dt = 0.005
-
+        dt, selection, start, end = self._window()
         return {
             "type":          "FromFile",
             "name":          self.input_name.text().strip(),
@@ -312,7 +364,9 @@ class TimeHistoryFunctionDialog(QDialog):
             "header_skip":   self.spin_header.value(),
             "accel_col":     self.spin_col.value(),
             "time_col_mode": self.radio_time.isChecked(),
-            "values":        list(self._raw_values),                                    
+            "trim_start_s":  start,
+            "trim_end_s":    end,
+            "values":        self._full_values[selection].tolist(),
         }
 
     def _on_ok(self):
@@ -321,10 +375,18 @@ class TimeHistoryFunctionDialog(QDialog):
             QMessageBox.warning(self, "Error", "Function name cannot be empty.")
             return
 
-        if not self._raw_values:
-            self._raw_values = self._read_file()
+        if not self._full_values.size and self.input_path.text().strip():
+            self._reload_and_plot()
+        try:
+            _, selection, start, end = self._window()
+            if self._full_values.size and (start is not None or end is not None):
+                if selection.stop - selection.start < 2:
+                    raise ValueError("Select a time window with at least two acceleration samples.")
+        except ValueError as error:
+            QMessageBox.warning(self, "Time Window", str(error))
+            return
 
-        if not self._raw_values:
+        if not self._full_values.size:
             reply = QMessageBox.question(
                 self, "No Data",
                 "No acceleration data could be read from the file.\n"

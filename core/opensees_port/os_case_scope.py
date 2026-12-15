@@ -1,4 +1,26 @@
-"""Explicit load patterns which contribute to a case and its predecessor chain."""
+"""OpenSees load case selection and predecessor load patterns."""
+
+
+def time_history_subtype(case):
+    """Read the live or saved subtype, with the transient solver's default."""
+    if isinstance(case, dict):
+        subtype, settings = case.get("th_subtype"), case.get("time_history")
+    else:
+        subtype = getattr(case, "th_subtype", None)
+        settings = getattr(case, "time_history", None)
+    if subtype is not None:
+        return subtype
+    settings = settings or {}
+    return settings.get("th_subtype", settings.get("subtype", "Nonlinear"))
+
+
+def section_mesh_case_type(case):
+    """Return the type of a case that builds nonlinear fiber sections."""
+    kind = (case.get("type", case.get("case_type")) if isinstance(case, dict)
+            else getattr(case, "case_type", None))
+    if kind == "Nonlinear Static" or (kind == "Time History" and time_history_subtype(case) == "Nonlinear"):
+        return kind
+    return None
 
 
 def case_patterns(cases, name):

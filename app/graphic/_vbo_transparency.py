@@ -342,11 +342,18 @@ class TransparencyMixin:
             geometry(False)
 
             if lo:
-                glBindFramebuffer(GL_READ_FRAMEBUFFER, targets['front_fbo'])
+                # Rasterise the front-layer depth at half resolution with the
+                # same geometry/pixel centres as the half-res tail pass, instead
+                # of down-blitting the full-res depth (which differs by more
+                # than the tail's depth epsilon and leaks the front surface
+                # into the tail, making it look denser while navigating).
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, targets['scene_lo_fbo'])
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, targets['front_lo_fbo'])
-                glBlitFramebuffer(0, 0, width, height, 0, 0, lw, lh,
+                glBlitFramebuffer(0, 0, lw, lh, 0, 0, lw, lh,
                                   GL_DEPTH_BUFFER_BIT, GL_NEAREST)
                 glViewport(0, 0, lw, lh)
+                self._transparency_stage = 'front'
+                geometry(False)
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, targets['tail_lo_fbo' if lo else 'tail_fbo'])
             glClearBufferfv(GL_COLOR, 0, _ZERO_COLOR)
             glClearBufferfv(GL_COLOR, 1, _ZERO_COLOR)

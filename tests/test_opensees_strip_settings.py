@@ -16,6 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication
 
 from app.dialogs.load_case_dialog import NonlinearParametersDialog
+from app.dialogs.opensees_planned_mesh_dialog import OpenSeesPlannedMeshDialog
 from core.model import LoadCase, StructuralModel, default_opensees_block, get_opensees_block
 from core.opensees_port.os_fiber_mesh import WARNING_3D_STRIPS
 from core.properties import Material, RectangularSection, NonlinearMaterialData, ReinforcementData
@@ -117,20 +118,28 @@ class StripSettingsTests(unittest.TestCase):
         model.add_node(0., 0., 3.)
         model.elements = {5: SimpleNamespace(id=5, node_i=model.nodes[1], node_j=model.nodes[2],
             section=sec, beta_angle=0., joint_offset_i=[0., 0., .05], joint_offset_j=[0., 0., -.03])}
-        case = LoadCase("Cyclic", "Nonlinear Static")
-        case.opensees.update(fiber_mesh_mode="uniaxial")
-        before = copy.deepcopy(case.opensees)
-        dialog = NonlinearParametersDialog(case, model=model)
-        self.addCleanup(dialog.deleteLater)
-        self.addCleanup(dialog.close)
-        with patch.object(model, "save_to_file", side_effect=AssertionError("Preview saved the model")):
-            text = dialog._planned_opensees_mesh_text()
-        self.assertNotIn("Frame 5", text)
-        self.assertIn("Column (1 member)", text)
-        self.assertIn("43 concrete fibers (217 in default grid), 51 total", text)
-        self.assertIn("OpenSees ny x nz", text)
-        self.assertIn("Bending depth: local3", text)
-        self.assertEqual(case.opensees, before)
+        for kind in ("Nonlinear Static", "Time History"):
+            with self.subTest(case_type=kind):
+                case = LoadCase("Cyclic", kind)
+                case.opensees.update(fiber_mesh_mode="uniaxial")
+                before = copy.deepcopy(case.opensees)
+                dialog = NonlinearParametersDialog(case, model=model)
+                self.addCleanup(dialog.deleteLater)
+                self.addCleanup(dialog.close)
+                opened = []
+                with patch.object(model, "save_to_file", side_effect=AssertionError("Preview saved the model")), \
+                     patch.object(OpenSeesPlannedMeshDialog, "exec", lambda mesh: opened.append(mesh)):
+                    text = dialog._planned_opensees_mesh_text()
+                    dialog.btn_os_mesh_summary.click()
+                mesh, = opened
+                self.addCleanup(mesh.close)
+                self.assertEqual(mesh.section["fiber_mesh"]["fiber_count"], 51)
+                self.assertNotIn("Frame 5", text)
+                self.assertIn("Column (1 member)", text)
+                self.assertIn("43 concrete fibers (217 in default grid), 51 total", text)
+                self.assertIn("OpenSees ny x nz", text)
+                self.assertIn("Bending depth: local3", text)
+                self.assertEqual(case.opensees, before)
 
 
 if __name__ == "__main__":

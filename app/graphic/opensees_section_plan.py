@@ -10,6 +10,7 @@ import copy
 import math
 
 import numpy as np
+from core.opensees_port.os_case_scope import case_patterns, section_mesh_case_type, time_history_subtype
 from core.opensees_port.os_fiber_mesh import element_local_axes
 from core.opensees_port.os_integration import canonical, cantilever_end, quadrature, signed_hinge_option
 from core.opensees_port.os_bond import assigned_ends, connection_settings
@@ -73,16 +74,19 @@ def section_model_snapshot(model):
         sections.append(row)
     nodes, elements, active_dofs = frame_topology_snapshot(model)
     cases = []
-    for case in getattr(model, "load_cases", {}).values():
+    for name, case in getattr(model, "load_cases", {}).items():
         if isinstance(case, dict):
-            cases.append(copy.deepcopy(case))
+            cases.append({"name": name, **copy.deepcopy(case)})
             continue
-        cases.append({"name": case.name, "type": case.case_type, "loads": list(getattr(case, "loads", [])),
-                      "continue_from_case": getattr(case, "continue_from_case", None),
-                      "opensees": copy.deepcopy(getattr(case, "opensees", {})),
-                      "nl_params": {"load_application": getattr(case, "load_application", "Full Load"),
-                                    "disp_control_dof": getattr(case, "disp_control_dof", "U1"),
-                                    "disp_control_node_id": getattr(case, "disp_control_node_id", None)}})
+        row = {"name": case.name, "type": case.case_type, "loads": list(getattr(case, "loads", [])),
+               "continue_from_case": getattr(case, "continue_from_case", None),
+               "opensees": copy.deepcopy(getattr(case, "opensees", {})),
+               "nl_params": {"load_application": getattr(case, "load_application", "Full Load"),
+                             "disp_control_dof": getattr(case, "disp_control_dof", "U1"),
+                             "disp_control_node_id": getattr(case, "disp_control_node_id", None)}}
+        if case.case_type == "Time History":
+            row["th_subtype"] = time_history_subtype(case)
+        cases.append(row)
     loads = []
     for load in getattr(model, "loads", []):
         if isinstance(load, dict):
@@ -268,16 +272,18 @@ def build_section_overlay(model, case_name=None, selected_frame_ids=None):
         result["messages"].append("No model is available.")
         return result
     raw = section_model_snapshot(model)
-    cases = [case for case in raw.get("load_cases", []) if case.get("type") == "Nonlinear Static"]
-    case = next((case for case in cases if case.get("name") == case_name), None)
-    if case is None and case_name is None and cases:
-        case = cases[0]
-    if case is None:
-        result["messages"].append("Choose an existing nonlinear static case in Display Options.")
+    cases = raw.get("load_cases", [])
+    if not isinstance(cases, dict):
+        cases = {case["name"]: case for case in cases}
+    if case_name is None:
+        case_name = next((name for name, case in cases.items() if section_mesh_case_type(case)), None)
+    case = cases.get(case_name)
+    case_type = section_mesh_case_type(case)
+    if case_type is None:
+        result["messages"].append("Choose an existing nonlinear OpenSees case in Display Options.")
         return result
-    result["case_name"] = case["name"]
-    from core.opensees_port.os_case_scope import case_patterns
-    scope = case_patterns(raw["load_cases"], case["name"])
+    result["case_name"] = case_name
+    scope = case_patterns(cases, case_name)
     settings = connection_settings(case.get("opensees") or {})
     integration = str(settings.get("integration", "Lobatto"))
     case_rule = integration
@@ -295,7 +301,7 @@ def build_section_overlay(model, case_name=None, selected_frame_ids=None):
     nl = case.get("nl_params") or {}
     control = None
     control_origin = None
-    if str(nl.get("load_application", "")).lower() == "displacement control":
+    if case_type == "Nonlinear Static" and str(nl.get("load_application", "")).lower() == "displacement control":
         dof = str(nl.get("disp_control_dof", "U1")).upper()
         if dof in ("U1", "U2", "U3"):
             control = np.eye(3)[int(dof[-1]) - 1].tolist()
@@ -340,9 +346,9 @@ def build_section_overlay(model, case_name=None, selected_frame_ids=None):
             _plan_frame_stations(raw, element, nodes, elements, plan, frame, settings, opts)
             if issue := frame.get("integration_error"):
                 segment = f", segment {issue['segment']}" if "segment" in issue else ""
-                result["messages"].append(f"{case['name']}, frame {eid}{segment}: {issue['reason']}")
+                result["messages"].append(f"{case_name}, frame {eid}{segment}: {issue['reason']}")
             for segment in sorted({s["segment_index"] for s in frame["stations"] if s["weight"] < 0}):
-                result["messages"].append(f"{case['name']}, frame {eid}, segment {segment+1}: HingeRadau end regions overlap. "
+                result["messages"].append(f"{case_name}, frame {eid}, segment {segment+1}: HingeRadau end regions overlap. "
                                           "The two negative interior weights subtract section flexibility.")
             mesh = builder.mesh_summary(plan, local_axes=axes)
             policy = mesh["policy"]

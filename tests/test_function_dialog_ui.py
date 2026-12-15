@@ -54,7 +54,7 @@ class FunctionDialogUiTests(unittest.TestCase):
         saved = self.record(values=[0., 1.234567890123, -3.456789012345, .001], dt=.0075)
         original = copy.deepcopy(saved)
         dialog = self.own(TimeHistoryFunctionDialog())
-        with patch.object(dialog, "_read_file", return_value=[]):
+        with patch.object(dialog, "_read_file", return_value=None):
             dialog.populate(saved)
             np.testing.assert_array_equal(dialog.ax.lines[0].get_xdata(),
                                           np.arange(len(saved["values"])) * saved["dt"])
@@ -66,7 +66,7 @@ class FunctionDialogUiTests(unittest.TestCase):
             self.assertIn("m/s²", dialog.lbl_cursor.text())
             dialog._on_ok()
         self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
-        self.assertEqual(dialog.get_data(), original)
+        self.assertEqual(dialog.get_data(), {**original, "trim_start_s": None, "trim_end_s": None})
         self.assertEqual(saved, original)
 
     def test_time_history_file_import_retains_column_and_header_behavior(self):
@@ -85,6 +85,117 @@ class FunctionDialogUiTests(unittest.TestCase):
         self.assertEqual(result["accel_col"], 1)
         self.assertEqual(result["dt"], .02)
         np.testing.assert_array_equal(dialog.ax.lines[0].get_ydata(), result["values"])
+
+    def test_time_window_preview_reopen_and_opensees_resolution(self):
+        from core.opensees_port.os_th_input import excitation
+
+        full = [14., 0., 1., -2., 3., -7., .5, 4., 0., 1., -20.]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "record.csv"
+            path.write_text("time,acceleration\n" + "".join(
+                f"{i / 10},{a}\n" for i, a in enumerate(full)), encoding="utf-8")
+            dialog = self.own(TimeHistoryFunctionDialog())
+            dialog.populate(dict(self.record(dt=.1, values=[999.]), file_path=str(path),
+                                 header_skip=1, time_col_mode=True))
+            dialog.input_trim_start.setText("0.3")
+            dialog.input_trim_end.setText("0.7")
+            np.testing.assert_array_equal(dialog._full_values, full)
+            np.testing.assert_array_equal(dialog.ax.lines[0].get_ydata(), full[3:8])
+            np.testing.assert_allclose(dialog.ax.lines[0].get_xdata(), [0., .1, .2, .3, .4])
+            self.assertEqual(dialog.plot.subtitle.text(), "Acceleration record (trimmed 0.30 s – 0.70 s)")
+            self.assertEqual(dialog.lbl_stats.text(), "5 points    Duration: 0.40 s    PGA: 7.0000 m/s²")
+
+            dialog.input_dt.setText("0.2")
+            np.testing.assert_array_equal(dialog.ax.lines[0].get_ydata(), full[2:4])
+            np.testing.assert_allclose(dialog.ax.lines[0].get_xdata(), [0., .2])
+            dialog.input_dt.setText("0.1")
+            dialog.btn_ok.click()
+            self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+            saved = dialog.get_data()
+            self.assertEqual((saved["trim_start_s"], saved["trim_end_s"]), (.3, .7))
+            self.assertEqual(saved["values"], full[3:8])
+            self.assertEqual(record_preview(saved)[1:], (5, 7.))
+
+            for values in (saved["values"], []):
+                with self.subTest(from_file=not values):
+                    motions, dt, duration = excitation(
+                        {"th_functions": [dict(saved, values=values)]},
+                        {"th_loads": [("U1", "Motion", 2.)]})
+                    self.assertEqual(dt, .1)
+                    self.assertAlmostEqual(duration, .4)
+                    accelerations = [motions[0].at(i * dt)[0] for i in range(5)]
+                    np.testing.assert_allclose(accelerations, 2 * np.array(full[3:8]))
+                    self.assertEqual(motions[0].at(duration + dt)[0], 0.)
+
+            reopened = self.own(TimeHistoryFunctionDialog())
+            reopened.populate(saved)
+            self.assertEqual(reopened.input_trim_start.text(), "0.3")
+            self.assertEqual(reopened.input_trim_end.text(), "0.7")
+            self.assertEqual(reopened.get_data(), saved)
+            reopened.input_trim_start.setText("0.11")
+            reopened.input_trim_end.setText("0.89")
+            self.assertEqual(reopened.get_data()["values"], full[2:9])
+            reopened.input_trim_start.setText("0.8")
+            reopened.input_trim_end.setText("20")
+            self.assertEqual(reopened.get_data()["values"], full[8:])
+            reopened.btn_reset_trim.click()
+            self.assertEqual(reopened.plot.subtitle.text(), "Acceleration record")
+            self.assertEqual(reopened.get_data()["values"], full)
+            self.assertIsNone(reopened.get_data()["trim_start_s"])
+            self.assertIsNone(reopened.get_data()["trim_end_s"])
+
+    def test_time_window_missing_file_preserves_cached_sample_coordinates(self):
+        dialog = self.own(TimeHistoryFunctionDialog())
+        saved = dict(self.record(dt=.1, values=[3., 4., 5.]), trim_start_s=.21, trim_end_s=.59)
+        dialog.populate(saved)
+        self.assertEqual(dialog.get_data(), saved)
+        self.assertEqual(dialog.plot.subtitle.text(), "Acceleration record (trimmed 0.30 s – 0.50 s)")
+        self.assertFalse(dialog.btn_reset_trim.isEnabled())
+        dialog.input_trim_start.setText("0.4")
+        self.assertEqual(dialog.get_data()["values"], [4., 5.])
+        dialog.input_trim_start.setText("0")
+        dialog.input_trim_end.setText("0")
+        available = dialog.get_data()
+        self.assertEqual(available["values"], saved["values"])
+        self.assertAlmostEqual(available["trim_start_s"], .3)
+        self.assertAlmostEqual(available["trim_end_s"], .5)
+
+    def test_short_time_window_in_180_second_record(self):
+        values = np.zeros(36_001)
+        values[100] = 17.
+        values[24_003] = -2.25
+        dialog = self.own(TimeHistoryFunctionDialog())
+        dialog.populate(self.record(dt=.005, values=values.tolist()))
+        dialog.input_trim_start.setText("118.75")
+        dialog.input_trim_end.setText("121.25")
+        self.assertEqual(dialog.get_data()["values"], values[23_750:24_251].tolist())
+        self.assertEqual(dialog.lbl_stats.text(), "501 points    Duration: 2.50 s    PGA: 2.2500 m/s²")
+
+    def test_time_window_validation_and_open_bounds(self):
+        dialog = self.own(TimeHistoryFunctionDialog())
+        dialog.populate(self.record(dt=.1))
+        dialog.input_trim_start.setText("0.2")
+        for end in ("0.2", "0.1", "inf", "bad"):
+            with self.subTest(end=end), patch.object(QMessageBox, "warning") as warning:
+                dialog.input_trim_end.setText(end)
+                dialog.btn_ok.click()
+                warning.assert_called_once()
+                self.assertNotEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        dialog.input_trim_end.setText("0.21")
+        np.testing.assert_array_equal(dialog.ax.lines[0].get_ydata(), [-.7])
+        with patch.object(QMessageBox, "warning") as warning:
+            dialog.btn_ok.click()
+            self.assertIn("at least two", warning.call_args.args[-1])
+        dialog.input_trim_start.setText("0.201")
+        self.assertFalse(dialog.ax.lines)
+        self.assertEqual(dialog.lbl_stats.text(), "")
+        dialog.input_trim_start.setText("0.2")
+        dialog.input_trim_end.setText("0")
+        self.assertEqual(dialog.get_data()["values"], [-.7, .2, 0.])
+        self.assertIsNone(dialog.get_data()["trim_end_s"])
+        dialog.input_trim_start.setText("0")
+        self.assertEqual(dialog.get_data()["values"], self.record()["values"])
+        self.assertIsNone(dialog.get_data()["trim_start_s"])
 
     def test_spectrum_plot_matches_generator_in_both_directions(self):
         dialog = self.own(ResponseSpectrumDialog())

@@ -8,6 +8,7 @@ import numpy as np
 import openseespy.opensees as ops
 
 from core.model import normalize_th_loads
+from core.time_history_window import sample_interval, trim_window
 
 
 def geometric_elastic_beam(conv, tag, ni, nj, transf, E, A, Iz, Iy, G, J, Avy, Avz):
@@ -28,7 +29,7 @@ class Motion:
     def __init__(self, direction, record, scale, duration):
         self.direction = direction
         self.dof = int(direction[1])
-        self.dt = float(record.get("dt", .01))
+        self.dt = sample_interval(record.get("dt", .01))
         values = record.get("values")
         if values is None or len(values) == 0:
             from core.solver.LTHA.ltha_engine import _read_values_from_file
@@ -36,9 +37,12 @@ class Motion:
             if record.get("time_col_mode") and col == 0:
                 col = 1
             values = _read_values_from_file(record.get("file_path", ""), int(record.get("header_skip", 0)), col)
+            selection, _, _ = trim_window(len(values), self.dt,
+                                          record.get("trim_start_s"), record.get("trim_end_s"))
+            values = values[selection]
         a = np.asarray(values, dtype=float) * scale
-        if a.ndim != 1 or len(a) < 2 or not np.isfinite(a).all() or not math.isfinite(self.dt) or self.dt <= 0:
-            raise ValueError(f"{direction}: expected at least two finite acceleration samples and a positive dt.")
+        if a.ndim != 1 or len(a) < 2 or not np.isfinite(a).all():
+            raise ValueError(f"{direction}: expected at least two finite acceleration samples.")
         times = np.arange(len(a)) * self.dt
         self.end = times[-1]
         if 0 < duration < self.end:

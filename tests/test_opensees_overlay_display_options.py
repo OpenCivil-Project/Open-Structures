@@ -92,27 +92,35 @@ class OpenSeesOverlayDisplayTests(unittest.TestCase):
             "Gravity": SimpleNamespace(case_type="Linear Static"),
             "Push": SimpleNamespace(case_type="Nonlinear Static"),
             "Cycles": {"type": "Nonlinear Static"},
+            "Shake": SimpleNamespace(case_type="Time History", th_subtype="Nonlinear"),
+            "Elastic": SimpleNamespace(case_type="Time History", th_subtype="Linear"),
+            "Saved shake": {"type": "Time History", "time_history": {"subtype": "Nonlinear"}},
+            "Saved elastic": {"type": "Time History", "time_history": {"subtype": "Linear"}},
             "Modes": {"type": "Modal"},
         }
         _, dialog = self.dialog(cases=cases, show_opensees_sections=True,
-                                opensees_section_case="Cycles")
+                                opensees_section_case="Shake")
         self.assertEqual([dialog.combo_opensees_case.itemData(i)
-                          for i in range(dialog.combo_opensees_case.count())], ["Push", "Cycles"])
-        self.assertEqual(dialog.combo_opensees_case.currentData(), "Cycles")
+                          for i in range(dialog.combo_opensees_case.count())],
+                         ["Push", "Cycles", "Shake", "Saved shake"])
+        self.assertEqual(dialog.combo_opensees_case.currentData(), "Shake")
         self.assertTrue(dialog.combo_opensees_case.isEnabled())
 
     def test_no_nonlinear_cases_disable_preview_without_creating_case(self):
-        window, dialog = self.dialog(cases={"Gravity": {"type": "Linear Static"}},
+        cases = {"Gravity": {"type": "Linear Static"}, "Elastic": {"type": "Time History", "th_subtype": "Linear"}}
+        window, dialog = self.dialog(cases=cases,
                                      show_opensees_sections=True,
-                                     opensees_section_case="Deleted")
+                                     opensees_section_case="Elastic")
         self.assertFalse(dialog.cb_opensees_sections.isEnabled())
         self.assertFalse(dialog.cb_opensees_sections.isChecked())
         self.assertFalse(dialog.combo_opensees_case.isEnabled())
         self.assertIsNone(dialog.get_data()["opensees_section_case"])
-        self.assertEqual(set(window.model.load_cases), {"Gravity"})
+        self.assertIn("nonlinear OpenSees", dialog.combo_opensees_case.currentText())
+        self.assertIn("nonlinear OpenSees", dialog.lbl_opensees_help.text())
+        self.assertEqual(set(window.model.load_cases), {"Gravity", "Elastic"})
 
     def test_apply_only_changes_active_view_and_does_not_change_solver_settings(self):
-        case = {"type": "Nonlinear Static", "os_settings": {"fiber_mesh_mode": "Uniaxial Strips"}}
+        case = {"type": "Time History", "th_subtype": "Nonlinear", "opensees": {"fiber_mesh_mode": "uniaxial"}}
         window, dialog = self.dialog(cases={"Cycles": case})
         original = copy.deepcopy(window.model.load_cases)
         dialog.cb_opensees_sections.setChecked(True)

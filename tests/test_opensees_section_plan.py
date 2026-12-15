@@ -180,6 +180,29 @@ class SectionPlanGeometryTests(unittest.TestCase):
         self.assertIn("Fiber section applies throughout each displayed member", plan["legend"])
         self.assertTrue(any("do not indicate yielded length" in text for text in plan["legend"]))
 
+    def test_nonlinear_history_uses_its_mesh_and_gravity_chain_without_static_control(self):
+        raw = display_model()
+        gravity, preload = raw["load_cases"]
+        preload["loads"] = [["Preload", 1.]]
+        shake = dict(name="Shake", type="Time History", time_history={"subtype": "Nonlinear"},
+                     nl_params={**preload["nl_params"], "continue_from_case": preload["name"]},
+                     opensees={"integration": "Lobatto", "n_int_pts": 3, "fiber_mesh_mode": "grid"})
+        elastic = dict(shake, name="Elastic", th_subtype="Linear")
+        raw["load_cases"] += [shake, elastic]
+        for pattern, distance in ((gravity["name"], .25), ("Preload", .5), ("Unrelated", .75)):
+            raw["loads"].append(dict(type="member_point", pattern=pattern, element_id=1, dist=distance))
+
+        plan = build_section_overlay(raw, "Shake")
+        self.assertEqual(plan["messages"], [])
+        frame, = plan["frames"]
+        self.assertEqual(frame["preview"]["fiber_mesh"]["policy"]["mode"], "grid")
+        np.testing.assert_allclose([s["length"] for s in frame["segments"]], [.3, .3, .6])
+        self.assertEqual([s["family"] for s in frame["stations"]], ["Lobatto"] * 9)
+        self.assertIsNone(frame["control_vector"])
+        self.assertIsNone(frame["control_origin"])
+        self.assertFalse(any("Control displacement" in s for s in frame["labels"]))
+        self.assertEqual(build_section_overlay(raw, "Elastic")["frames"], [])
+
     def test_snapshot_preserves_live_offsets_restraints_and_case_selection(self):
         raw = display_model()
         ni = SimpleNamespace(id=1, x=0., y=0., z=0., restraints=[True]*6)
@@ -195,12 +218,21 @@ class SectionPlanGeometryTests(unittest.TestCase):
                                 sections={"Gill": raw["sections"][0]}, nodes={1: ni, 2: nj},
                                 elements={1: frame}, load_cases={"Cyclic": case}, loads=[],
                                 rebar_sizes=raw["rebar_sizes"], active_dofs=SPACE)
+        model.load_cases["Shake"] = SimpleNamespace(name="Shake", case_type="Time History",
+                                                    th_subtype="Nonlinear", continue_from_case="Cyclic")
+        model.load_cases["Elastic"] = SimpleNamespace(name="Elastic", case_type="Time History",
+                                                      th_subtype="Linear")
         snapshot = section_model_snapshot(model)
         self.assertEqual(snapshot["elements"][0]["end_off_i"], .1)
         self.assertEqual(snapshot["elements"][0]["end_off_j"], .2)
         self.assertEqual(snapshot["elements"][0]["rz_factor"], .5)
         self.assertEqual(snapshot["nodes"][0]["restraints"], [True]*6)
         self.assertEqual(snapshot["load_cases"][0]["nl_params"]["disp_control_dof"], "U2")
+        self.assertEqual([c["th_subtype"] for c in snapshot["load_cases"] if c["type"] == "Time History"],
+                         ["Nonlinear", "Linear"])
+        self.assertEqual(snapshot["load_cases"][1]["continue_from_case"], "Cyclic")
+        self.assertTrue(build_section_overlay(model, "Shake")["frames"][0]["detailed"])
+        self.assertEqual(build_section_overlay(model, "Elastic")["frames"], [])
         snapshot["materials"][0]["fy"] = -1
         self.assertGreater(model.materials["Concrete"]["fy"], 0)
 

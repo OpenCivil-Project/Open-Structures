@@ -4,7 +4,7 @@
 
 Open//Structures bridges the gap between simplified 2D textbook problems and complex commercial "black box" software. Built as an educational tool, it provides full visibility into the FEM solver logic, making it perfect for civil engineering students learning structural analysis.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: Educational use](https://img.shields.io/badge/License-Educational%20use-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows-blue.svg)](https://github.com/Open//Structures-Project/Open//Structures/releases)
 [![Version](https://img.shields.io/badge/version-v0.8.30%20Pre--Alpha-orange.svg)](https://github.com/ShaikhAhmedAzad/OpenCivil/releases/latest)
 
@@ -78,7 +78,7 @@ Unlike commercial "black box" software, Open//Structures's transparency **combin
 - Matrix exports can be used for homework **with confidence**
 - Understanding is built on **rigorous foundations**
 
-**Note:** Validation performed using academic software licenses for educational comparison purposes only. Open//Structures is an independent open-source implementation and is not affiliated with any commercial software vendor.
+**Note:** Validation was performed using academic software licenses for educational comparison purposes only. Open//Structures is an independent educational project and is not affiliated with any commercial software vendor.
 
 ---
 
@@ -95,7 +95,7 @@ Unlike commercial "black box" software, Open//Structures's transparency **combin
 - Use real 3D problems instead of simplified 2D examples
 - Students can verify hand calculations against a **validated solver**
 - Export matrices to MATLAB/Python for homework assignments
-- Completely free and open to academic use
+- Students can run the software for free on their own computers for coursework.
 - **Proven correct** - validated against industry standards
 
 ---
@@ -324,9 +324,9 @@ Detailed documentation is coming soon. For now:
 
 ## ⚖️ License
 
-MIT License - Free for educational and non-commercial use.
+OpenCivil (Open//Structures) makes its source code available to read. You can download and run it for free on your own computer for personal, noncommercial education. Modifying, redistributing, sublicensing, or using OpenCivil's own code commercially requires the author's permission. See the [OpenCivil educational use terms](LICENSE).
 
-See [LICENSE](LICENSE) file for details.
+**Analysis engines.** OpenCivil has a native solver. For supported analyses, you can also select OpenSees, which OpenCivil runs through OpenSeesPy. OpenSeesPy is free for education, research, and internal use. Sharing a copy of the solver in an installer has separate conditions: see the [OpenSees terms](https://github.com/OpenSees/OpenSees/blob/v3.8.0/COPYRIGHT) and [OpenSeesPy terms](https://openseespydoc.readthedocs.io/en/latest/).
 
 ---
 
@@ -379,7 +379,7 @@ A: No - Open//Structures is an **educational tool**. Use commercial software (SA
 A: Open//Structures has been validated against industry-standard commercial FEM software and shows 6-7 decimal place agreement for all analysis types. See the Validation section above for details.
 
 **Q: Can I use Open//Structures for my thesis/research?**  
-A: Yes! Export the matrices and results for your analysis. The solver has been validated for accuracy. Please cite the software if used in publications.
+A: You can use OpenCivil locally for a personal, noncommercial educational project, including a student thesis. For research outside that scope, contact the author. Please cite the software if you publish results.
 
 **Q: Does it support plate/shell elements?**  
 A: Not yet - currently only 3D beam/frame elements. Plates are on the roadmap.

@@ -4,6 +4,7 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QCheckBox,
 from PyQt6.QtCore import Qt
 
 from app.ui.theme import apply_dialog_style, set_theme, current_theme
+from core.opensees_port.os_case_scope import section_mesh_case_type
 
 class ViewOptionsDialog(QDialog):
     def __init__(self, parent=None):
@@ -80,8 +81,8 @@ class ViewOptionsDialog(QDialog):
             "<p>Select a frame to show its concrete mesh and rebar at every integration "
             "station. Centroid dots are hidden to keep the view clear.</p>"
             "<p>Depth is the fine subdivision direction across the section; Strips is "
-            "the long direction of each cross-section strip. These arrows and Control "
-            "use global directions. Longitudinal fibers run along the member.</p>"
+            "the long direction of each cross-section strip. These arrows use global directions. "
+            "Control appears for displacement-controlled static cases. Longitudinal fibers run along the member.</p>"
             "<p>Purple marks the two Radau stations at each active end. The orange dashed "
             "bracket marks their integration span: four times the effective hinge length (4 Lp). "
             "Teal marks the Gauss stations in the remaining span, or the stations of a distributed Lobatto rule. "
@@ -96,7 +97,7 @@ class ViewOptionsDialog(QDialog):
         self.lbl_opensees_case = QLabel("Load Case:")
         self.combo_opensees_case = QComboBox()
         self.combo_opensees_case.setToolTip(
-            "The mesh and integration layout follow this nonlinear static load case's settings."
+            "The mesh and integration layout follow the selected nonlinear OpenSees load case's settings."
         )
         section_case_row.addWidget(self.lbl_opensees_case)
         section_case_row.addWidget(self.combo_opensees_case, 1)
@@ -249,16 +250,14 @@ class ViewOptionsDialog(QDialog):
         self.combo_opensees_case.clear()
         model = getattr(self.main_window, 'model', None)
         for name, case in getattr(model, 'load_cases', {}).items():
-            case_type = (case.get('type', case.get('case_type')) if isinstance(case, dict)
-                         else getattr(case, 'case_type', None))
-            if case_type == 'Nonlinear Static':
+            if section_mesh_case_type(case):
                 self.combo_opensees_case.addItem(name, name)
         saved = getattr(cvs, 'opensees_section_case', None)
         index = self.combo_opensees_case.findData(saved)
         if index >= 0:
             self.combo_opensees_case.setCurrentIndex(index)
         if not self.combo_opensees_case.count():
-            self.combo_opensees_case.addItem("(no nonlinear static cases)", None)
+            self.combo_opensees_case.addItem("(no nonlinear OpenSees cases)", None)
 
     def _update_opensees_options(self, _checked=None):
         has_case = self.combo_opensees_case.currentData() is not None
@@ -268,7 +267,7 @@ class ViewOptionsDialog(QDialog):
         self.lbl_opensees_case.setEnabled(enabled)
         self.lbl_opensees_help.setText(
             "Select a frame for its mesh at every integration station."
-            if has_case else "Define a nonlinear static load case to preview its section mesh."
+            if has_case else "Define a nonlinear OpenSees load case to preview its section mesh."
         )
 
     def _rebuild_pattern_checkboxes(self, cvs):
