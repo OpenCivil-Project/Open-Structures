@@ -31,6 +31,7 @@ redistribution of OpenSees.exe. Contact Dr. Minjie Zhu (zhum@oregonstate.edu) fo
 commercial licensing details.
 
 OpenSees 3.8.0 -- Regents' copyright notice
+https://opensees.berkeley.edu/OpenSees/copyright.php
 https://github.com/OpenSees/OpenSees/blob/v3.8.0/COPYRIGHT
 
 Copyright @ 1999-2020 The Regents of the University of California (The Regents). All Rights Reserved.
@@ -42,11 +43,9 @@ modification of this software by other entities for internal purposes only. The 
 notice, this paragraph and the following three paragraphs must appear in all copies and modifications
 of the software and/or documentation.
 
-Permission to incorporate this software into products for commercial distribution may be obtained
-by contacting the University of California
-Office of Technology Licensing
-2150 Shattuck Avenue #510,
-Berkeley, CA 94720-1620,
+Permission to incorporate this software into commercial products may be obtained by contacting
+the University of California, Office of Technology Licensing (OTL), at Berkeley Intellectual
+Property & Industry Research Alliances (IPIRA), 2150 Shattuck Avenue #510, Berkeley, CA 94720-1620,
 (510) 643-7201.
 
 This software program and documentation are copyrighted by The Regents of the University of California.

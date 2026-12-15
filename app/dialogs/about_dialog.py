@@ -13,6 +13,7 @@ from app.ui.theme import COLORS, apply_dialog_style
 
 WEBSITE_URL = "https://opencivil-project.github.io/"
 REPOSITORY_URL = "https://github.com/OpenCivil-Project/Open-Structures"
+OPENSEES_COPYRIGHT_URL = "https://opensees.berkeley.edu/OpenSees/copyright.php"
 
 
 class AboutDialog(QDialog):
@@ -58,9 +59,25 @@ class AboutDialog(QDialog):
         self.website_link.setObjectName("website_link")
         self.repository_link = self._link("OpenCivil-Project / Open-Structures", REPOSITORY_URL)
         self.repository_link.setObjectName("repository_link")
+        self.opensees_copyright_link = self._link(
+            "opensees.berkeley.edu/OpenSees/copyright.php", OPENSEES_COPYRIGHT_URL
+        )
+        self.opensees_copyright_link.setObjectName("opensees_copyright_link")
         links.addRow("Website", self.website_link)
         links.addRow("Source repository", self.repository_link)
+        links.addRow("OpenSees license", self.opensees_copyright_link)
         layout.addLayout(links)
+
+        self.opensees_notice_label = QLabel(
+            "Uses OpenSees (Copyright © 1999–2020 The Regents of the University of California) "
+            "via OpenSeesPy for noncommercial educational and research use."
+        )
+        self.opensees_notice_label.setObjectName("hint")
+        self.opensees_notice_label.setWordWrap(True)
+        self.opensees_notice_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        layout.addWidget(self.opensees_notice_label)
 
         layout.addSpacing(8)
         buttons = QHBoxLayout()
