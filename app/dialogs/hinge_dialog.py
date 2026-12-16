@@ -36,7 +36,7 @@ from PyQt6.QtWidgets import QApplication
 from core.opensees_port.os_capabilities import is_opensees
 from app.ui.theme import COLORS, section_map_palette, on_theme_changed, off_theme_changed
 from core.properties import (
-    HingeProperty, compute_rebar_positions, RectangularSection, OctagonalSection,
+    HingeProperty, compute_rebar_positions, RectangularSection, OctagonalSection, TeeSection,
     is_confined_concrete, ensure_unconfined_twin
 )
 
@@ -351,7 +351,11 @@ def generate_property_preserving_fibers(section, rebar_sizes, cover_material=Non
     b, h = section.b, section.h
     reinf = section.reinforcement
 
-    rebars = compute_rebar_positions(section, rebar_sizes)                      
+    rebars = (
+        compute_rebar_positions(section, rebar_sizes)
+        if (reinf is not None and reinf.design_type == "column")
+        else []
+    )
 
     def lookup_bar(bar_id, dia_fallback, area_fallback):
         for r in rebar_sizes or []:
@@ -629,12 +633,13 @@ class HingePropertyDialog(QDialog):
     def _on_section_changed(self, name):
         section = self.model.sections.get(name)
         self.preview_widget.set_section(section)
-        unavailable = isinstance(section, OctagonalSection)
+        unavailable = isinstance(section, (OctagonalSection, TeeSection))
         self.default_radio.setEnabled(not unavailable)
         self.calculate_btn.setEnabled(not unavailable)
         self.cover_combo.setEnabled(not unavailable)
         self.default_unavailable_note.setText(
-            "Automatic native fibers are unavailable for octagonal sections; use supplied custom fibers."
+            "Automatic native fibers are unavailable for octagonal and T/L flanged sections; "
+            "use OpenSees nonlinear elements or supplied custom fibers."
             if unavailable else "")
         self.default_unavailable_note.setVisible(unavailable)
 

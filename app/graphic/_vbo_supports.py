@@ -207,7 +207,8 @@ def _wire_boxes(centers, halfs, color):
 
 def build_boundary_visuals(nodes_dict, links_dict=None, link_props=None, scale=1.0,
                             show_1joint_links=True, show_2joint_links=True,
-                            show_support_glyphs=True,
+                            show_support_glyphs=True, show_mass_glyphs=True,
+                            selected_node_ids=None,
                             node_displacements=None, disp_scale=0.0):
     """
     Generates unified boundary conditions in a single pass:
@@ -243,6 +244,7 @@ def build_boundary_visuals(nodes_dict, links_dict=None, link_props=None, scale=1
 
     fixed, pinned, roller, custom = [], [], [], []
     spr_ids, spr_base, spr_K = [], [], []
+    mass_ids, mass_base, mass_vecs = [], [], []
 
     for n_id, node in nodes_dict.items():
         r = getattr(node, 'restraints', None)
@@ -262,6 +264,12 @@ def build_boundary_visuals(nodes_dict, links_dict=None, link_props=None, scale=1
             spr_ids.append(n_id)
             spr_base.append((node.x, node.y, node.z))
             spr_K.append(k)
+
+        m = getattr(node, 'mass', None)
+        if show_mass_glyphs and m is not None and any(float(v) > 0.0 for v in m):
+            mass_ids.append(n_id)
+            mass_base.append((node.x, node.y, node.z))
+            mass_vecs.append([float(v) for v in m[:6]])
 
     plate_half = np.array([1.2 * s, 1.2 * s, 0.1 * s])
 
@@ -330,6 +338,64 @@ def build_boundary_visuals(nodes_dict, links_dict=None, link_props=None, scale=1
                 line_v.append(cv); line_c.append(cc)
                 halfs = np.where(np.abs(axis_vec) > 0.5, thin, plate)
                 mesh.add_boxes(end_pt, halfs, col)
+
+    if mass_vecs:
+        base = np.array(mass_base, dtype=np.float64)
+        P_mass = np.array([displaced(i, b) for i, b in zip(mass_ids, base)], dtype=np.float64)\
+            if use_disp else base
+        M_arr = np.asarray(mass_vecs, dtype=np.float64)
+
+        mass_col = [0.72, 0.20, 0.82, 1.0]
+        mesh.add_template(P_mass, _SPHERE_V * (0.95 * s), _SPHERE_F, mass_col)
+
+        sel_keys = {str(nid) for nid in (selected_node_ids or ())}
+        sel_mask = np.array([str(nid) in sel_keys for nid in mass_ids], dtype=bool)
+        if sel_mask.any():
+            half_len = 2.6 * s
+            head_len = 0.65 * s
+            head_w = 0.35 * s
+            trans_axes = [
+                (0, np.array([1.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0]), np.array([0.0, 1.0, 0.0]), c_x),
+                (1, np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 0.0]), c_y),
+                (2, np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]), c_z),
+            ]
+            for dof, axis_vec, p1_vec, p2_vec, col in trans_axes:
+                sel = sel_mask & (M_arr[:, dof] > 0.0)
+                if not sel.any():
+                    continue
+                pts = P_mass[sel]
+                p_pos = pts + axis_vec * half_len
+                p_neg = pts - axis_vec * half_len
+                segs = [p_neg, p_pos]
+                for perp in (p1_vec, p2_vec):
+                    segs.extend([
+                        p_pos, p_pos - axis_vec * head_len + perp * head_w,
+                        p_pos, p_pos - axis_vec * head_len - perp * head_w,
+                        p_neg, p_neg + axis_vec * head_len + perp * head_w,
+                        p_neg, p_neg + axis_vec * head_len - perp * head_w,
+                    ])
+                lv = np.stack(segs, axis=1).reshape(-1, 3)
+                lc = np.tile(np.asarray(col, dtype=np.float64), (len(lv), 1))
+                line_v.append(lv); line_c.append(lc)
+
+            rot_r = 1.5 * s
+            rot_axes = [
+                (3, np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, 1.0])),
+                (4, np.array([1.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0])),
+                (5, np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0])),
+            ]
+            for dof, u_vec, v_vec in rot_axes:
+                sel = sel_mask & (M_arr[:, dof] > 0.0)
+                if not sel.any():
+                    continue
+                pts = P_mass[sel]
+                q0 = pts + u_vec * rot_r
+                q1 = pts + v_vec * rot_r
+                q2 = pts - u_vec * rot_r
+                q3 = pts - v_vec * rot_r
+                lv = np.stack([q0, q1, q1, q2, q2, q3, q3, q0], axis=1).reshape(-1, 3)
+                lc = np.tile(np.asarray(c_rot, dtype=np.float64), (len(lv), 1))
+                line_v.append(lv); line_c.append(lc)
 
     if links_dict:
         link_props = link_props or {}

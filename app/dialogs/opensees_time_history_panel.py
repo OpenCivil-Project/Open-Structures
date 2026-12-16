@@ -44,6 +44,8 @@ class TimeHistoryPanel(QGroupBox):
         self.dt=number("Analysis time step (s)",case.th_dt,auto=True)
         self.duration=number("Shaking duration (s)",case.th_duration,auto=True)
         self.tail=number("Free vibration tail (s)",case.th_free_vib_tail)
+        self.settle=number("Pre-shaking settle buffer (s)",getattr(case,"th_settle_buffer_s",0.0))
+        self.settle.setToolTip("Optional zero-acceleration interval integrated before this record when continuing from another Time History case.")
         self.integrator=combo("Integrator",["Newmark","HHT"],case.th_integrator)
         self.gamma=number("Newmark γ",case.th_gamma,2.,minimum=.000001)
         self.beta=number("Newmark β",case.th_beta,2.,minimum=.000001)
@@ -95,6 +97,7 @@ class TimeHistoryPanel(QGroupBox):
         self.zeta.setEnabled(not ray or not self.raw.isChecked())
         newmark=self.integrator.currentText()=="Newmark"
         self.gamma.setEnabled(newmark); self.beta.setEnabled(newmark); self.alpha.setEnabled(not newmark)
+        self.settle.setEnabled(not linear)
         self.limit.setEnabled(self.collapse.isChecked())
 
     def save(self,case):
@@ -108,7 +111,8 @@ class TimeHistoryPanel(QGroupBox):
         if case.th_subtype=="Linear": case.continue_from_case=None
         case.th_integrator=self.integrator.currentText(); case.th_damping_mode=self.damping.currentText()
         case.th_rayleigh_stiffness=self.stiffness.currentText() if self.stiffness.currentIndex() else None
-        for key,w in (("dt",self.dt),("duration",self.duration),("free_vib_tail",self.tail),("gamma",self.gamma),
+        for key,w in (("dt",self.dt),("duration",self.duration),("free_vib_tail",self.tail),
+                      ("settle_buffer_s",self.settle),("gamma",self.gamma),
                       ("beta",self.beta),("alpha",self.alpha),("zeta",self.zeta),("t1",self.t1),("t2",self.t2),
                       ("alpha_m",self.am),("beta_k",self.bk),("output_stride",self.stride)):
             setattr(case,"th_"+key,w.value())

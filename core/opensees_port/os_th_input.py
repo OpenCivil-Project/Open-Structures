@@ -94,6 +94,15 @@ def excitation(data, case):
     return motions, dt or min(m.dt for m in motions), (duration or max(m.end for m in motions)) + tail
 
 
+def resolved_mass_source_name(data, case):
+    sources = data.get("mass_sources") or []
+    names = list(sources) if isinstance(sources, dict) else [s["name"] for s in sources]
+    name = (case.get("mass_source") or "").strip()
+    if not name or (name in ("Default", "MSSSRC1") and name not in names):
+        name = next(iter(names), "Default")
+    return name
+
+
 def apply_masses(data, case, output):
     # modal_engine establishes the native solver's import paths. DataManager takes a project path,
     # and may modify its private raw loads while assembling pattern mass.
@@ -107,11 +116,7 @@ def apply_masses(data, case, output):
         finally:
             f.close()
             Path(f.name).unlink(missing_ok=True)
-    sources = data.get("mass_sources") or []
-    names = list(sources) if isinstance(sources, dict) else [s["name"] for s in sources]
-    name = case.get("mass_source")
-    if not name or (name == "Default" and name not in names):
-        name = next(iter(names), "Default")
+    name = resolved_mass_source_name(data, case)
     diagonal = GlobalMassAssembler(dm).build_mass_matrix(name).diagonal().reshape(-1, 6)
     if not np.isfinite(diagonal).all() or np.any(diagonal < 0) or not np.any(diagonal):
         raise ValueError(f"Mass source '{name}' has no usable lumped mass.")
@@ -135,7 +140,19 @@ def eigenvalues(n):
     raise ValueError("No positive finite OpenSees eigenvalues for damping. Check mass and restraints.")
 
 
-def damping(conv, case, masses, linear):
+def estimate_undamaged_periods(conv, masses, n_modes=3):
+    free_mass = sum(
+        np.count_nonzero(m * np.logical_not(node.get("restraints", [False] * 6)) * conv.active_dofs)
+        for nid, m in masses.items()
+        for node in [conv.nodes[nid]]
+    )
+    if n_modes < 1 or not free_mass:
+        raise ValueError("Damping period estimation requires free inertial DOFs.")
+    vals = eigenvalues(min(int(n_modes), int(free_mass)))
+    return (2 * np.pi / np.sqrt(vals)).tolist()
+
+
+def damping(conv, case, masses, linear, *, cached_periods=None, region_base_tag=1):
     mode = case.get("th_damping_mode", "Rayleigh")
     zeta = float(case.get("th_zeta", .05))
     if not math.isfinite(zeta) or zeta < 0:
@@ -149,15 +166,26 @@ def damping(conv, case, masses, linear):
     t1, t2 = period("th_t1"), period("th_t2")
     override = case.get("th_rayleigh_override", False)
     vals = []
-    if modal or (not override and zeta and (not t1 or not t2)):
-        n = int(case.get("num_modes", 12)) if modal else 3
+    periods_source = None
+    if modal:
+        n = int(case.get("num_modes", 12))
         free_mass = sum(np.count_nonzero(m * np.logical_not(node.get("restraints", [False]*6))
                                          * conv.active_dofs) for nid, m in masses.items() for node in [conv.nodes[nid]])
         if n < 1 or not free_mass:
             raise ValueError("Damping period estimation requires free inertial DOFs.")
         vals = eigenvalues(min(n, free_mass))
-    periods = (2*np.pi / np.sqrt(vals)).tolist()
+        periods = (2*np.pi / np.sqrt(vals)).tolist()
+    elif not override and zeta and (not t1 or not t2):
+        if cached_periods:
+            periods = list(cached_periods)
+            periods_source = "cached_undamaged"
+        else:
+            periods = estimate_undamaged_periods(conv, masses, n_modes=3)
+    else:
+        periods = []
     meta = dict(mode=mode, zeta=zeta, periods=periods)
+    if periods_source is not None:
+        meta["periods_source"] = periods_source
     if modal:
         ops.modalDamping(*([zeta] * len(vals)))
         # OpenSees applies modal damping at the equation level, outside element
@@ -179,9 +207,9 @@ def damping(conv, case, masses, linear):
         raise ValueError("Invalid Rayleigh coefficients, periods or stiffness choice.")
     frames = [tag for chain in conv.split_info.values() for tag in chain["ele_tags"]]
     if a:
-        ops.region(1, "-nodeOnly", *(n for n,m in masses.items() if np.any(m)), "-rayleigh", a, 0., 0., 0.)
+        ops.region(region_base_tag, "-nodeOnly", *(n for n,m in masses.items() if np.any(m)), "-rayleigh", a, 0., 0., 0.)
     if b and frames:
-        ops.region(2, "-eleOnly", *frames, "-rayleigh", 0., 0., b if choice=="Initial" else 0.,
+        ops.region(region_base_tag + 1, "-eleOnly", *frames, "-rayleigh", 0., 0., b if choice=="Initial" else 0.,
                    b if choice=="Committed" else 0.)
     meta.update(alpha_M=a, beta_K=b, stiffness=choice, stiffness_elements=frames)
     return meta, None

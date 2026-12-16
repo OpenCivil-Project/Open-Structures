@@ -147,9 +147,27 @@ def _rectangular_cells(points, areas, tags, indices, cells, tol):
         if members:
             offsets = np.array([[-width / 2, -height / 2], [width / 2, -height / 2],
                                 [width / 2, height / 2], [-width / 2, height / 2]])
-            for member in members:
-                cells[member] = points[member] + offsets
-            position = next_position
+            cand_polys = [points[member] + offsets for member in members]
+            overlap = False
+            for existing in cells:
+                if existing is None or len(existing) < 3:
+                    continue
+                ex0, ex1 = float(np.min(existing[:, 0])), float(np.max(existing[:, 0]))
+                ey0, ey1 = float(np.min(existing[:, 1])), float(np.max(existing[:, 1]))
+                for poly in cand_polys:
+                    cx0, cx1 = float(np.min(poly[:, 0])), float(np.max(poly[:, 0]))
+                    cy0, cy1 = float(np.min(poly[:, 1])), float(np.max(poly[:, 1]))
+                    if min(ex1, cx1) - max(ex0, cx0) > tol and min(ey1, cy1) - max(ey0, cy0) > tol:
+                        overlap = True
+                        break
+                if overlap:
+                    break
+            if not overlap:
+                for member, poly in zip(members, cand_polys):
+                    cells[member] = poly
+                position = next_position
+            else:
+                position += 1
         else:
             position += 1
 

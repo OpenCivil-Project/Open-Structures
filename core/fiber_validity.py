@@ -64,6 +64,10 @@ def section_strain_limits(builder, section_name):
         materials = {}
         has_core = bool((plan.concrete or {}).get("core"))
         specs = list((plan.concrete or {}).items()) + [("steel", plan.rebar)]
+        if getattr(plan, "intermediate_bars", None) and getattr(plan, "intermediate_rebar", None):
+            specs.append(("steel", plan.intermediate_rebar))
+        if getattr(plan, "slab_bars", None) and getattr(plan, "slab_rebar", None):
+            specs.append(("steel", plan.slab_rebar))
         for role, spec in specs:
             if not spec:
                 continue

@@ -174,6 +174,10 @@ def _cells_in_map_frame(cells, fibers):
 def _section_shape(sec):
     if getattr(sec, "b", None) is not None:
         return {"type": "rectangular", "b": sec.b, "h": sec.h}
+    if type(sec).__name__ == "TeeSection":
+        return {"type": "tee", "h": sec.h, "b_flange": sec.b_flange,
+                "t_flange": sec.t_flange, "b_web": sec.b_web,
+                "flange_offset": sec.flange_offset}
     if type(sec).__name__ == "OctagonalSection":
         return {"type": "octagonal", "d": sec.d}
     if getattr(sec, "d", None) is not None:

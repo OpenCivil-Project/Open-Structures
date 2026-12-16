@@ -21,17 +21,18 @@ from core.model import LoadPattern
 from core.properties import (
     Material, MaterialDamping, NonlinearMaterialData, ManderConfinementData,
     ReinforcementData, Section, RectangularSection, CircularSection, PipeSection,
-    TubeSection, TrapezoidalSection, ISection, OctagonalSection, GeneralSection,
+    TubeSection, TrapezoidalSection, TeeSection, ISection, OctagonalSection, GeneralSection,
     refresh_derived_twins,
 )
 
 
 _SECTIONS = (RectangularSection, CircularSection, PipeSection, TubeSection,
-             TrapezoidalSection, ISection, OctagonalSection, GeneralSection)
+             TrapezoidalSection, TeeSection, ISection, OctagonalSection, GeneralSection)
 _NESTED = (MaterialDamping, NonlinearMaterialData, ManderConfinementData,
            ReinforcementData)
 _DERIVED = {"G", "A", "J", "I33", "I22", "Asy", "Asz", "S33", "S22",
-            "Z33", "Z22", "r33", "r22", "y_bar", "element_type"}
+            "Z33", "Z22", "r33", "r22", "y_bar", "element_type",
+            "_b_left", "_b_right", "_y_c", "_z_c", "_outline"}
 _GENERAL_INPUTS = {"A", "J", "I33", "I22", "Asy", "Asz", "theta_p"}
 _ENUMS = {
     (Material, "mat_type"): {"Steel", "Concrete", "Rebar", "Tendon", "Other"},
@@ -149,7 +150,8 @@ class FamilyRegistry:
             "rectangular": "RectangularSection", "circ": "CircularSection",
             "circular": "CircularSection", "pipe": "PipeSection",
             "tube": "TubeSection", "trap": "TrapezoidalSection",
-            "trapezoidal": "TrapezoidalSection", "i_sec": "ISection",
+            "trapezoidal": "TrapezoidalSection", "tee": "TeeSection",
+            "t_beam": "TeeSection", "i_sec": "ISection",
             "general": "GeneralSection", "gen": "GeneralSection",
             "octagonal": "OctagonalSection", "node": "Node",
             "frame": "FrameElement", "pattern": "LoadPattern",
@@ -198,7 +200,7 @@ class FamilyRegistry:
                 result -= {"d", "material"}
             return result
         if family == "nodes":
-            return {"x", "y", "z", "restraints", "label"}
+            return {"x", "y", "z", "restraints", "mass", "label"}
         if family == "elements":
             return {"node_i", "node_j", "section", "beta_angle", "end_offset_i",
                     "end_offset_j", "rigid_zone_factor", "cardinal_point",
@@ -244,6 +246,14 @@ class FamilyRegistry:
                 raise ValueError("color components must be between zero and one")
         elif field in {"restraints", "releases_i", "releases_j"}:
             result = _boolean_vector(value, label)
+        elif field == "mass":
+            if value is None:
+                result = None
+            else:
+                if not isinstance(value, (list, tuple)) or len(value) != 6:
+                    raise ValueError(f"{label} requires six nonnegative numbers [Mx, My, Mz, Rx, Ry, Rz]")
+                vals = [_number(item, label, nonnegative=True) for item in value]
+                result = vals if any(v > 0.0 for v in vals) else None
         elif field in {"joint_offset_i", "joint_offset_j"}:
             if not isinstance(value, (list, tuple)) or len(value) != 3:
                 raise ValueError(f"{label} requires three coordinates")
@@ -286,7 +296,7 @@ class FamilyRegistry:
                     from core.mander_model import effective_leg_count
                     inactive = isinstance(obj, ManderConfinementData) and obj.mander_type != "Confined_Rect"
                     result = effective_leg_count(result, allow_incomplete=inactive or result == getattr(obj, field))
-            if field in {"long_bar_material", "tie_bar_material"} and result and model is not None:
+            if field in {"long_bar_material", "tie_bar_material", "slab_bar_material"} and result and model is not None:
                 material = model.materials.get(result)
                 if material is None or material.mat_type.lower() != "rebar":
                     raise ValueError(f"{label} must reference a Rebar material")
@@ -445,7 +455,7 @@ class FamilyRegistry:
         dims = set(inspect.signature(type(obj)).parameters) - {
             "name", "material", "props", "props_dict", "color"}
         for name in dims:
-            _number(getattr(obj, name), name, positive=True)
+            _number(getattr(obj, name), name, positive=(name != "flange_offset"))
         if isinstance(obj, PipeSection) and obj.t * 2 >= obj.d:
             raise ValueError("Pipe thickness must be less than half the diameter")
         if isinstance(obj, TubeSection) and (obj.tf * 2 >= obj.d or obj.tw * 2 >= obj.b):
@@ -453,6 +463,9 @@ class FamilyRegistry:
         if isinstance(obj, ISection) and (obj.t_top + obj.t_bot >= obj.h or
                                          obj.t_web >= min(obj.w_top, obj.w_bot)):
             raise ValueError("I-section dimensions must leave a positive web and flange projections")
+        if isinstance(obj, TeeSection) and (obj.t_flange >= obj.h or obj.b_web > obj.b_flange or
+                                            abs(obj.flange_offset) > 0.5 * (obj.b_flange - obj.b_web) + 1e-12):
+            raise ValueError("Tee-section dimensions must leave positive web/flange clearance and valid flange offset")
         if type(obj) is GeneralSection:
             for name in _GENERAL_INPUTS - {"theta_p"}:
                 _number(getattr(obj, name), name, positive=(name == "A"), nonnegative=True)
@@ -465,16 +478,17 @@ class FamilyRegistry:
                 value = getattr(reinf, item.name)
                 if isinstance(value, (int, float)) and not isinstance(value, bool):
                     _number(value, item.name, nonnegative=True)
-            for name in ("long_bar_material", "tie_bar_material"):
+            for name in ("long_bar_material", "tie_bar_material", "slab_bar_material"):
                 value = getattr(reinf, name)
                 if value and (value not in model.materials or model.materials[value].mat_type.lower() != "rebar"):
                     raise ValueError(f"{name} must reference a Rebar material")
-            for name in ("long_bar_size", "tie_bar_size", "top_bar_size", "bottom_bar_size"):
+            for name in ("long_bar_size", "tie_bar_size", "top_bar_size", "bottom_bar_size",
+                         "slab_top_bar_size", "slab_bottom_bar_size"):
                 value = getattr(reinf, name)
                 if value and value not in {bar["id"] for bar in model.rebar_sizes}:
                     raise ValueError(f"{name} references an undefined bar size")
             depth = getattr(obj, "d", getattr(obj, "h", math.inf))
-            width = getattr(obj, "b", depth)
+            width = getattr(obj, "b", getattr(obj, "b_web", depth))
             if (getattr(model, "analysis_engine", "native") == "opensees"
                     and isinstance(obj, RectangularSection) and reinf.design_type == "column"):
                 from core.reinforcement_geometry import rectangular_covers
@@ -531,7 +545,8 @@ class FamilyRegistry:
                     return True
                 reinforcement = getattr(item, "reinforcement", None)
                 if reinforcement is not None and name in (
-                        reinforcement.long_bar_material, reinforcement.tie_bar_material):
+                        reinforcement.long_bar_material, reinforcement.tie_bar_material,
+                        reinforcement.slab_bar_material):
                     return True
         for material in model.materials.values():
             if material.derived_from == name:
@@ -609,7 +624,7 @@ class FamilyRegistry:
         kwargs["material"] = model.materials[material]
         for name, value in kwargs.items():
             if name not in {"name", "material", "props", "props_dict", "color"}:
-                kwargs[name] = _number(value, name, positive=True)
+                kwargs[name] = _number(value, name, positive=(name != "flange_offset"))
         if cls is PipeSection and kwargs["t"] * 2 >= kwargs["d"]:
             raise ValueError("Pipe thickness must be less than half the diameter")
         if cls is TubeSection and (kwargs["tf"] * 2 >= kwargs["d"] or kwargs["tw"] * 2 >= kwargs["b"]):
@@ -617,6 +632,9 @@ class FamilyRegistry:
         if cls is ISection and (kwargs["t_top"] + kwargs["t_bot"] >= kwargs["h"] or
                                kwargs["t_web"] >= min(kwargs["w_top"], kwargs["w_bot"])):
             raise ValueError("I-section dimensions must leave a positive web and flange projections")
+        if cls is TeeSection and (kwargs["t_flange"] >= kwargs["h"] or kwargs["b_web"] > kwargs["b_flange"] or
+                                  abs(kwargs["flange_offset"]) > 0.5 * (kwargs["b_flange"] - kwargs["b_web"]) + 1e-12):
+            raise ValueError("Tee-section dimensions must leave positive web/flange clearance and valid flange offset")
         if cls is OctagonalSection and kwargs.get("props") is None:
             raise ValueError("Octagonal creation requires saved FEM properties; use the section FEM workflow for new geometry")
         if kwargs.get("color") is not None:

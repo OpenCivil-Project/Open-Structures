@@ -1,6 +1,7 @@
 
 from core.properties import (Material, RectangularSection, ISection, GeneralSection,
-                             CircularSection, PipeSection, TubeSection, TrapezoidalSection)
+                             CircularSection, PipeSection, TubeSection, TrapezoidalSection,
+                             TeeSection)
 
 from .engine import get_active_model
 
@@ -38,6 +39,16 @@ def add_i_section(name, mat_name, h, w_t, t_t, w_b, t_b, t_w):
     sec = ISection(name, mat, h, w_t, t_t, w_b, t_b, t_w)
     model.add_section(sec)
     print(f" -> API: Added I-Section '{name}'")
+
+def add_tee_section(name, mat_name, h, b_flange, t_flange, b_web, flange_offset=0.0):
+    """Adds a T-beam or L-beam section to the active model."""
+    model = get_active_model()
+    if mat_name not in model.materials:
+        raise ValueError(f"Material '{mat_name}' not found. Define it first.")
+    mat = model.materials[mat_name]
+    sec = TeeSection(name, mat, h=h, b_flange=b_flange, t_flange=t_flange, b_web=b_web, flange_offset=flange_offset)
+    model.add_section(sec)
+    print(f" -> API: Added Tee Section '{name}'")
 
 def add_general_section(name, mat_name, A, J, I33, I22, Asy, Asz):
     """Adds a general section using explicitly defined properties."""

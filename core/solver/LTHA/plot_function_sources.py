@@ -445,3 +445,56 @@ class OpenSeesJointSource(JointResponseSource):
                 raise ValueError("No recorded displacement for this joint or ground motion.")
             return case.time, disp[:, index] + ground[:, index], self.name
         return super().get_series(case)
+
+
+class StoryShearSource(PlotFunctionSource):
+    type_name = "Story Shear"
+
+    def __init__(self, story=1, direction="X", name=None):
+        self.story = int(story)
+        if self.story < 1:
+            raise ValueError("Story number must be at least 1.")
+        if direction not in ("X", "Y"):
+            raise ValueError("Story shear direction must be 'X' or 'Y'.")
+        self.direction = direction
+        self.name = name or f"Story {self.story} Shear {self.direction}"
+
+    def display_name(self):
+        return self.name
+
+    def get_series(self, case):
+        arr = case.npz_array(f"story_shear_{self.story}")
+        if arr is None:
+            raise ValueError(f"No story shear history for Story {self.story} in this case.")
+        col = 0 if self.direction == "X" else 1
+        values = arr[:, col].copy()
+        n = len(values)
+        return case.time[:n], values, self.display_name()
+
+
+class StoryDriftSource(PlotFunctionSource):
+    type_name = "Story Drift"
+
+    def __init__(self, story=1, direction="X", ratio=True, name=None):
+        self.story = int(story)
+        if self.story < 1:
+            raise ValueError("Story number must be at least 1.")
+        if direction not in ("X", "Y"):
+            raise ValueError("Story drift direction must be 'X' or 'Y'.")
+        self.direction = direction
+        self.ratio = bool(ratio)
+        kind = "Drift Ratio" if self.ratio else "Inter-Story Disp"
+        self.name = name or f"Story {self.story} {kind} {self.direction}"
+
+    def display_name(self):
+        return self.name
+
+    def get_series(self, case):
+        prefix = "story_drift_" if self.ratio else "story_disp_"
+        arr = case.npz_array(f"{prefix}{self.story}")
+        if arr is None:
+            raise ValueError(f"No story drift history for Story {self.story} in this case.")
+        col = 0 if self.direction == "X" else 1
+        values = arr[:, col].copy()
+        n = len(values)
+        return case.time[:n], values, self.display_name()

@@ -2206,8 +2206,33 @@ void main() {
                 self._upload_load_labels_to_gpu()
 
         self._update_area_vbo(self.current_model)
+        if hasattr(self, '_rebuild_support_items'):
+            new_sel_mass = self._selected_mass_node_set(current_model, self.selected_node_ids)
+            prev_sel_mass = getattr(self, '_selected_mass_node_ids', frozenset())
+            if (new_sel_mass != prev_sel_mass
+                    and not getattr(self, 'ltha_mode', False)
+                    and not getattr(self, 'force_diagram_active', False)
+                    and not (in_analysis_mode and getattr(self, 'view_deflected', False))):
+                self._last_support_rebuild_scale = None
+                self._rebuild_support_items()
+            self._selected_mass_node_ids = new_sel_mass
         self._rebuild_selection_overlay()
         self.update()
+
+    @staticmethod
+    def _selected_mass_node_set(model, sel_nodes):
+        if model is None or not sel_nodes:
+            return frozenset()
+        nodes = getattr(model, 'nodes', {}) or {}
+        out = set()
+        for nid in sel_nodes:
+            n = nodes.get(nid)
+            if n is None and str(nid).isdigit():
+                n = nodes.get(int(nid))
+            m = getattr(n, 'mass', None) if n is not None else None
+            if m is not None and any(float(v) > 0.0 for v in m):
+                out.add(str(nid))
+        return frozenset(out)
 
     def _get_active_displacements(self):
         """
@@ -2690,25 +2715,27 @@ void main() {
         in_analysis_mode = hasattr(model, 'has_results') and model.has_results
 
         if getattr(self, 'ltha_mode', False):
-                                                                      
-            return dict(show_1joint_links=False, show_2joint_links=False, show_support_glyphs=False)
+            return dict(show_1joint_links=False, show_2joint_links=False, show_support_glyphs=False, show_mass_glyphs=False)
+
+        sel_nodes = getattr(self, 'selected_node_ids', ())
 
         if not in_analysis_mode:
-            return dict(show_1joint_links=True, show_2joint_links=True, show_support_glyphs=True)
+            return dict(show_1joint_links=True, show_2joint_links=True, show_support_glyphs=True, show_mass_glyphs=True, selected_node_ids=sel_nodes)
 
         if self.force_diagram_active:
-            return dict(show_1joint_links=False, show_2joint_links=True, show_support_glyphs=False)
+            return dict(show_1joint_links=False, show_2joint_links=True, show_support_glyphs=False, show_mass_glyphs=False)
 
         if self.view_deflected:
             return dict(
                 show_1joint_links=True,
                 show_2joint_links=True,
                 show_support_glyphs=False,
+                show_mass_glyphs=False,
                 node_displacements=model.results.get("displacements", {}),
                 disp_scale=self.deflection_scale * self.anim_factor
             )
 
-        return dict(show_1joint_links=True, show_2joint_links=True, show_support_glyphs=True)
+        return dict(show_1joint_links=True, show_2joint_links=True, show_support_glyphs=True, show_mass_glyphs=True, selected_node_ids=sel_nodes)
 
     _DRAW_UNSELECTED_NODES = False
     _NODE_GL_OPTS = {'glEnable': (GL_BLEND,),
@@ -2789,6 +2816,7 @@ void main() {
                 scale=scale,
                 **self._boundary_visuals_kwargs(model)
             )
+            self._selected_mass_node_ids = self._selected_mass_node_set(model, getattr(self, 'selected_node_ids', ()))
                                                  
             if mesh_item:
                 self.addItem(mesh_item)
@@ -4171,7 +4199,9 @@ void main() {
         sparse = {}
         for nid, n in nodes.items():
             r = getattr(n, 'restraints', None)
-            if (r is not None and any(r)) or getattr(n, 'spring_matrix', None) is not None:
+            m = getattr(n, 'mass', None)
+            has_mass = m is not None and any(float(v) > 0.0 for v in m)
+            if (r is not None and any(r)) or getattr(n, 'spring_matrix', None) is not None or has_mass:
                 sparse[nid] = n
         for lk in links.values():
             for nid in lk.get('nodes', ()):
@@ -4225,6 +4255,9 @@ void main() {
             link_props=link_props, 
             scale=scale,
             **self._boundary_visuals_kwargs(self.current_model)
+        )
+        self._selected_mass_node_ids = self._selected_mass_node_set(
+            self.current_model, getattr(self, 'selected_node_ids', ())
         )
         
         if mesh_item:

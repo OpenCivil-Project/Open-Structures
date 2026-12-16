@@ -479,13 +479,13 @@ class NonlinearParametersDialog(QDialog):
                                   "fy": mat.fy, "fu": mat.fu,
                                   "nonlinear": nonlinear.to_dict() if nonlinear else None})
         sections = []
-        from core.properties import RectangularSection, CircularSection, OctagonalSection
+        from core.properties import RectangularSection, CircularSection, OctagonalSection, TeeSection
         for sec in getattr(model, "sections", {}).values():
             if isinstance(sec, dict):
                 sections.append(copy.deepcopy(sec))
                 continue
             reinforcement = getattr(sec, "reinforcement", None)
-            if reinforcement is None or not isinstance(sec, (RectangularSection, CircularSection, OctagonalSection)):
+            if reinforcement is None or not isinstance(sec, (RectangularSection, CircularSection, OctagonalSection, TeeSection)):
                 continue
             row = {"name": sec.name, "mat_name": sec.material.name,
                    "properties": {"A": sec.A, "J": sec.J, "As2": sec.Asy, "As3": sec.Asz,
@@ -493,6 +493,9 @@ class NonlinearParametersDialog(QDialog):
                    "reinforcement": reinforcement.to_dict()}
             if isinstance(sec, RectangularSection):
                 row.update(type="rectangular", b=sec.b, h=sec.h)
+            elif isinstance(sec, TeeSection):
+                row.update(type="tee", h=sec.h, b_flange=sec.b_flange, t_flange=sec.t_flange,
+                           b_web=sec.b_web, flange_offset=sec.flange_offset)
             else:
                 row.update(type="circular" if isinstance(sec, CircularSection) else "octagonal", d=sec.d)
             sections.append(row)
@@ -1272,23 +1275,35 @@ class LoadCaseDetailDialog(QDialog):
         h_continue.addSpacing(20)
         h_continue.addWidget(QLabel("Load Case:"))
         self.combo_continue_case = QComboBox()
-        prior_nl_cases = [c.name for c in self.model.load_cases.values()
-                          if getattr(c, 'case_type', '') == "Nonlinear Static"
-                          and c.name != self.original_name] if hasattr(self.model, 'load_cases') else []
-        if prior_nl_cases:
-            self.combo_continue_case.addItems(prior_nl_cases)
-            self.radio_continue.setEnabled(True)
-        else:
-            self.combo_continue_case.addItem("(no other Nonlinear Static case defined)")
-            self.radio_continue.setEnabled(False)
-            self.radio_continue.setToolTip(
-                "Define another Nonlinear Static load case first, then this "
-                "case can continue from its final state."
-            )
-        self.combo_continue_case.setEnabled(False)
+        self._prior_nl_static_cases = [
+            c.name for c in self.model.load_cases.values()
+            if getattr(c, 'case_type', '') == "Nonlinear Static"
+            and c.name != self.original_name
+        ] if hasattr(self.model, 'load_cases') else []
+        self._prior_nl_th_cases = [
+            c.name for c in self.model.load_cases.values()
+            if self.opensees
+            and getattr(c, 'case_type', '') == "Time History"
+            and getattr(c, 'th_subtype', 'Nonlinear') == "Nonlinear"
+            and c.name != self.original_name
+        ] if hasattr(self.model, 'load_cases') else []
+        prior_nl_cases = self._prior_nl_static_cases + (
+            self._prior_nl_th_cases
+            if self.opensees and self.case.case_type == "Time History" and getattr(self.case, 'th_subtype', 'Nonlinear') == "Nonlinear"
+            else []
+        )
         h_continue.addWidget(self.combo_continue_case)
         v_stiff.addLayout(h_continue)
 
+        self._can_continue = False
+        self._refresh_continue_choices(
+            allow_nl_th=(
+                self.opensees
+                and self.case.case_type == "Time History"
+                and getattr(self.case, 'th_subtype', 'Nonlinear') == "Nonlinear"
+            ),
+            preferred=getattr(self.case, 'continue_from_case', None),
+        )
         existing_continue = getattr(self.case, 'continue_from_case', None)
         if existing_continue and existing_continue in prior_nl_cases:
             self.radio_continue.setChecked(True)
@@ -1377,11 +1392,16 @@ class LoadCaseDetailDialog(QDialog):
         grp_mass = QGroupBox("Mass Source")
         v_mass   = QVBoxLayout(grp_mass)
         self.combo_mass = QComboBox()
-        if hasattr(self.model, 'mass_sources'):
-            self.combo_mass.addItems(self.model.mass_sources.keys())
+        ms_names = list(self.model.mass_sources.keys()) if getattr(self.model, 'mass_sources', None) else []
+        if ms_names:
+            self.combo_mass.addItems(ms_names)
         else:
-            self.combo_mass.addItem("MSSSRC1")
-        self.combo_mass.setCurrentText(getattr(self.case, 'mass_source', 'MSSSRC1'))
+            self.combo_mass.addItem("Default")
+        cur_ms = getattr(self.case, 'mass_source', '') or ''
+        if cur_ms and cur_ms in ms_names:
+            self.combo_mass.setCurrentText(cur_ms)
+        else:
+            self.combo_mass.setCurrentIndex(0)
         v_mass.addWidget(self.combo_mass)
         v_mod_right.addWidget(grp_mass)
         h_modal_main.addLayout(v_mod_right)
@@ -1502,9 +1522,14 @@ class LoadCaseDetailDialog(QDialog):
         self.combo_buck_mass = QComboBox()
         if hasattr(self.model, 'mass_sources') and self.model.mass_sources:
             self.combo_buck_mass.addItems(self.model.mass_sources.keys())
+            cur_bms = getattr(self.case, 'mass_source', '') or ''
+            if cur_bms in self.model.mass_sources:
+                self.combo_buck_mass.setCurrentText(cur_bms)
+            else:
+                self.combo_buck_mass.setCurrentIndex(0)
         else:
-            self.combo_buck_mass.addItem("MSSSRC1")
-        self.combo_buck_mass.setCurrentText(getattr(self.case, 'mass_source', 'MSSSRC1'))
+            self.combo_buck_mass.addItem("Default")
+            self.combo_buck_mass.setCurrentIndex(0)
         h_buck_mass.addWidget(self.combo_buck_mass)
         h_buck_mass.addStretch()
         v_buck.addLayout(h_buck_mass)
@@ -1648,7 +1673,7 @@ class LoadCaseDetailDialog(QDialog):
         form_other.addRow(self.lbl_row_load_app, btn_mod_load)
         self._th_static_button = btn_mod_load
         self._th_params_button = btn_mod_nl
-        self._can_continue = bool(prior_nl_cases)
+        self._can_continue = bool(self._can_continue)
         form_other.addRow(self.lbl_row_results, btn_mod_results)
         form_other.addRow("Nonlinear Parameters (OpenSees)" if self.opensees else "Nonlinear Parameters (Default)", btn_mod_nl)
         layout.addWidget(self.group_other_params)
@@ -1694,6 +1719,33 @@ class LoadCaseDetailDialog(QDialog):
         if hasattr(self.case, 'dir_comb'):
             if self.case.dir_comb == "Absolute": self.radio_dir_abs.setChecked(True)
             else: self.radio_dir_srss.setChecked(True)
+
+    def _refresh_continue_choices(self, allow_nl_th: bool, preferred: str | None = None):
+        current = preferred if preferred is not None else (
+            self.combo_continue_case.currentText() if self._can_continue else None
+        )
+        choices = list(self._prior_nl_static_cases)
+        if allow_nl_th:
+            choices.extend(c for c in self._prior_nl_th_cases if c not in choices)
+        self.combo_continue_case.blockSignals(True)
+        self.combo_continue_case.clear()
+        self._can_continue = bool(choices)
+        if choices:
+            self.combo_continue_case.addItems(choices)
+            if current and current in choices:
+                self.combo_continue_case.setCurrentText(current)
+            self.radio_continue.setEnabled(True)
+            self.radio_continue.setToolTip("")
+        else:
+            self.combo_continue_case.addItem("(no other Nonlinear Static case defined)")
+            self.radio_continue.setEnabled(False)
+            self.radio_continue.setToolTip(
+                "Define another Nonlinear Static load case first, then this "
+                "case can continue from its final state."
+            )
+            self.radio_zero.setChecked(True)
+        self.combo_continue_case.setEnabled(self.radio_continue.isChecked() and self.radio_continue.isEnabled())
+        self.combo_continue_case.blockSignals(False)
 
     def _update_corot_state(self):
         """Enables the formulation dropdowns only if Large Displacements is selected.
@@ -1758,6 +1810,7 @@ class LoadCaseDetailDialog(QDialog):
             th = text == "Time History"
             self.th_panel.setVisible(th)
             nonlinear_th = th and self.th_panel.subtype.currentText() == "Nonlinear"
+            self._refresh_continue_choices(allow_nl_th=nonlinear_th)
             self.group_other_params.layout().setRowVisible(self._th_static_button, not th)
             self.group_other_params.layout().setRowVisible(self._th_params_button, not th or nonlinear_th)
             self.radio_continue.setEnabled(self._can_continue and (not th or nonlinear_th))
@@ -1767,6 +1820,9 @@ class LoadCaseDetailDialog(QDialog):
                 self.group_nonlinear.show()
                 if not nonlinear_th:
                     self.radio_zero.setChecked(True)
+            self.combo_continue_case.setEnabled(self.radio_continue.isChecked() and self.radio_continue.isEnabled())
+        else:
+            self._refresh_continue_choices(allow_nl_th=False)
         
         self.setWindowTitle("Load Case Data - " + text)
 
@@ -1943,7 +1999,7 @@ class LoadCaseDetailDialog(QDialog):
         if c.case_type == "Modal":
             c.num_modes   = self.spin_max_modes.value()
             c.min_modes   = self.spin_min_modes.value()
-            c.mass_source = self.combo_mass.currentText()
+            c.mass_source = self.combo_mass.currentText() or "Default"
             c.modal_type  = "Ritz" if self.radio_ritz.isChecked() else "Eigen"
             c.modal_fiber_hinges = self.chk_modal_hinges.isChecked()
 
@@ -1986,7 +2042,7 @@ class LoadCaseDetailDialog(QDialog):
                 c.mass_source = self.case.mass_source
                 c.continue_from_case = None
             else:
-                c.mass_source = self.combo_buck_mass.currentText()
+                c.mass_source = self.combo_buck_mass.currentText() or "Default"
                 c.buckling_segments = getattr(self.case, 'buckling_segments', 8)
             c.loads = []
             for r in range(self.table.rowCount()):

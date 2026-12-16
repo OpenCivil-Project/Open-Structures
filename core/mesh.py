@@ -12,6 +12,7 @@ class Node:
                                                  
         self.restraints = [False] * 6 
         self.diaphragm_name = None
+        self.mass = None
 
     def get_coords(self):
         return np.array([self.x, self.y, self.z])

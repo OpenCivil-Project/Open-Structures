@@ -95,17 +95,24 @@ class OpenSeesHingeRecorder:
                     elif source["type"] == "octagonal":
                         from core.octagonal_geometry import octagon_vertices
                         outline = [list(point) for point in octagon_vertices(source["d"])]
+                    elif source["type"] == "tee":
+                        from core.properties import tee_geometry_from_dict
+                        outline = tee_geometry_from_dict(source)["outline"]
                     else:
                         raise ValueError("unsupported reinforcement outline")
                     reinforcement = source.get("reinforcement") or {}
+                    bar_meta = getattr(plan, "bar_meta", ())
                     rebars = []
                     for index, (y, z, area) in enumerate(plan.bars):
-                        if plan.design == "beam":
-                            field = ("top_bar_size" if index < reinforcement.get("top_bar_count", 0)
-                                     else "bottom_bar_size")
+                        if index < len(bar_meta) and bar_meta[index].get("size"):
+                            bar_ids = [bar_meta[index]["size"]]
                         else:
-                            field = "long_bar_size"
-                        bar_ids = [reinforcement.get(field)]
+                            if plan.design == "beam":
+                                field = ("top_bar_size" if index < reinforcement.get("top_bar_count", 0)
+                                         else "bottom_bar_size")
+                            else:
+                                field = "long_bar_size"
+                            bar_ids = [reinforcement.get(field)]
                         diameter = next((builder.dia[bar_id] for bar_id in bar_ids
                                          if bar_id in builder.dia and bar_id in builder.area and
                                          math.isclose(area, builder.area[bar_id], rel_tol=1e-12)),
@@ -204,7 +211,7 @@ class OpenSeesHingeRecorder:
                 cap_cells = getattr(plan, "cap_cells", [])
                 mesh = built.get("mesh") or {}
                 strip_cells = []
-                if (mesh.get("policy") or {}).get("mode") == "uniaxial":
+                if (mesh.get("policy") or {}).get("mode") == "uniaxial" or getattr(plan, "shape", None) == "tee":
                     strip_cells = builder.fiber_cells_for_built(built)
                 for fiber_index, row in enumerate(rows):
                     if row[2] <= 0:
@@ -213,9 +220,9 @@ class OpenSeesHingeRecorder:
                                      "material_tag": int(row[3]) if width == 6 else None})
                     if fiber_index < len(strip_cells):
                         cell = strip_cells[fiber_index]
-                        if (math.isclose(row[0], cell["y"], abs_tol=1e-13)
-                                and math.isclose(row[1], cell["z"], abs_tol=1e-13)
-                                and math.isclose(row[2], cell["area"], rel_tol=1e-12)):
+                        if (math.isclose(row[0], cell["y"], rel_tol=1e-9, abs_tol=1e-11)
+                                and math.isclose(row[1], cell["z"], rel_tol=1e-9, abs_tol=1e-11)
+                                and math.isclose(row[2], cell["area"], rel_tol=1e-9)):
                             geometry[-1]["polygon"] = copy.deepcopy(cell["polygon"])
                             geometry[-1]["role"] = cell["role"]
                         else:

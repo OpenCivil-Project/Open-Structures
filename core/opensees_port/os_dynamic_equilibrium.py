@@ -39,8 +39,10 @@ class DynamicBalance:
                         carried[d] += self.mass[self.index[n], d]
             if tag in conv.diaphragm_slave_map:
                 axis, slaves = conv.diaphragm_slave_map[tag]
-                for d in axes[axis]:
-                    carried[d] += sum(self.mass[self.index[n], d] for n in slaves)
+                constrained = getattr(conv, "diaphragm_constrained_dofs", {}).get(tag, axes[axis])
+                for d in constrained:
+                    if d < 3:
+                        carried[d] += sum(self.mass[self.index[n], d] for n in slaves)
             self.support_mass += np.where(fixed[:3], carried, 0.)
         self.energy = np.zeros(3)  # input, damping, internal work relative to the preload
         self.previous = None

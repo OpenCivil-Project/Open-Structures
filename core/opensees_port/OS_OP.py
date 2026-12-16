@@ -128,7 +128,8 @@ class OpenCivilToOpenSees:
         self.rigid_arm_elements = []
         self.rigid_slaves = {}                                                   
         self.eq_slaves = {}                                                                 
-        self.diaphragm_slave_map = {}                                     
+        self.diaphragm_slave_map = {}
+        self.diaphragm_constrained_dofs = {}
         self.active_dofs = list((self.d.get('info') or {}).get('active_dofs') or [True] * 6)
         self.diaphragm_groups = {}
         self.diaphragm_master = {}                                                     
@@ -269,7 +270,9 @@ class OpenCivilToOpenSees:
 
     def _build_diaphragms(self):
         """Native convention: master = node with the smallest id in the group, exact
-        elimination of slave perp1/perp2/rot about the diaphragm axis. No extra node."""
+        elimination of slave perp1/perp2/rot about the diaphragm axis (or active
+        in-plane translations via equalDOF when out-of-plane rotation is locked).
+        No extra node."""
         from core.solver.linear_static.error_definitions import SolverException
         constraint_axis = {c['name']: c.get('axis', 'Z') for c in self.d.get('constraints', [])}
         groups = {c: [] for c in constraint_axis}
@@ -288,18 +291,41 @@ class OpenCivilToOpenSees:
                 raise SolverException("E205", f"Diaphragm '{dname}': unsupported axis '{axis}'. Supported axes are X, Y, Z.")
             master = min(member_ids)
             slaves = [i for i in member_ids if i != master]
-            for sid in slaves:
-                r = self.nodes[sid].get('restraints', [False] * 6)
-                bad = [d for d in elim[axis] if r[d] or not self.active_dofs[d]]
-                if bad:
-                    raise SolverException(
-                        "E205", f"Restraint found on diaphragm-slaved DOF of node {sid}. "
-                                f"Restrain the diaphragm MASTER node instead.")
-            ops.rigidDiaphragm(dofs[axis], master, *slaves)
+            p1, p2, rot = elim[axis]
+            if self.active_dofs[p1] and self.active_dofs[p2] and self.active_dofs[rot]:
+                constrained = (p1, p2, rot)
+                for sid in slaves:
+                    r = self.nodes[sid].get('restraints', [False] * 6)
+                    bad = [d for d in constrained if r[d]]
+                    if bad:
+                        raise SolverException(
+                            "E205", f"Restraint found on diaphragm-slaved DOF of node {sid}. "
+                                    f"Restrain the diaphragm MASTER node instead.")
+                ops.rigidDiaphragm(dofs[axis], master, *slaves)
+            elif not self.active_dofs[rot] and any(self.active_dofs[d] for d in (p1, p2)):
+                constrained = tuple(d for d in (p1, p2) if self.active_dofs[d])
+                for sid in slaves:
+                    r = self.nodes[sid].get('restraints', [False] * 6)
+                    bad = [d for d in constrained if r[d]]
+                    if bad:
+                        raise SolverException(
+                            "E205", f"Restraint found on diaphragm-slaved DOF of node {sid}. "
+                                    f"Restrain the diaphragm MASTER node instead.")
+                eq_dofs = tuple(d + 1 for d in constrained)
+                for sid in slaves:
+                    ops.equalDOF(master, sid, *eq_dofs)
+            else:
+                raise SolverException(
+                    "E205",
+                    f"Diaphragm '{dname}' (axis={axis}) is incompatible with active DOFs: "
+                    f"enable both in-plane translations for 3D rigidDiaphragm, or lock "
+                    f"rotation about {axis} for planar equalDOF.",
+                )
             self.diaphragm_master_nodes[dname] = master
             self.diaphragm_groups[dname] = member_ids
             self.diaphragm_master[dname] = master
             self.diaphragm_slave_map[master] = (axis, slaves)
+            self.diaphragm_constrained_dofs[master] = constrained
             self._diaph_slave_ids.update(slaves)
 
     def _resolve_section_material(self, sec_name):
@@ -1006,18 +1032,26 @@ class OpenCivilToOpenSees:
         distinction in element_library.py that geomTransf's jntOffset
         doesn't replicate -- neither is fixed in v1.
         """
+        req = (mass_source_name or "Default").strip() or "Default"
         ms_def = None
-        for ms in self.d.get('mass_sources', []):
-            if ms['name'] == mass_source_name or mass_source_name == 'Default':
+        sources = self.d.get('mass_sources', [])
+        for ms in sources:
+            if ms['name'] == req:
                 ms_def = ms
                 break
+        if ms_def is None and req in ('Default', 'MSSSRC1') and sources:
+            ms_def = sources[0]
         if ms_def is None:
-            ms_def = {'include_self_mass': True, 'include_patterns': False}
+            ms_def = {
+                'include_self_mass': True,
+                'include_patterns': False,
+                'include_nodal_mass': True,
+            }
 
-        node_mass = {nid: 0.0 for nid in self.nodes}
+        node_mass = {nid: np.zeros(6, dtype=float) for nid in self.nodes}
         for chain in self.split_info.values():
             for nid in chain['node_chain']:
-                node_mass.setdefault(nid, 0.0)
+                node_mass.setdefault(nid, np.zeros(6, dtype=float))
 
         def _lump_chain_mass(eid, total_mass):
             chain = self.split_info[eid]
@@ -1026,8 +1060,8 @@ class OpenCivilToOpenSees:
             for i in range(len(node_chain) - 1):
                 frac = boundaries[i + 1] - boundaries[i]
                 half = (total_mass * frac) / 2.0
-                node_mass[node_chain[i]] += half
-                node_mass[node_chain[i + 1]] += half
+                node_mass[node_chain[i]][:3] += half
+                node_mass[node_chain[i + 1]][:3] += half
 
         if ms_def.get('include_self_mass', True):
             for eid in self.elements:
@@ -1044,18 +1078,20 @@ class OpenCivilToOpenSees:
                 for eid in self.elements:
                     _lump_chain_mass(eid, self.element_mass_kg[eid] * sw_mult * mult)
 
-        for nid, m in node_mass.items():
-            if m > 0:
-                ops.mass(nid, m, m, m, 0.0, 0.0, 0.0)
+        if ms_def.get('include_nodal_mass', True):
+            for nid, n in self.nodes.items():
+                raw_mass = n.get('mass')
+                if raw_mass:
+                    node_mass[nid] += np.asarray(raw_mass, dtype=float)
 
-        nonzero = [m for m in node_mass.values() if m > 1e-10]
+        nonzero = [float(v) for m6 in node_mass.values() for v in m6 if v > 1e-10]
         reg_mass = (min(nonzero) * 1e-6) if nonzero else 1e-6
-        for nid, m in node_mass.items():
-            ops.mass(nid, m if m > 0 else reg_mass, m if m > 0 else reg_mass,
-                      m if m > 0 else reg_mass, reg_mass, reg_mass, reg_mass)
+        for nid, m6 in node_mass.items():
+            ops.mass(nid, *[float(v) if v > 0.0 else reg_mass for v in m6])
 
         for master_tag in self.diaphragm_master_nodes.values():
-            ops.mass(master_tag, reg_mass, reg_mass, reg_mass, reg_mass, reg_mass, reg_mass)
+            if master_tag not in node_mass:
+                ops.mass(master_tag, reg_mass, reg_mass, reg_mass, reg_mass, reg_mass, reg_mass)
 
     NL_DEFAULT_BLOCK = {
         "test_type": "NormDispIncr", "tolerance": 1e-6, "max_iter": 50,
@@ -1308,13 +1344,20 @@ class OpenCivilToOpenSees:
         if nid in self.diaphragm_slave_map:
             axis, slaves = self.diaphragm_slave_map[nid]
             p1, p2, rot = {'Z': (0, 1, 5), 'X': (1, 2, 3), 'Y': (2, 0, 4)}[axis]
-            for sid in slaves:
-                fs = np.array([float(v) for v in ops.nodeReaction(sid)])
-                cs = np.array(ops.nodeCoord(sid), dtype=float)
-                d1, d2 = cs[p1] - c0[p1], cs[p2] - c0[p2]
-                r[p1] += fs[p1]
-                r[p2] += fs[p2]
-                r[rot] += fs[rot] - d2 * fs[p1] + d1 * fs[p2]
+            constrained = self.diaphragm_constrained_dofs.get(nid, (p1, p2, rot))
+            if constrained == (p1, p2, rot):
+                for sid in slaves:
+                    fs = np.array([float(v) for v in ops.nodeReaction(sid)])
+                    cs = np.array(ops.nodeCoord(sid), dtype=float)
+                    d1, d2 = cs[p1] - c0[p1], cs[p2] - c0[p2]
+                    r[p1] += fs[p1]
+                    r[p2] += fs[p2]
+                    r[rot] += fs[rot] - d2 * fs[p1] + d1 * fs[p2]
+            else:
+                for sid in slaves:
+                    fs = np.array([float(v) for v in ops.nodeReaction(sid)])
+                    for d in constrained:
+                        r[d] += fs[d]
         return r
 
     @staticmethod
@@ -1818,6 +1861,10 @@ class OpenCivilToOpenSees:
         lc = self.load_cases[case_name]
         assert lc['type'] == 'Modal', f"{case_name} is not Modal"
         self._apply_self_mass(lc.get('mass_source', 'Default'))
+        ops.wipeAnalysis()
+        ops.system('BandGeneral')
+        ops.numberer('RCM')
+        ops.constraints('Transformation')
         num_modes = lc.get('num_modes', 12)
         eigenvalues = ops.eigen(num_modes)
         periods = [2 * np.pi / np.sqrt(ev) if ev > 0 else float('nan') for ev in eigenvalues]
@@ -2056,6 +2103,50 @@ def _opensees_progress(cb):
         wrapped.watchdog_event = forward
     return wrapped
 
+def _compute_assembled_mass_dict(oc_data, case_name, output_json_path):
+    """Build {str(node_id): [mx, my, mz, rx, ry, rz]} matching native linear_static."""
+    try:
+        import json as _json
+        import os as _os
+        from pathlib import Path as _Path
+        from tempfile import NamedTemporaryFile as _TmpFile
+        from core.solver.modal.modal_engine import DataManager, GlobalMassAssembler
+
+        sources = oc_data.get("mass_sources") or []
+        has_nodal = any(n.get("mass") is not None for n in oc_data.get("nodes", []))
+        if not sources and not has_nodal:
+            return None
+
+        out_dir = _Path(output_json_path).resolve().parent
+        with _TmpFile(mode="w", encoding="ascii", dir=str(out_dir), suffix=".mf", delete=False) as tf:
+            tmp_path = tf.name
+            _json.dump(oc_data, tf, ensure_ascii=True)
+        try:
+            dm = DataManager(tmp_path)
+            dm.process_all(case_name=case_name)
+        finally:
+            if _os.path.exists(tmp_path):
+                _os.remove(tmp_path)
+
+        if isinstance(sources, list) and sources:
+            ms_name = sources[0]["name"]
+        elif isinstance(sources, dict) and sources:
+            ms_name = next(iter(sources))
+        else:
+            ms_name = "Default"
+
+        M = GlobalMassAssembler(dm).build_mass_matrix(ms_name)
+        m_diag = M.diagonal()
+        assembled = {}
+        for node in dm.nodes:
+            nid = str(node["id"])
+            idx = node["idx"] * 6
+            assembled[nid] = m_diag[idx : idx + 6].tolist()
+        return assembled
+    except Exception:
+        return None
+
+
 def run_opensees_linear_static(oc_data, output_json_path, case_name, progress_callback=None):
     """
     Runs a single Linear Static case through OpenSees (openseespy) and
@@ -2127,8 +2218,9 @@ def run_opensees_linear_static(oc_data, output_json_path, case_name, progress_ca
     }
 
     progress_callback("Writing results to disk...", 90)
+    assembled_mass = _compute_assembled_mass_dict(oc_data, case_name, output_json_path)
     writer = ResultWriter(output_json_path)
-    writer.write_results(results, meta_info, assembled_mass=None)
+    writer.write_results(results, meta_info, assembled_mass=assembled_mass)
 
     progress_callback("A N A L Y S I S   C O M P L E T E (OpenSees)", 100)
     return True
@@ -2208,27 +2300,59 @@ def build_nonlinear_domain(oc_data, case_name, progress_callback, *, for_transie
 
     target = lcs[case_name]
     cur = case_name
-    if for_transient:
-        if target.get("type") != "Time History" or target.get("th_subtype", "Nonlinear") != "Nonlinear":
-            raise SolverException("E104", "Static preload requires a nonlinear Time History target.")
-        cur = (target.get("nl_params") or {}).get("continue_from_case") or target.get("continue_from_case")
     chain = []
-    while cur:
-        if cur in chain:
-            raise SolverException("E104", f"Circular 'continue from case' chain at '{cur}'.")
-        lc = lcs.get(cur)
-        if lc is None:
-            raise SolverException("E104", f"Case '{cur}' (continue-from chain) not found.")
-        if lc.get('type') != 'Nonlinear Static':
-            raise SolverException(
-                "E104", f"Case '{cur}' is type '{lc.get('type')}'; the OpenSees nonlinear runner chains "
-                        f"Nonlinear Static cases only.")
-        chain.insert(0, cur)
-        cur = (lc.get('nl_params') or {}).get('continue_from_case') or lc.get('continue_from_case')
+    th_chain = []
+    if for_transient:
+        from core.opensees_port.os_case_scope import time_history_subtype
+        if target.get("type") != "Time History" or time_history_subtype(target) != "Nonlinear":
+            raise SolverException("E104", "Static preload requires a nonlinear Time History target.")
+        seen = []
+        while cur:
+            if cur in seen:
+                raise SolverException("E104", f"Circular 'continue from case' chain at '{cur}'.")
+            lc = lcs.get(cur)
+            if lc is None:
+                raise SolverException("E104", f"Case '{cur}' (continue-from chain) not found.")
+            seen.append(cur)
+            ctype = lc.get("type")
+            if ctype == "Time History":
+                if time_history_subtype(lc) != "Nonlinear":
+                    raise SolverException(
+                        "E104",
+                        f"Case '{cur}' is Linear Time History; only Nonlinear Time History cases can be chained.",
+                    )
+                if chain:
+                    raise SolverException(
+                        "E104",
+                        f"Nonlinear Static case '{chain[0]}' cannot continue from Time History case '{cur}'.",
+                    )
+                th_chain.insert(0, cur)
+            elif ctype == "Nonlinear Static":
+                chain.insert(0, cur)
+            else:
+                raise SolverException(
+                    "E104",
+                    f"Case '{cur}' is type '{ctype}'; Time History chains support Nonlinear Static and Nonlinear Time History predecessors only.",
+                )
+            cur = (lc.get("nl_params") or {}).get("continue_from_case") or lc.get("continue_from_case")
+    else:
+        while cur:
+            if cur in chain:
+                raise SolverException("E104", f"Circular 'continue from case' chain at '{cur}'.")
+            lc = lcs.get(cur)
+            if lc is None:
+                raise SolverException("E104", f"Case '{cur}' (continue-from chain) not found.")
+            if lc.get('type') != 'Nonlinear Static':
+                raise SolverException(
+                    "E104", f"Case '{cur}' is type '{lc.get('type')}'; the OpenSees nonlinear runner chains "
+                            f"Nonlinear Static cases only.")
+            chain.insert(0, cur)
+            cur = (lc.get('nl_params') or {}).get('continue_from_case') or lc.get('continue_from_case')
 
     rank = {"None": 0, "P-Delta": 1, "Large Displacements": 2}
     kinds = ["Linear", "PDelta", "Corotational"]
-    worst = max(rank.get(lcs[c].get('geom_nonlin', 'None'), 0) for c in [*chain, case_name])
+    all_chain = [*chain, *(th_chain if for_transient else [case_name])]
+    worst = max(rank.get(lcs[c].get('geom_nonlin', 'None'), 0) for c in all_chain)
     target_blk = dict(OpenCivilToOpenSees.NL_DEFAULT_BLOCK)
     target_blk.update(lcs[case_name].get('opensees') or {})
 
@@ -2237,6 +2361,9 @@ def build_nonlinear_domain(oc_data, case_name, progress_callback, *, for_transie
     conv.configure_nonlinear(kinds[worst], target_blk)
     progress_callback(f"INTEGRATION: {conv._nl_hinge}",11)
     conv.build_model(case_name)
+    conv.static_chain = list(chain)
+    if for_transient:
+        conv.th_chain = list(th_chain)
 
     return conv, chain, worst
 

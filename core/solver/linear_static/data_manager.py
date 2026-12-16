@@ -180,6 +180,7 @@ class DataManager:
                 'coords': np.array([n_data['x'], n_data['y'], n_data['z']]),
                 'restraints': n_data['restraints'],
                 'diaphragm': n_data.get('diaphragm', None),
+                'mass': np.array(n_data['mass'], dtype=float) if n_data.get('mass') else None,
                                                                    
                 'spring_matrix': np.array(n_data['spring_matrix']) if n_data.get('spring_matrix') else None
             })

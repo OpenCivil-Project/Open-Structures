@@ -81,6 +81,15 @@ class ShapeCard(QFrame):
                 QPointF(cx - 15, cy + 25)
             ])
             p.drawPolygon(poly)
+
+        elif self.shape_id == "tee":
+            poly = QPolygonF([
+                QPointF(cx - 24, cy - 25), QPointF(cx + 24, cy - 25),
+                QPointF(cx + 24, cy - 14), QPointF(cx + 6, cy - 14),
+                QPointF(cx + 6, cy + 25), QPointF(cx - 6, cy + 25),
+                QPointF(cx - 6, cy - 14), QPointF(cx - 24, cy - 14),
+            ])
+            p.drawPolygon(poly)
             
         elif self.shape_id in ["i_sec", "import_i"]:
             poly = QPolygonF([
@@ -177,6 +186,7 @@ class AddFrameSectionPropertyDialog(QDialog):
         if cat == "Concrete":
             cards_to_show = [
                 ("rect", "Rectangular", 0),
+                ("tee", "T / L Flanged", 8),
                 ("circ", "Circular", 2),
                 ("oct", "Regular Octagonal", 7),
                 ("pipe", "Pipe", 3),

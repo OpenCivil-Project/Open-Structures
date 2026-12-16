@@ -644,6 +644,7 @@ class OpenSeesStagedBackend:
                     for nid in slaves[1]:
                         ops.remove("mp", nid)
                 self.conv.diaphragm_slave_map.clear()
+                self.conv.diaphragm_constrained_dofs.clear()
                 self.conv.diaphragm_groups.clear()
                 self.conv.diaphragm_master.clear()
                 self.conv._diaph_slave_ids.clear()

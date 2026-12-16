@@ -10,11 +10,11 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
 from PyQt6.QtCore import Qt, QRectF, QPointF
 from PyQt6.QtGui import (QPainter, QColor, QPen, QBrush, QPainterPath, QPolygonF,
                          QFontMetrics, QTransform)
-from core.units import unit_registry
+from core.units import unit_registry, LENGTH_SCALES
 from core.properties import (RectangularSection, ISection, Material, 
                              GeneralSection, CircularSection, OctagonalSection,
                              PipeSection, TubeSection, TrapezoidalSection,
-                             ArbitrarySection)
+                             TeeSection, tee_geometry, ArbitrarySection)
 from app.section_designer.section_designer_dialog import SectionDesignerDialog
 from core.integrity_checks import check_section_in_use
 from app.dialogs.section_manager_dialog import ShapeCard, AddFrameSectionPropertyDialog
@@ -26,13 +26,7 @@ from core.properties import ReinforcementData
 from core.reinforcement_geometry import (opensees_rectangular_bar_stations, rectangular_covers,
                                          section_tie_geometry, uses_longitudinal_bar_gaps)
 
-LENGTH_SCALES = {
-    "m":  1.0,
-    "cm": 100.0,
-    "mm": 1_000.0,
-    "ft": 3.28084,
-    "in": 39.3701,
-}
+        # Re-exported from core.units so existing callers keep working.
 
 def _materials_for_category(model, category):
     """
@@ -331,6 +325,19 @@ class SectionPreviewWidget(QFrame):
             ])
             painter.drawPolygon(poly)
 
+        elif p["type"] == "tee":
+            try:
+                g = tee_geometry(p["tee_h"], p["tee_bf"], p["tee_tf"], p["tee_bw"], p["tee_off"])
+            except ValueError:
+                return
+            max_dim = max(g["b_flange"], g["h"])
+            if max_dim <= 0:
+                return
+            scale = PREVIEW_SPAN / max_dim
+            painter.drawPolygon(QPolygonF([
+                QPointF(cx + y * scale, cy - z * scale) for y, z in g["outline"]
+            ]))
+
         elif p["type"] == "arbitrary":
             verts = p.get("vertices", [])
             if not verts:
@@ -349,6 +356,19 @@ class SectionPreviewWidget(QFrame):
                         for v in verts
                     ])
                     painter.drawPolygon(poly)
+
+        elif p["type"] == "tee":
+            try:
+                g = tee_geometry(p["tee_h"], p["tee_bf"], p["tee_tf"], p["tee_bw"], p["tee_off"])
+            except ValueError:
+                return
+            max_dim = max(g["b_flange"], g["h"])
+            if max_dim <= 0:
+                return
+            scale = PREVIEW_SPAN / max_dim
+            painter.drawPolygon(QPolygonF([
+                QPointF(cx + y * scale, cy - z * scale) for y, z in g["outline"]
+            ]))
 
         # Coordinates use the same local-2/local-3 frame as the section and bars.
         # Draw transverse steel first so longitudinal bar centres stay visible.
@@ -580,7 +600,8 @@ class AddSectionDialog(QDialog):
             "Tube", 
             "Trapezoidal", 
             "General / Custom",
-            "Regular Octagonal"
+            "Regular Octagonal",
+            "T / L Section (RC Flanged)",
         ])               
         form.addRow("Shape:", self.type_combo)
 
@@ -704,6 +725,18 @@ class AddSectionDialog(QDialog):
         pg_oct.setLayout(fo)
         self.stack.addWidget(pg_oct)
 
+        pg_tee = QWidget(); ftee = QFormLayout()
+        self.tee_h_spin = self.mk_spin(0.5); ftee.addRow("Total Depth (h):", self.tee_h_spin)
+        self.tee_bw_spin = self.mk_spin(0.3); ftee.addRow("Web Width (bw):", self.tee_bw_spin)
+        self.tee_bf_spin = self.mk_spin(1.2); ftee.addRow("Eff. Flange Width (bf):", self.tee_bf_spin)
+        self.tee_tf_spin = self.mk_spin(0.12); ftee.addRow("Flange Thickness (tf):", self.tee_tf_spin)
+        self.tee_off_spin = self.mk_spin(0.0); ftee.addRow("Flange Offset (0=T, ±=L):", self.tee_off_spin)
+        self.btn_reinf_tee = QPushButton("Concrete Reinforcement...")
+        self.btn_reinf_tee.clicked.connect(lambda: self._open_reinforcement_dialog("rectangular"))
+        ftee.addRow("", self.btn_reinf_tee)
+        pg_tee.setLayout(ftee)
+        self.stack.addWidget(pg_tee)
+
         in_layout.addWidget(self.stack)
         input_grp.setLayout(in_layout)
 
@@ -809,7 +842,8 @@ class AddSectionDialog(QDialog):
                   self.i_ttop_spin, self.i_tw_spin, self.i_wbot_spin, self.i_tbot_spin,
                   self.circ_d_spin, self.pipe_d_spin, self.pipe_t_spin, 
                   self.tube_d_spin, self.tube_b_spin, self.tube_tf_spin, self.tube_tw_spin,
-                  self.trap_d_spin, self.trap_btop_spin, self.trap_bbot_spin, self.oct_d_spin]:
+                  self.trap_d_spin, self.trap_btop_spin, self.trap_bbot_spin, self.oct_d_spin,
+                  self.tee_h_spin, self.tee_bw_spin, self.tee_bf_spin, self.tee_tf_spin, self.tee_off_spin]:
             s.editingFinished.connect(self.update_preview)
 
     def on_type_changed(self, idx):
@@ -841,7 +875,9 @@ class AddSectionDialog(QDialog):
         dlg = ReinforcementDialog(self.model, config=config,
                                    reinforcement=self.pending_reinforcement, parent=self,
                                    core_dims=current_tie_core, rectangular_section=self.type_combo.currentIndex() == 0,
-                                   confinement_model=getattr(nonlinear, "os_confinement_model", "Mander"))
+                                   confinement_model=getattr(nonlinear, "os_confinement_model", "Mander"),
+                                   length_unit=self.combo_length.currentText(),
+                                   flanged_beam=(self.type_combo.currentIndex() == 8))
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.pending_reinforcement = dlg.result_data
             self.update_preview()
@@ -861,6 +897,7 @@ class AddSectionDialog(QDialog):
         elif idx == 4: st = "tube"
         elif idx == 5: st = "trap"
         elif idx == 7: st = "oct"
+        elif idx == 8: st = "tee"
         else: st = "general"                                              
         
         p = {
@@ -884,7 +921,12 @@ class AddSectionDialog(QDialog):
             "tube_tw": self._get_si(self.tube_tw_spin),
             "trap_d": self._get_si(self.trap_d_spin), 
             "trap_btop": self._get_si(self.trap_btop_spin),
-            "trap_bbot": self._get_si(self.trap_bbot_spin)
+            "trap_bbot": self._get_si(self.trap_bbot_spin),
+            "tee_h": self._get_si(self.tee_h_spin),
+            "tee_bw": self._get_si(self.tee_bw_spin),
+            "tee_bf": self._get_si(self.tee_bf_spin),
+            "tee_tf": self._get_si(self.tee_tf_spin),
+            "tee_off": self._get_si(self.tee_off_spin),
         }
 
         rebars = []
@@ -957,6 +999,64 @@ class AddSectionDialog(QDialog):
                     for i in range(n):
                         theta = 2.0 * math.pi * i / n
                         rebars.append((r_reinf * math.cos(theta), r_reinf * math.sin(theta), long_dia))
+
+            elif st == "tee" and reinf.design_type == "beam":
+                try:
+                    g = tee_geometry(p["tee_h"], p["tee_bf"], p["tee_tf"], p["tee_bw"], p["tee_off"])
+                except ValueError:
+                    g = None
+                if g is not None:
+                    h_t, tf_t, bw_t = g["h"], g["t_flange"], g["b_web"]
+                    bl_t, br_t = g["b_left"], g["b_right"]
+                    yc_t, zc_t = g["y_c"], g["z_c"]
+                    y_lo, y_hi = -0.5 * bw_t + reinf.cover_side - yc_t, 0.5 * bw_t - reinf.cover_side - yc_t
+                    for cnt, sz, z_ref in (
+                        (reinf.top_bar_count, reinf.top_bar_size, h_t - reinf.cover_top),
+                        (reinf.bottom_bar_count, reinf.bottom_bar_size, reinf.cover_bottom),
+                    ):
+                        if cnt > 0 and 0.0 < z_ref < h_t:
+                            dia_b = get_dia(sz, 0.02)
+                            if cnt == 1:
+                                ys_b = [-yc_t]
+                            elif y_hi >= y_lo:
+                                ys_b = [y_lo + (y_hi - y_lo) * i / (cnt - 1) for i in range(cnt)]
+                            else:
+                                ys_b = []
+                            for y_b in ys_b:
+                                rebars.append((y_b, z_ref - zc_t, dia_b))
+                    wings = []
+                    if bl_t > 0.0:
+                        wings.append((-0.5 * bw_t - bl_t, -0.5 * bw_t, bl_t))
+                    if br_t > 0.0:
+                        wings.append((0.5 * bw_t, 0.5 * bw_t + br_t, br_t))
+                    if wings:
+                        cs_top = reinf.cover_top if getattr(reinf, "slab_cover_top", None) is None else reinf.slab_cover_top
+                        cs_bot = min(reinf.cover_top, 0.5 * tf_t) if getattr(reinf, "slab_cover_bottom", None) is None else reinf.slab_cover_bottom
+                        for cnt, sz, z_ref in (
+                            (getattr(reinf, "slab_top_bar_count", 0), getattr(reinf, "slab_top_bar_size", ""), h_t - cs_top),
+                            (getattr(reinf, "slab_bottom_bar_count", 0), getattr(reinf, "slab_bottom_bar_size", ""), h_t - tf_t + cs_bot),
+                        ):
+                            if cnt <= 0 or not (h_t - tf_t < z_ref < h_t):
+                                continue
+                            dia_s = get_dia(sz, 0.012)
+                            ivs = [(lo + min(reinf.cover_side, 0.25 * wlen), hi - min(reinf.cover_side, 0.25 * wlen), wlen)
+                                   for lo, hi, wlen in wings]
+                            if len(ivs) == 1:
+                                lo, hi, _ = ivs[0]
+                                ys_ref = [0.5 * (lo + hi)] if cnt == 1 else [lo + (hi - lo) * i / (cnt - 1) for i in range(cnt)]
+                            else:
+                                (lo_l, hi_l, len_l), (lo_r, hi_r, len_r) = ivs
+                                if cnt == 1:
+                                    lo, hi = (lo_r, hi_r) if len_r >= len_l else (lo_l, hi_l)
+                                    ys_ref = [0.5 * (lo + hi)]
+                                else:
+                                    n_l = max(1, min(cnt - 1, round(cnt * len_l / (len_l + len_r))))
+                                    n_r = cnt - n_l
+                                    ys_l = [0.5 * (lo_l + hi_l)] if n_l == 1 else [lo_l + (hi_l - lo_l) * i / (n_l - 1) for i in range(n_l)]
+                                    ys_r = [0.5 * (lo_r + hi_r)] if n_r == 1 else [lo_r + (hi_r - lo_r) * i / (n_r - 1) for i in range(n_r)]
+                                    ys_ref = ys_l + ys_r
+                            for y_ref in ys_ref:
+                                rebars.append((y_ref - yc_t, z_ref - zc_t, dia_s))
 
             if ((st == "rect" and reinf.config == "rectangular") or
                     (st in ("circ", "oct") and oct_preview_available and reinf.config == "circular")):
@@ -1127,10 +1227,24 @@ class AddSectionDialog(QDialog):
                 self._octagonal_unavailable(exc)
                 return
 
+        elif idx == 8:
+            try:
+                sec = TeeSection(
+                    name, mat,
+                    self._get_si(self.tee_h_spin),
+                    self._get_si(self.tee_bf_spin),
+                    self._get_si(self.tee_tf_spin),
+                    self._get_si(self.tee_bw_spin),
+                    flange_offset=self._get_si(self.tee_off_spin),
+                )
+            except ValueError as exc:
+                QMessageBox.warning(self, "Invalid Dimensions", str(exc))
+                return
+
         sec.color = self.selected_color
         sec.modifiers = self.current_modifiers.copy()
 
-        if idx in (0, 2, 5, 7):
+        if idx in (0, 2, 5, 7, 8):
             sec.reinforcement = self.pending_reinforcement
 
         self.model.add_section(sec)
@@ -1190,6 +1304,20 @@ class AddSectionDialog(QDialog):
                 sec = self._octagonal_section(temp_name, dummy_mat)
             except (TypeError, ValueError) as exc:
                 self._octagonal_unavailable(exc)
+                return
+
+        elif idx == 8:
+            try:
+                sec = TeeSection(
+                    temp_name, dummy_mat,
+                    self._get_si(self.tee_h_spin),
+                    self._get_si(self.tee_bf_spin),
+                    self._get_si(self.tee_tf_spin),
+                    self._get_si(self.tee_bw_spin),
+                    flange_offset=self._get_si(self.tee_off_spin),
+                )
+            except ValueError as exc:
+                QMessageBox.warning(self, "Invalid Dimensions", str(exc))
                 return
 
         u_len = self.combo_length.currentText()
@@ -1273,6 +1401,14 @@ class AddSectionDialog(QDialog):
             self.trap_btop_spin.setValue(self.section_data.w_top * scale)
             self.trap_bbot_spin.setValue(self.section_data.w_bot * scale)
 
+        elif isinstance(self.section_data, TeeSection):
+            self.type_combo.setCurrentIndex(8)
+            self.tee_h_spin.setValue(self.section_data.h * scale)
+            self.tee_bw_spin.setValue(self.section_data.b_web * scale)
+            self.tee_bf_spin.setValue(self.section_data.b_flange * scale)
+            self.tee_tf_spin.setValue(self.section_data.t_flange * scale)
+            self.tee_off_spin.setValue(self.section_data.flange_offset * scale)
+
         elif isinstance(self.section_data, ArbitrarySection):
             self.type_combo.setEnabled(False)
             self.stack.setEnabled(False)
@@ -1304,6 +1440,7 @@ SHAPE_ROLE = Qt.ItemDataRole.UserRole + 1
 
 def _section_type_label(sec):
     for cls, label in ((RectangularSection, "Rectangular"),
+                       (TeeSection, "T / L Flanged"),
                        (ISection, "I / Wide Flange"),
                        (CircularSection, "Circular"),
                        (OctagonalSection, "Regular Octagonal"),
@@ -1359,6 +1496,8 @@ def section_outline(sec):
         elif isinstance(sec, TrapezoidalSection):
             poly([(-sec.w_top / 2, -sec.d / 2), (sec.w_top / 2, -sec.d / 2),
                   (sec.w_bot / 2, sec.d / 2), (-sec.w_bot / 2, sec.d / 2)])
+        elif isinstance(sec, TeeSection):
+            poly([(v[0], -v[1]) for v in sec.get_shape_coords()])
         elif isinstance(sec, ArbitrarySection):
             verts = sec.get_shape_coords()
             if not verts:

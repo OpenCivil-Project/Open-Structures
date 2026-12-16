@@ -245,6 +245,15 @@ class ReinforcementData:
     intermediate_bar_size: str = ""
     intermediate_bar_material: str | None = None
 
+    # Slab flange reinforcement (T/L beams); omitted from to_dict() when at defaults.
+    slab_bar_material: str = ""
+    slab_top_bar_size: str = ""
+    slab_top_bar_count: int = 0
+    slab_bottom_bar_size: str = ""
+    slab_bottom_bar_count: int = 0
+    slab_cover_top: float | None = None
+    slab_cover_bottom: float | None = None
+
     def to_dict(self):
         data = dict(self.__dict__)
         if self.clear_cover_local3 is None:
@@ -254,6 +263,13 @@ class ReinforcementData:
                 del data[key]
         for key in ("intermediate_bar_size", "intermediate_bar_material"):
             if not data[key]:
+                del data[key]
+        for key in ("slab_bar_material", "slab_top_bar_size", "slab_top_bar_count",
+                    "slab_bottom_bar_size", "slab_bottom_bar_count"):
+            if not data[key]:
+                del data[key]
+        for key in ("slab_cover_top", "slab_cover_bottom"):
+            if data[key] is None:
                 del data[key]
         return data
 
@@ -399,7 +415,7 @@ def compute_rebar_positions(section, rebar_sizes):
     handled here either, matching that file's current behavior).
     """
     reinf = getattr(section, "reinforcement", None)
-    if reinf is None or reinf.design_type != "column":
+    if reinf is None:
         return []
 
     def get_dia(bar_id, fallback):
@@ -407,6 +423,84 @@ def compute_rebar_positions(section, rebar_sizes):
             if r["id"] == bar_id:
                 return r.get("diameter") if isinstance(section, OctagonalSection) else r["diameter"]
         return fallback
+
+    def _lin(lo, hi, n):
+        return [0.5 * (lo + hi)] if n == 1 else [lo + (hi - lo) * i / (n - 1) for i in range(n)]
+
+    if reinf.design_type == "beam":
+        rebars = []
+        if isinstance(section, RectangularSection):
+            b, h = section.b, section.h
+            y_lo = -b / 2 + reinf.cover_side
+            y_hi = b / 2 - reinf.cover_side
+            for count, size, z in (
+                (reinf.top_bar_count, reinf.top_bar_size, h / 2 - reinf.cover_top),
+                (reinf.bottom_bar_count, reinf.bottom_bar_size, -(h / 2 - reinf.cover_bottom)),
+            ):
+                if count > 0 and y_hi >= y_lo:
+                    dia = get_dia(size, 0.016)
+                    for y in ([0.0] if count == 1 else _lin(y_lo, y_hi, count)):
+                        rebars.append((y, z, dia))
+            return rebars
+
+        if isinstance(section, TeeSection):
+            try:
+                g = tee_geometry(section.h, section.b_flange, section.t_flange, section.b_web, section.flange_offset)
+            except ValueError:
+                return []
+            h, tf, bw = g["h"], g["t_flange"], g["b_web"]
+            bl, br, yc, zc = g["b_left"], g["b_right"], g["y_c"], g["z_c"]
+            y_lo = -0.5 * bw + reinf.cover_side - yc
+            y_hi = 0.5 * bw - reinf.cover_side - yc
+            for count, size, z_ref in (
+                (reinf.top_bar_count, reinf.top_bar_size, h - reinf.cover_top),
+                (reinf.bottom_bar_count, reinf.bottom_bar_size, reinf.cover_bottom),
+            ):
+                if count > 0 and 0.0 < z_ref < h and (count == 1 or y_hi >= y_lo):
+                    dia = get_dia(size, 0.016)
+                    ys = [-yc] if count == 1 else _lin(y_lo, y_hi, count)
+                    for y in ys:
+                        rebars.append((y, z_ref - zc, dia))
+
+            wings = []
+            if bl > 0.0:
+                wings.append((-0.5 * bw - bl, -0.5 * bw, bl))
+            if br > 0.0:
+                wings.append((0.5 * bw, 0.5 * bw + br, br))
+            if wings:
+                c_slab_top = reinf.cover_top if reinf.slab_cover_top is None else reinf.slab_cover_top
+                c_slab_bot = (
+                    min(reinf.cover_top, 0.5 * tf) if reinf.slab_cover_bottom is None else reinf.slab_cover_bottom
+                )
+                intervals = []
+                for w_lo, w_hi, w_len in wings:
+                    margin = min(reinf.cover_side, 0.25 * w_len)
+                    intervals.append((w_lo + margin, w_hi - margin, w_len))
+                for count, size, z_ref in (
+                    (reinf.slab_top_bar_count, reinf.slab_top_bar_size, h - c_slab_top),
+                    (reinf.slab_bottom_bar_count, reinf.slab_bottom_bar_size, h - tf + c_slab_bot),
+                ):
+                    if count <= 0 or not (h - tf < z_ref < h):
+                        continue
+                    dia = get_dia(size, 0.010)
+                    if len(intervals) == 1:
+                        lo, hi, _ = intervals[0]
+                        ys_ref = _lin(lo, hi, count)
+                    else:
+                        (lo_l, hi_l, len_l), (lo_r, hi_r, len_r) = intervals
+                        if count == 1:
+                            lo, hi = (lo_r, hi_r) if len_r >= len_l else (lo_l, hi_l)
+                            ys_ref = [0.5 * (lo + hi)]
+                        else:
+                            n_l = max(1, min(count - 1, round(count * len_l / (len_l + len_r))))
+                            n_r = count - n_l
+                            ys_ref = _lin(lo_l, hi_l, n_l) + _lin(lo_r, hi_r, n_r)
+                    for y_ref in ys_ref:
+                        rebars.append((y_ref - yc, z_ref - zc, dia))
+            return rebars
+
+    if reinf.design_type != "column":
+        return []
 
     is_octagon = isinstance(section, OctagonalSection)
     long_dia = get_dia(reinf.long_bar_size, None if is_octagon else 0.02)
@@ -871,6 +965,266 @@ class TrapezoidalSection(Section):
             (-self.w_bot/2, y_bot),
             (self.w_bot/2, y_bot)
         ]
+
+
+def _rect_torsion_j(w: float, d: float) -> float:
+    """Roark St. Venant torsion constant J for a solid rectangle of sides w x d."""
+    if w <= 0.0 or d <= 0.0:
+        return 0.0
+    long_s = max(w, d)
+    short_s = min(w, d)
+    ratio = short_s / long_s
+    factor = (1.0 / 3.0) - 0.21 * ratio * (1.0 - (ratio ** 4) / 12.0)
+    return factor * long_s * (short_s ** 3)
+
+
+def tee_geometry(h: float, b_flange: float, t_flange: float, b_web: float, flange_offset: float = 0.0) -> dict:
+    """Pure-Python centroid-centered geometry for T-beams and L-beams.
+
+    Reference axes before centroid centering: y_ref = 0 at web centerline,
+    z_ref = 0 at bottom soffit of web (z_ref = h at top of slab flange).
+    flange_offset > 0 shifts the flange toward +y_ref (right overhang);
+    flange_offset = -(b_flange - b_web)/2 gives a left-side L-beam;
+    flange_offset = +(b_flange - b_web)/2 gives a right-side L-beam.
+    """
+    vals = (h, b_flange, t_flange, b_web, flange_offset)
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)) for v in vals):
+        raise ValueError("TeeSection dimensions must be finite numbers.")
+    h = float(h)
+    b_flange = float(b_flange)
+    t_flange = float(t_flange)
+    b_web = float(b_web)
+    flange_offset = float(flange_offset)
+
+    if h <= 0.0 or b_web <= 0.0 or b_flange <= 0.0 or t_flange <= 0.0:
+        raise ValueError("TeeSection dimensions (h, b_flange, t_flange, b_web) must be positive.")
+    if t_flange >= h:
+        raise ValueError("TeeSection flange thickness (t_flange) must be less than total depth (h).")
+    if b_flange < b_web - 1e-12:
+        raise ValueError("TeeSection effective flange width (b_flange) must be at least web width (b_web).")
+    if b_flange < b_web:
+        b_flange = b_web
+
+    max_off = 0.5 * (b_flange - b_web)
+    if abs(flange_offset) > max_off + 1e-12:
+        raise ValueError(
+            f"TeeSection flange_offset ({flange_offset}) exceeds overhang capacity (+/-{max_off})."
+        )
+
+    b_left = max(0.0, max_off - flange_offset)
+    b_right = max(0.0, max_off + flange_offset)
+    if b_left < 1e-12:
+        b_left = 0.0
+    if b_right < 1e-12:
+        b_right = 0.0
+
+    a_web = b_web * h
+    a_left = b_left * t_flange
+    a_right = b_right * t_flange
+    area = a_web + a_left + a_right
+
+    yc_left = -0.5 * b_web - 0.5 * b_left
+    yc_right = 0.5 * b_web + 0.5 * b_right
+    zc_web = 0.5 * h
+    zc_flange = h - 0.5 * t_flange
+
+    y_c = (a_left * yc_left + a_right * yc_right) / area
+    z_c = (a_web * zc_web + (a_left + a_right) * zc_flange) / area
+
+    half_bw = 0.5 * b_web
+    z_top = h - z_c
+    z_bot = -z_c
+    z_soffit = h - t_flange - z_c
+
+    outline = [
+        [half_bw + b_right - y_c, z_top],
+        [-half_bw - b_left - y_c, z_top],
+    ]
+    if b_left > 0.0:
+        outline.append([-half_bw - b_left - y_c, z_soffit])
+        outline.append([-half_bw - y_c, z_soffit])
+    outline.append([-half_bw - y_c, z_bot])
+    outline.append([half_bw - y_c, z_bot])
+    if b_right > 0.0:
+        outline.append([half_bw - y_c, z_soffit])
+        outline.append([half_bw + b_right - y_c, z_soffit])
+
+    return {
+        "h": h,
+        "b_flange": b_flange,
+        "t_flange": t_flange,
+        "b_web": b_web,
+        "flange_offset": flange_offset,
+        "b_left": b_left,
+        "b_right": b_right,
+        "A": area,
+        "y_c": y_c,
+        "z_c": z_c,
+        "outline": outline,
+    }
+
+
+def tee_geometry_from_dict(sec: dict) -> dict:
+    """Compute tee_geometry() from a serialized section dict."""
+    required = ("h", "b_flange", "t_flange", "b_web")
+    if any(k not in sec for k in required):
+        missing = [k for k in required if k not in sec]
+        raise ValueError(f"T/L section missing dimensions: {', '.join(missing)}")
+    return tee_geometry(
+        sec["h"],
+        sec["b_flange"],
+        sec["t_flange"],
+        sec["b_web"],
+        sec.get("flange_offset", 0.0),
+    )
+
+
+class TeeSection(Section):
+    """Monolithic RC T-beam or L-beam section (flange on top +z face)."""
+
+    def __init__(self, name, material: Material, h, b_flange, t_flange, b_web, flange_offset=0.0):
+        super().__init__(name, material)
+        self.h = float(h)
+        self.b_flange = float(b_flange)
+        self.t_flange = float(t_flange)
+        self.b_web = float(b_web)
+        self.flange_offset = float(flange_offset)
+        self._calculate_properties()
+
+    @classmethod
+    def from_overhangs(cls, name, material: Material, h, b_web, t_flange, b_left, b_right=0.0):
+        """Construct a T- or L-beam directly from left and right slab overhang widths."""
+        for label, val in (("b_left", b_left), ("b_right", b_right)):
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)) or float(val) < 0.0:
+                raise ValueError(f"TeeSection {label} must be finite and nonnegative.")
+        b_left = float(b_left)
+        b_right = float(b_right)
+        b_web_f = float(b_web)
+        b_flange = b_web_f + b_left + b_right
+        flange_offset = 0.5 * (b_right - b_left)
+        return cls(name, material, h=h, b_flange=b_flange, t_flange=t_flange, b_web=b_web_f, flange_offset=flange_offset)
+
+    @property
+    def b_left(self) -> float:
+        return self._b_left
+
+    @property
+    def b_right(self) -> float:
+        return self._b_right
+
+    def _calculate_properties(self):
+        g = tee_geometry(self.h, self.b_flange, self.t_flange, self.b_web, self.flange_offset)
+        h = g["h"]
+        bf = g["b_flange"]
+        tf = g["t_flange"]
+        bw = g["b_web"]
+        bl = g["b_left"]
+        br = g["b_right"]
+        y_c = g["y_c"]
+        z_c = g["z_c"]
+
+        self._b_left = bl
+        self._b_right = br
+        self._y_c = y_c
+        self._z_c = z_c
+        self.y_bar = z_c
+        self._outline = g["outline"]
+        self.A = g["A"]
+
+        # Decomposition into non-overlapping web + left overhang + right overhang
+        rects = [
+            (bw, h, 0.0, 0.5 * h),
+        ]
+        if bl > 0.0:
+            rects.append((bl, tf, -0.5 * bw - 0.5 * bl, h - 0.5 * tf))
+        if br > 0.0:
+            rects.append((br, tf, 0.5 * bw + 0.5 * br, h - 0.5 * tf))
+
+        i22 = 0.0
+        i33 = 0.0
+        for rw, rd, ryc, rzc in rects:
+            ra = rw * rd
+            i22 += (rw * rd ** 3) / 12.0 + ra * (rzc - z_c) ** 2
+            i33 += (rd * rw ** 3) / 12.0 + ra * (ryc - y_c) ** 2
+        self.I22 = i22
+        self.I33 = i33
+
+        if bl == 0.0 and br == 0.0:
+            self.J = _rect_torsion_j(bw, h)
+            self.Asz = (5.0 / 6.0) * self.A
+            self.Asy = (5.0 / 6.0) * self.A
+        else:
+            self.J = _rect_torsion_j(bw, h) + _rect_torsion_j(bl, tf) + _rect_torsion_j(br, tf)
+            self.Asz = (5.0 / 6.0) * (bw * h)
+            self.Asy = (5.0 / 6.0) * (bf * tf + ((bw / bf) ** 2) * bw * (h - tf))
+
+        c_top = h - z_c
+        c_bot = z_c
+        c_left = 0.5 * bw + bl + y_c
+        c_right = 0.5 * bw + br - y_c
+        self.S22 = self.I22 / max(c_top, c_bot)
+        self.S33 = self.I33 / max(c_left, c_right)
+
+        # Plastic section modulus Z22 (horizontal PNA along z_ref splitting area A/2)
+        half_a = 0.5 * self.A
+        a_stem = bw * (h - tf)
+        if a_stem >= half_a:
+            z_pna = half_a / bw
+            a_below = bw * z_pna
+            z_c_below = 0.5 * z_pna
+            a_web_above = bw * ((h - tf) - z_pna)
+            z_c_web_above = 0.5 * (z_pna + (h - tf))
+            a_fl = bf * tf
+            z_c_fl = h - 0.5 * tf
+            self.Z22 = (
+                a_below * (z_pna - z_c_below)
+                + a_web_above * (z_c_web_above - z_pna)
+                + a_fl * (z_c_fl - z_pna)
+            )
+        else:
+            z_pna = h - half_a / bf
+            a_above = bf * (h - z_pna)
+            z_c_above = 0.5 * (z_pna + h)
+            a_fl_below = bf * (z_pna - (h - tf))
+            z_c_fl_below = 0.5 * ((h - tf) + z_pna)
+            z_c_stem = 0.5 * (h - tf)
+            self.Z22 = (
+                a_above * (z_c_above - z_pna)
+                + a_fl_below * (z_pna - z_c_fl_below)
+                + a_stem * (z_pna - z_c_stem)
+            )
+
+        # Plastic section modulus Z33 (vertical PNA along y_ref splitting area A/2)
+        strips = []
+        if bl > 0.0:
+            strips.append((-0.5 * bw - bl, -0.5 * bw, tf))
+        strips.append((-0.5 * bw, 0.5 * bw, h))
+        if br > 0.0:
+            strips.append((0.5 * bw, 0.5 * bw + br, tf))
+        cum = 0.0
+        y_pna = 0.0
+        for y0, y1, depth_y in strips:
+            sa = (y1 - y0) * depth_y
+            if cum + sa >= half_a:
+                y_pna = y0 + (half_a - cum) / depth_y
+                break
+            cum += sa
+        z33 = 0.0
+        for y0, y1, depth_y in strips:
+            if y1 <= y_pna:
+                z33 += (y1 - y0) * depth_y * (y_pna - 0.5 * (y0 + y1))
+            elif y0 >= y_pna:
+                z33 += (y1 - y0) * depth_y * (0.5 * (y0 + y1) - y_pna)
+            else:
+                z33 += (y_pna - y0) * depth_y * (0.5 * (y_pna - y0))
+                z33 += (y1 - y_pna) * depth_y * (0.5 * (y1 - y_pna))
+        self.Z33 = z33
+
+        self.r22 = math.sqrt(self.I22 / self.A)
+        self.r33 = math.sqrt(self.I33 / self.A)
+
+    def get_shape_coords(self):
+        return [tuple(p) for p in self._outline]
 
 class GeneralSection(Section):
     def __init__(self, name, material, props_dict, color=None):

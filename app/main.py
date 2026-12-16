@@ -1089,6 +1089,10 @@ class MainWindow(QMainWindow):
         spring_action.triggered.connect(self.on_assign_joint_springs)
         joint_menu.addAction(spring_action)
 
+        mass_action = QAction(qta.icon('fa5s.weight-hanging', color='#6c757d', disabled_color='#cccccc'), "Joint Masses...", self)
+        mass_action.triggered.connect(self.on_assign_joint_masses)
+        joint_menu.addAction(mass_action)
+
         self._menu_header(joint_menu, "Loads & Displacements")
 
         load_action = QAction(qta.icon('fa5s.arrow-down', color='#6c757d', disabled_color='#cccccc'), "Point Loads...", self)
@@ -2128,6 +2132,10 @@ class MainWindow(QMainWindow):
                     self.active_canvas = cvs
                     self.apply_force_diagrams_from_dialog(last[cvs])
                     self.active_canvas = prev
+
+        joint_mass_dlg = getattr(self, 'joint_mass_dlg', None)
+        if joint_mass_dlg is not None and joint_mass_dlg.isVisible():
+            joint_mass_dlg._update_unit_labels()
                     
     def set_view_3d(self):
         self._reset_plane_buttons()
@@ -2347,8 +2355,9 @@ class MainWindow(QMainWindow):
                 except Exception as e:
                     print(f"> GUI Error: {e}")
 
-                if not hasattr(self.model, 'mass_sources'):
+                if not hasattr(self.model, 'mass_sources') or not isinstance(self.model.mass_sources, dict):
                     self.model.mass_sources = {}
+                if not self.model.mass_sources:
                     from core.model import MassSource
                     def_ms = MassSource("MSSSRC1")
                     self.model.mass_sources["MSSSRC1"] = def_ms
@@ -4100,6 +4109,17 @@ class MainWindow(QMainWindow):
             self.joint_spring_dlg.show()
         else: 
             self.joint_spring_dlg.raise_()
+
+    def on_assign_joint_masses(self):
+        """Opens the Joint Mass Assignment Dialog"""
+        if not hasattr(self, 'joint_mass_dlg') or not self.joint_mass_dlg.isVisible():
+            from app.dialogs.assign_mass_dialog import AssignJointMassDialog
+            self.joint_mass_dlg = AssignJointMassDialog(self)
+            self.joint_mass_dlg.show()
+        else:
+            self.joint_mass_dlg._update_unit_labels()
+            self.joint_mass_dlg.raise_()
+            self.joint_mass_dlg.activateWindow()
 
     def on_assign_constraints(self):
         if not hasattr(self, 'constraint_dlg') or not self.constraint_dlg.isVisible():

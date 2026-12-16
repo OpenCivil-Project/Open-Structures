@@ -32,19 +32,15 @@ from PyQt6.QtGui import QColor
 
 import pyqtgraph as pg
 
-from core.units import unit_registry, UnitConverter
+from core.units import unit_registry, UnitConverter, UNIT_SYSTEMS
 from app.ui.theme import (apply_dialog_style, COLORS, style_pyqtgraph, curve_colors, plot_color,
                           on_theme_changed, off_theme_changed)
 from core.solver.LTHA.plot_function_sources import (
     LTHACaseData, PLOT_FUNCTION_TYPES, DOF_LABELS,
     JointResponseSource, ReactionSource, BaseReactionSource, GroundMotionSource,
-    ElementForceSource, VirtualMeasurementSource, OpenSeesTHCaseData, OpenSeesJointSource, plot_case_data, TransientSource
+    ElementForceSource, VirtualMeasurementSource, OpenSeesTHCaseData, OpenSeesJointSource,
+    StoryShearSource, StoryDriftSource, plot_case_data, TransientSource,
 )
-
-UNIT_SYSTEMS = [
-    "kN, m, C", "N, m, C", "N, mm, C", "kN, mm, C",
-    "Tonf, m, C", "kgf, m, C", "kip, ft, F",
-]
 
 pg.setConfigOption('background', 'w')
 pg.setConfigOption('foreground', 'k')
@@ -131,6 +127,8 @@ class AddPlotFunctionDialog(QDialog):
                 self.type_combo.addItem("Monitored shear and displacement")
             if info.get("opensees_hinge_history"):
                 self.type_combo.addItems(["Hinge moment and curvature","Fiber stress and strain"])
+            if info.get("stories"):
+                self.type_combo.addItems(["Story Shear", "Story Drift"])
         self.type_combo.currentTextChanged.connect(self._rebuild_fields)
         layout.addWidget(self.type_combo)
 
@@ -291,6 +289,23 @@ class AddPlotFunctionDialog(QDialog):
             vec_widget.setLayout(vec_row)
             self.fields_layout.addRow("Vector Type", vec_widget)
 
+        elif type_name in ("Story Shear", "Story Drift"):
+            self.story_combo = QComboBox()
+            stories = (self.case_data.results.get("info", {}).get("stories") or []) if self.case_data else []
+            for st in stories:
+                self.story_combo.addItem(
+                    f"{st['label']} (z={st['z_bot']:.2f}..{st['z_top']:.2f} m)",
+                    st["story"],
+                )
+            self.fields_layout.addRow("Story", self.story_combo)
+            self.direction_combo = QComboBox()
+            self.direction_combo.addItems(["X", "Y"])
+            self.fields_layout.addRow("Direction", self.direction_combo)
+            if type_name == "Story Drift":
+                self.drift_ratio_check = QCheckBox("As drift ratio (\u0394/H)")
+                self.drift_ratio_check.setChecked(True)
+                self.fields_layout.addRow("", self.drift_ratio_check)
+
     def _on_vector_type_changed(self, button):
         if isinstance(self.case_data, OpenSeesTHCaseData):
             self.absolute_check.setEnabled(True)
@@ -398,6 +413,27 @@ class AddPlotFunctionDialog(QDialog):
                     factors=vm["factors"],
                     vector_type=vector_type,
                     name=name,
+                ))
+
+            elif type_name == "Story Shear":
+                story_num = self.story_combo.currentData()
+                if story_num is None:
+                    raise ValueError("No building stories were detected in this case.")
+                sources.append(StoryShearSource(
+                    story=story_num,
+                    direction=self.direction_combo.currentText(),
+                    name=base_name,
+                ))
+
+            elif type_name == "Story Drift":
+                story_num = self.story_combo.currentData()
+                if story_num is None:
+                    raise ValueError("No building stories were detected in this case.")
+                sources.append(StoryDriftSource(
+                    story=story_num,
+                    direction=self.direction_combo.currentText(),
+                    ratio=self.drift_ratio_check.isChecked(),
+                    name=base_name,
                 ))
 
             else:
@@ -591,6 +627,8 @@ class PlotFunctionDisplayDialog(QDialog):
         "GroundMotionSource": ("direction",),
         "ElementForceSource": ("element_id", "station", "component"),               
         "VirtualMeasurementSource": ("measurement_id", "vector_type"),
+        "StoryShearSource": ("story", "direction"),
+        "StoryDriftSource": ("story", "direction", "ratio"),
     }
 
     def _serialize_functions(self):
@@ -605,6 +643,8 @@ class PlotFunctionDisplayDialog(QDialog):
             "GroundMotionSource": GroundMotionSource,
             "ElementForceSource": ElementForceSource,
             "VirtualMeasurementSource": VirtualMeasurementSource,
+            "StoryShearSource": StoryShearSource,
+            "StoryDriftSource": StoryDriftSource,
         }
         out = []
         for i in range(self.func_list.count()):
@@ -677,6 +717,15 @@ class PlotFunctionDisplayDialog(QDialog):
                     source = VirtualMeasurementSource(
                         measurement_id=d["measurement_id"], factors=vm["factors"],
                         vector_type=d["vector_type"], name=d.get("name"),
+                    )
+                elif kind == "StoryShearSource":
+                    source = StoryShearSource(
+                        story=d["story"], direction=d["direction"], name=d.get("name"),
+                    )
+                elif kind == "StoryDriftSource":
+                    source = StoryDriftSource(
+                        story=d["story"], direction=d["direction"],
+                        ratio=d.get("ratio", True), name=d.get("name"),
                     )
                 else:
                     continue
@@ -1228,6 +1277,14 @@ class PlotFunctionDisplayDialog(QDialog):
                 return u.to_display_force(values), u.force_unit_name
             else:
                 return values * u.force_scale * u.length_scale, f"{u.force_unit_name}\u00b7{u.length_unit_name}"
+
+        if isinstance(source, StoryShearSource):
+            return u.to_display_force(values), u.force_unit_name
+
+        if isinstance(source, StoryDriftSource):
+            if source.ratio:
+                return values * 100.0, "%"
+            return u.to_display_length(values), u.length_unit_name
 
         return values, ""
 

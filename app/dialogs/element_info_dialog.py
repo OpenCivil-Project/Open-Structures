@@ -337,6 +337,27 @@ class ObjectInfoDialog(QDialog):
             else:
                 self.add_row(table, "Joint Spring", "None")
 
+            self.add_row(table, "Inertial Mass", "", sub_header=True)
+            mass = getattr(self.obj, 'mass', None)
+            if mass is not None and any(float(v) > 0.0 for v in mass):
+                u_mass = unit_registry.mass_unit
+                u_rot = unit_registry.rot_inertia_unit
+                mx, my, mz = (unit_registry.to_display_mass(float(mass[i])) for i in range(3))
+                rx, ry, rz = (unit_registry.to_display_rot_inertia(float(mass[i])) for i in range(3, 6))
+                trans_text = f"({mx:.4g}, {my:.4g}, {mz:.4g}) {u_mass}"
+                if u_mass != "kg":
+                    trans_text += f"  [{float(mass[0]):.4g}, {float(mass[1]):.4g}, {float(mass[2]):.4g} kg]"
+                self.add_row(table, "Translational Mass (Mx, My, Mz)", trans_text)
+                if any(float(mass[i]) > 0.0 for i in range(3, 6)):
+                    rot_text = f"({rx:.4g}, {ry:.4g}, {rz:.4g}) {u_rot}"
+                    if u_rot != "kg\u00b7m\u00b2":
+                        rot_text += f"  [{float(mass[3]):.4g}, {float(mass[4]):.4g}, {float(mass[5]):.4g} kg\u00b7m\u00b2]"
+                    self.add_row(table, "Rotational Inertia (Rx, Ry, Rz)", rot_text)
+                else:
+                    self.add_row(table, "Rotational Inertia (Rx, Ry, Rz)", "None")
+            else:
+                self.add_row(table, "Joint Mass", "None")
+
         elif isinstance(self.obj, FrameElement):
             sec = self.obj.section
             self.add_row(table, "Section Property", sec.name, bold=True)

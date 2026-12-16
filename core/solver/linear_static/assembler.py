@@ -612,6 +612,10 @@ class GlobalAssembler:
         """
         n = self.dm.total_dofs
         node_by_id = {nd['id']: nd for nd in self.dm.nodes}
+        raw_dofs = ((getattr(self.dm, "raw", None) or {}).get("info") or {}).get("active_dofs")
+        active_dofs = ([bool(v) for v in raw_dofs]
+                       if isinstance(raw_dofs, (list, tuple)) and len(raw_dofs) == 6
+                       else [True] * 6)
 
         eliminated = {}                                                     
 
@@ -634,28 +638,50 @@ class GlobalAssembler:
             coord_m = master['coords']
             m_p1, m_p2, m_rot = mi + p1, mi + p2, mi + rot
 
-            for slave_id in node_ids:
-                if slave_id == master_id:
-                    continue
-                slave = node_by_id[slave_id]
-                si = slave['idx'] * 6
-                d_p1 = slave['coords'][p1] - coord_m[p1]
-                d_p2 = slave['coords'][p2] - coord_m[p2]
+            if active_dofs[p1] and active_dofs[p2] and active_dofs[rot]:
+                for slave_id in node_ids:
+                    if slave_id == master_id:
+                        continue
+                    slave = node_by_id[slave_id]
+                    si = slave['idx'] * 6
+                    d_p1 = slave['coords'][p1] - coord_m[p1]
+                    d_p2 = slave['coords'][p2] - coord_m[p2]
 
-                s_p1, s_p2, s_rot = si + p1, si + p2, si + rot
+                    s_p1, s_p2, s_rot = si + p1, si + p2, si + rot
 
-                if s_p1 in eliminated or s_p2 in eliminated or s_rot in eliminated:
-                    raise SolverException(
-                        "E205",
-                        f"Node {slave_id} appears in more than one diaphragm group."
-                    )
+                    if s_p1 in eliminated or s_p2 in eliminated or s_rot in eliminated:
+                        raise SolverException(
+                            "E205",
+                            f"Node {slave_id} appears in more than one diaphragm group."
+                        )
 
-                eliminated[s_p1] = {m_p1: 1.0, m_rot: -d_p2}
-                eliminated[s_p2] = {m_p2: 1.0, m_rot:  d_p1}
-                eliminated[s_rot] = {m_rot: 1.0}
+                    eliminated[s_p1] = {m_p1: 1.0, m_rot: -d_p2}
+                    eliminated[s_p2] = {m_p2: 1.0, m_rot:  d_p1}
+                    eliminated[s_rot] = {m_rot: 1.0}
 
-            print(f"      Diaphragm '{dia_name}' (axis={axis}): {len(node_ids)} nodes, "
-                  f"master=Node {master_id} (exact elimination)")
+                print(f"      Diaphragm '{dia_name}' (axis={axis}): {len(node_ids)} nodes, "
+                      f"master=Node {master_id} (exact elimination)")
+            elif not active_dofs[rot] and any(active_dofs[d] for d in (p1, p2)):
+                active_trans = tuple(d for d in (p1, p2) if active_dofs[d])
+                for slave_id in node_ids:
+                    if slave_id == master_id:
+                        continue
+                    si = node_by_id[slave_id]['idx'] * 6
+                    if any((si + d) in eliminated for d in active_trans):
+                        raise SolverException(
+                            "E205",
+                            f"Node {slave_id} appears in more than one diaphragm group."
+                        )
+                    for d in active_trans:
+                        eliminated[si + d] = {mi + d: 1.0}
+
+                print(f"      Diaphragm '{dia_name}' (axis={axis}, planar): {len(node_ids)} nodes, "
+                      f"master=Node {master_id} (DOFs {active_trans})")
+            else:
+                raise SolverException(
+                    "E205",
+                    f"Diaphragm '{dia_name}' (axis={axis}) is incompatible with active DOFs."
+                )
 
         kept_dofs = [i for i in range(n) if i not in eliminated]
         col_of = {dof: c for c, dof in enumerate(kept_dofs)}

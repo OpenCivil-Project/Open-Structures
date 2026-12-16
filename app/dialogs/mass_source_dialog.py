@@ -33,9 +33,13 @@ class MassSourceDataDialog(QDialog):
         grp_src = QGroupBox("Mass Source")
         v_src = QVBoxLayout(grp_src)
         
-        self.chk_self_mass = QCheckBox("Element Self Mass and Additional Mass")
+        self.chk_self_mass = QCheckBox("Element Self Mass")
         self.chk_self_mass.setChecked(self.mass_source.include_self_mass)
         v_src.addWidget(self.chk_self_mass)
+
+        self.chk_nodal_mass = QCheckBox("Additional Nodal Mass")
+        self.chk_nodal_mass.setChecked(getattr(self.mass_source, "include_nodal_mass", True))
+        v_src.addWidget(self.chk_nodal_mass)
         
         self.chk_patterns = QCheckBox("Specified Load Patterns")
         self.chk_patterns.setChecked(self.mass_source.include_patterns)
@@ -190,6 +194,7 @@ class MassSourceDataDialog(QDialog):
              
         self.mass_source.name = new_name
         self.mass_source.include_self_mass = self.chk_self_mass.isChecked()
+        self.mass_source.include_nodal_mass = self.chk_nodal_mass.isChecked()
         self.mass_source.include_patterns = self.chk_patterns.isChecked()
         
         self.mass_source.load_patterns = []
@@ -212,15 +217,14 @@ class MassSourceManagerDialog(QDialog):
         apply_dialog_style(self)
         self.model = model
         
-        if not hasattr(self.model, 'mass_sources'):
+        if not hasattr(self.model, 'mass_sources') or not isinstance(self.model.mass_sources, dict):
             self.model.mass_sources = {}
-                                     
-            if "MSSSRC1" not in self.model.mass_sources:
-                 def_ms = MassSource("MSSSRC1")
-                 self.model.mass_sources["MSSSRC1"] = def_ms
+        if not self.model.mass_sources:
+            def_ms = MassSource("MSSSRC1")
+            self.model.mass_sources["MSSSRC1"] = def_ms
 
-        if not hasattr(self.model, 'active_mass_source'):
-            self.model.active_mass_source = "MSSSRC1"
+        if not getattr(self.model, 'active_mass_source', None) or self.model.active_mass_source not in self.model.mass_sources:
+            self.model.active_mass_source = next(iter(self.model.mass_sources))
 
         self.setWindowTitle("Mass Source")
         self.resize(500, 400)

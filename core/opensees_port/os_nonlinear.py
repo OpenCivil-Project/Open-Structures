@@ -74,7 +74,8 @@ from core.reinforcement_geometry import (RJ_LAYOUT, RJ_NOTE, OPEN_TIE_LAYOUT, OP
 from core.opensees_port import os_materials as osm
 from core.opensees_port import os_confinement as osc
 from core.opensees_port.os_fiber_mesh import resolve_mesh_policy
-from core.properties import NonlinearMaterialData, ManderConfinementData, ReinforcementData
+from core.properties import (NonlinearMaterialData, ManderConfinementData,
+                             ReinforcementData, tee_geometry_from_dict)
 
 class ConversionError(Exception):
     """A section/material cannot be converted; caller keeps it elastic."""
@@ -399,6 +400,10 @@ class SectionPlan:
         self.intermediate_rebar = None
         self.intermediate_bars = set()
         self.intermediate_slip = None
+        self.slab_rebar = None
+        self.slab_bars = set()
+        self.slab_slip = None
+        self.bar_meta = []
         self.G = self.J = self.As2 = self.As3 = 0.0
         self.notes = []
         self.slip = None                                                         
@@ -524,10 +529,15 @@ class NonlinearSectionBuilder:
         if r is None:
             raise ConversionError("no reinforcement data")
         stype = sec.get("type")
-        if stype not in ("rectangular", "circular", "octagonal"):
+        if stype not in ("rectangular", "circular", "octagonal", "tee"):
             raise ConversionError(f"section type '{stype}' with reinforcement is not supported yet")
         if stype in ("circular", "octagonal") and r.design_type != "column":
             raise ConversionError("circular section with 'beam' design type is not supported")
+        if stype == "tee" and r.design_type != "beam":
+            raise ConversionError("T/L flanged section with 'column' design type is not supported")
+        has_slab_bars = (r.slab_top_bar_count > 0 or r.slab_bottom_bar_count > 0)
+        if has_slab_bars and stype != "tee":
+            raise ConversionError("slab flange reinforcement applies only to T/L flanged sections")
         if uses_longitudinal_bar_gaps(r) and (stype != "rectangular" or r.design_type != "column"):
             raise ConfinementError("Custom longitudinal bar gaps apply only to reinforced rectangular columns")
         mixed = bool(r.intermediate_bar_size or r.intermediate_bar_material)
@@ -571,7 +581,10 @@ class NonlinearSectionBuilder:
             r.num_bars_circ = int(count)
 
         plan = SectionPlan(sec_name)
-        plan.shape = "rect" if stype == "rectangular" else "oct" if stype == "octagonal" else "circ"
+        plan.shape = ("rect" if stype == "rectangular"
+                      else "tee" if stype == "tee"
+                      else "oct" if stype == "octagonal"
+                      else "circ")
         plan.design = r.design_type
 
         conc_mat = self._material(sec["mat_name"], "concrete")
@@ -588,11 +601,17 @@ class NonlinearSectionBuilder:
         plan.As3 = props.get("As3", props["A"])
 
         rp = rebar_params(long_mat, long_nl)
+        ref_bar_size = (
+            r.long_bar_size
+            if r.design_type == "column"
+            else (r.long_bar_size or r.bottom_bar_size or r.top_bar_size
+                  or r.slab_top_bar_size or r.slab_bottom_bar_size)
+        )
         if rp.get("fu_missing"):
             plan.slip = None
             plan.notes.append(MISSING_FU_CONVENTION)
-        else:
-            plan.slip = {"db": self._bar(r.long_bar_size)[1], "fy": float(long_mat["fy"]),
+        elif ref_bar_size:
+            plan.slip = {"db": self._bar(ref_bar_size)[1], "fy": float(long_mat["fy"]),
                          "fu": float(long_mat["fu"])}
         wrap, hnote = _hyst_plan("rebar", long_nl.hysteresis_type)
         if hnote and not rp.get("fu_missing") and getattr(long_nl, "os_steel_model", "ReinforcingSteel") == "ReinforcingSteel":
@@ -612,6 +631,17 @@ class NonlinearSectionBuilder:
                 plan.intermediate_slip = dict(db=mid_d, fy=float(mid_mat["fy"]), fu=float(mid_mat["fu"]))
             if mid["note"]:
                 self._warn(mid["note"])
+        if has_slab_bars and r.slab_bar_material and r.slab_bar_material != r.long_bar_material:
+            slab_mat = self._material(r.slab_bar_material, "slab rebar")
+            slab_nl = self._nl(slab_mat)
+            sp = rebar_params(slab_mat, slab_nl)
+            swrap, shnote = _hyst_plan("rebar", slab_nl.hysteresis_type)
+            if shnote and not sp.get("fu_missing") and getattr(slab_nl, "os_steel_model", "ReinforcingSteel") == "ReinforcingSteel":
+                self._warn(f"rebar '{slab_mat['name']}': {shnote}")
+            if sp["note"]:
+                self._warn(sp["note"])
+            plan.slab_rebar = {"key": ("rebar", slab_mat["name"]), "kind": "ReinforcingSteel",
+                               "params": sp, "wrap": swrap}
 
         cover_key = ("conc-unconf", conc_mat["name"])
         cover_params = concrete04_params(conc_mat, conc_nl, None, self.area)
@@ -654,7 +684,10 @@ class NonlinearSectionBuilder:
             self._layout_column(plan, sec, r)
         else:
             plan.concrete["core"] = None
-            self._layout_beam(plan, sec, r)
+            if plan.shape == "tee":
+                self._layout_tee_beam(plan, sec, r)
+            else:
+                self._layout_beam(plan, sec, r)
         return plan
 
     def _layout_column(self, plan, sec, r):
@@ -724,17 +757,123 @@ class NonlinearSectionBuilder:
     def _layout_beam(self, plan, sec, r):
         b, h = sec["b"], sec["h"]
         plan.patches.append({"kind": "rect", "role": "cover", "geom": (-b / 2, -h / 2, b / 2, h / 2)})
-        y_edge = b / 2 - r.cover_side                                                             
-        for count, size, z in ((r.top_bar_count, r.top_bar_size, h / 2 - r.cover_top),
-                               (r.bottom_bar_count, r.bottom_bar_size, -(h / 2 - r.cover_bottom))):
+        y_edge = b / 2 - r.cover_side
+        for count, size, z, role in ((r.top_bar_count, r.top_bar_size, h / 2 - r.cover_top, "beam_top"),
+                                     (r.bottom_bar_count, r.bottom_bar_size, -(h / 2 - r.cover_bottom), "beam_bottom")):
             if count <= 0:
                 continue
             a_bar, _ = self._bar(size)
             ys = [0.0] if count == 1 else _linspace(-y_edge, y_edge, count)
-            plan.bars += [(y, z, a_bar) for y in ys]
+            for y in ys:
+                plan.bars.append((y, z, a_bar))
+                plan.bar_meta.append({"size": size, "role": role, "material": r.long_bar_material})
         if not plan.bars:
             raise ConversionError("beam has no longitudinal bars")
         plan.notes.append("beam: whole section unconfined concrete (no stirrup confinement path yet)")
+
+    def _layout_tee_beam(self, plan, sec, r):
+        try:
+            g = tee_geometry_from_dict(sec)
+        except ValueError as exc:
+            raise ConversionError(str(exc)) from exc
+
+        h = g["h"]
+        tf = g["t_flange"]
+        bw = g["b_web"]
+        bl = g["b_left"]
+        br = g["b_right"]
+        yc = g["y_c"]
+        zc = g["z_c"]
+
+        # Non-overlapping rectangular concrete patches centered at the gross centroid (yc, zc)
+        plan.patches.append({
+            "kind": "rect",
+            "role": "cover",
+            "geom": (-0.5 * bw - yc, -zc, 0.5 * bw - yc, h - zc),
+        })
+        if bl > 0.0:
+            plan.patches.append({
+                "kind": "rect",
+                "role": "cover",
+                "geom": (-0.5 * bw - bl - yc, h - tf - zc, -0.5 * bw - yc, h - zc),
+            })
+        if br > 0.0:
+            plan.patches.append({
+                "kind": "rect",
+                "role": "cover",
+                "geom": (0.5 * bw - yc, h - tf - zc, 0.5 * bw + br - yc, h - zc),
+            })
+
+        y_web_lo = -0.5 * bw + r.cover_side - yc
+        y_web_hi = 0.5 * bw - r.cover_side - yc
+        if (r.top_bar_count > 1 or r.bottom_bar_count > 1) and y_web_hi < y_web_lo:
+            raise ConversionError("cover_side leaves no room for beam web bars")
+
+        for count, size, z_ref, role in (
+            (r.top_bar_count, r.top_bar_size, h - r.cover_top, "beam_top"),
+            (r.bottom_bar_count, r.bottom_bar_size, r.cover_bottom, "beam_bottom"),
+        ):
+            if count <= 0:
+                continue
+            if not (0.0 < z_ref < h):
+                raise ConversionError(f"beam cover places {role} bars outside section depth")
+            a_bar, _ = self._bar(size)
+            ys = [-yc] if count == 1 else _linspace(y_web_lo, y_web_hi, count)
+            for y in ys:
+                plan.bars.append((y, z_ref - zc, a_bar))
+                plan.bar_meta.append({"size": size, "role": role, "material": r.long_bar_material})
+
+        c_slab_top = r.cover_top if r.slab_cover_top is None else r.slab_cover_top
+        c_slab_bot = min(r.cover_top, 0.5 * tf) if r.slab_cover_bottom is None else r.slab_cover_bottom
+
+        wings = []
+        if bl > 0.0:
+            wings.append(("L", -0.5 * bw - bl, -0.5 * bw, bl))
+        if br > 0.0:
+            wings.append(("R", 0.5 * bw, 0.5 * bw + br, br))
+
+        def _wing_ys(count):
+            if not wings:
+                raise ConversionError("slab flange bars require positive flange overhang (b_flange > b_web)")
+            intervals = []
+            for _side, w_lo, w_hi, w_len in wings:
+                margin = min(r.cover_side, 0.25 * w_len)
+                intervals.append((w_lo + margin, w_hi - margin, w_len))
+            if len(intervals) == 1:
+                lo, hi, _ = intervals[0]
+                ys_ref = [0.5 * (lo + hi)] if count == 1 else _linspace(lo, hi, count)
+            else:
+                (lo_l, hi_l, len_l), (lo_r, hi_r, len_r) = intervals
+                if count == 1:
+                    lo, hi = (lo_r, hi_r) if len_r >= len_l else (lo_l, hi_l)
+                    ys_ref = [0.5 * (lo + hi)]
+                else:
+                    n_l = round(count * len_l / (len_l + len_r))
+                    n_l = max(1, min(count - 1, n_l))
+                    n_r = count - n_l
+                    ys_l = [0.5 * (lo_l + hi_l)] if n_l == 1 else _linspace(lo_l, hi_l, n_l)
+                    ys_r = [0.5 * (lo_r + hi_r)] if n_r == 1 else _linspace(lo_r, hi_r, n_r)
+                    ys_ref = ys_l + ys_r
+            return [y_ref - yc for y_ref in ys_ref]
+
+        slab_mat_name = r.slab_bar_material or r.long_bar_material
+        for count, size, z_ref, role in (
+            (r.slab_top_bar_count, r.slab_top_bar_size, h - c_slab_top, "slab_top"),
+            (r.slab_bottom_bar_count, r.slab_bottom_bar_size, h - tf + c_slab_bot, "slab_bottom"),
+        ):
+            if count <= 0:
+                continue
+            if not (h - tf < z_ref < h):
+                raise ConversionError(f"slab cover places {role} bars outside flange thickness")
+            a_bar, _ = self._bar(size)
+            for y in _wing_ys(count):
+                plan.slab_bars.add(len(plan.bars))
+                plan.bars.append((y, z_ref - zc, a_bar))
+                plan.bar_meta.append({"size": size, "role": role, "material": slab_mat_name})
+
+        if not plan.bars:
+            raise ConversionError("beam has no longitudinal bars")
+        plan.notes.append("T/L beam: unconfined web and flange concrete patches (centroid-centered)")
 
     def describe(self, plan, local_axes=None):
         if plan is None:
@@ -757,6 +896,12 @@ class NonlinearSectionBuilder:
             lines.append(f"  rebar {rp.get('os_model','ReinforcingSteel')} fy={rp['fy']/1e6:.0f} fu={rp['fu']/1e6:.0f} MPa "
                      f"Esh={rp['Esh']/1e9:.2f} GPa esh={rp['esh']:.4f} eu={rp['eu']:.4f}  "
                      f"(hardening fit err {rp['fit_err_rel']*100:.1f}% of fu-fy, {rp['model']})")
+        if plan.slab_rebar:
+            sp = plan.slab_rebar["params"]
+            lines.append(
+                f"  slab rebar {sp.get('os_model', 'ReinforcingSteel')} "
+                f"fy={sp['fy']/1e6:.0f} fu={sp['fu']/1e6:.0f} MPa"
+            )
         lines += [f"  note: {n}" for n in plan.notes]
         if self.fiber_mesh_mode == "uniaxial":
             mesh = self.mesh_summary(plan, local_axes)
@@ -813,11 +958,11 @@ class NonlinearSectionBuilder:
         policy = {"mode": "grid", "plane": None, "bending_depth": None,
                   "transverse_axis": None, "transverse_count": None,
                   "reason": "Existing 2D grid discretization."}
-        if self.fiber_mesh_mode == "uniaxial" and plan.shape == "rect":
+        if self.fiber_mesh_mode == "uniaxial" and plan.shape in ("rect", "tee"):
             policy = resolve_mesh_policy((self.d.get("info") or {}).get("active_dofs"),
                                          local_axes, self.strip_bending_depth)
         elif self.fiber_mesh_mode == "uniaxial":
-            policy["reason"] = "Uniaxial strips apply to rectangular sections only; existing mesh retained."
+            policy["reason"] = "Uniaxial strips apply to rectangular and T/L flanged sections only; existing mesh retained."
         size = max(self._extent(plan)) / self.fiber_size_ratio
         patches, count, default_count = [], 0, 0
         for patch in plan.patches:
@@ -871,14 +1016,14 @@ class NonlinearSectionBuilder:
                 "fiber_count": count + caps + len(plan.bars)}
 
     def _mesh_key(self, sec_name, mesh):
-        if self.fiber_mesh_mode != "uniaxial" or self.sections[sec_name].get("type") != "rectangular":
+        if self.fiber_mesh_mode != "uniaxial" or self.sections[sec_name].get("type") not in ("rectangular", "tee"):
             return sec_name
         policy = mesh["policy"]
         return (sec_name, policy["mode"], policy["plane"], policy["bending_depth"],
                 policy["transverse_count"], tuple((p["ny"], p["nz"]) for p in mesh["patches"]))
 
     def _mesh_warning(self, sec_name, mesh):
-        if self.fiber_mesh_mode == "uniaxial" and self.sections[sec_name].get("type") == "rectangular":
+        if self.fiber_mesh_mode == "uniaxial" and self.sections[sec_name].get("type") in ("rectangular", "tee"):
             policy = mesh["policy"]
             if policy["transverse_count"] != 1:
                 self._warn(f"section '{sec_name}': {policy['reason']}")
@@ -924,7 +1069,7 @@ class NonlinearSectionBuilder:
         mesh = self.mesh_summary(plan, local_axes)
         source = self.sections[sec_name]
         fibers = []
-        if plan.shape == "rect":
+        if plan.shape in ("rect", "tee"):
             fibers = self.fiber_cells_for_built({"mesh": mesh})
         else:
             for patch in mesh["patches"]:
@@ -956,24 +1101,39 @@ class NonlinearSectionBuilder:
                          material_name=f"{source['mat_name']} ({role})")
         reinforcement = source.get("reinforcement") or {}
         rebars = []
+        bar_meta = getattr(plan, "bar_meta", ())
         for i, (y, z, area) in enumerate(plan.bars):
-            field = ("top_bar_size" if i < reinforcement.get("top_bar_count", 0) else "bottom_bar_size") if plan.design == "beam" else "long_bar_size"
             intermediate = i in plan.intermediate_bars
-            if intermediate and reinforcement.get("intermediate_bar_size"):
-                field = "intermediate_bar_size"
-            bar = reinforcement.get(field)
+            slab_bar = i in getattr(plan, "slab_bars", ())
+            if i < len(bar_meta):
+                bar = bar_meta[i].get("size")
+            else:
+                field = ("top_bar_size" if i < reinforcement.get("top_bar_count", 0) else "bottom_bar_size") if plan.design == "beam" else "long_bar_size"
+                if intermediate and reinforcement.get("intermediate_bar_size"):
+                    field = "intermediate_bar_size"
+                bar = reinforcement.get(field)
             dia = (self.dia[bar] if bar in self.dia and bar in self.area
                    and math.isclose(area, self.area[bar], rel_tol=1e-12)
                    else math.sqrt(4 * area / math.pi))
             rebars.append([y, z, dia])
             y_os, z_os = self._to_os(y, z)
+            if slab_bar and getattr(plan, "slab_rebar", None):
+                mtag = "rebar-slab"
+                mname = reinforcement.get("slab_bar_material") or reinforcement.get("long_bar_material", "Rebar")
+            elif intermediate:
+                mtag = "rebar-intermediate"
+                mname = reinforcement.get("intermediate_bar_material") or reinforcement.get("long_bar_material", "Rebar")
+            else:
+                mtag = "rebar"
+                mname = reinforcement.get("long_bar_material", "Rebar")
             fibers.append({"y": y_os, "z": z_os, "area": area, "kind": "Rebar",
-                           "role": "rebar", "material_tag": "rebar-intermediate" if intermediate else "rebar",
-                           "material_name": (reinforcement.get("intermediate_bar_material") if intermediate else None)
-                                            or reinforcement.get("long_bar_material", "Rebar")})
+                           "role": "rebar", "material_tag": mtag,
+                           "material_name": mname})
         if plan.shape == "rect":
             b, h = source["b"], source["h"]
             outline = [[-b/2, -h/2], [b/2, -h/2], [b/2, h/2], [-b/2, h/2]]
+        elif plan.shape == "tee":
+            outline = tee_geometry_from_dict(source)["outline"]
         elif plan.shape == "oct":
             from core.octagonal_geometry import octagon_vertices
             outline = [list(point) for point in octagon_vertices(source["d"])]
@@ -1009,6 +1169,7 @@ class NonlinearSectionBuilder:
         mat_tag = {role: self._emit_material(spec) for role, spec in plan.concrete.items() if spec}
         steel_tag = self._emit_material(plan.rebar)
         intermediate_tag = self._emit_material(plan.intermediate_rebar) if plan.intermediate_bars else steel_tag
+        slab_tag = self._emit_material(plan.slab_rebar) if (plan.slab_bars and plan.slab_rebar) else steel_tag
 
         fiber_tag, agg_tag, int_tag = self._new("sec"), self._new("sec"), self._new("int")
         ops.section("Fiber", fiber_tag, "-GJ", plan.G * plan.J)
@@ -1019,7 +1180,10 @@ class NonlinearSectionBuilder:
             ops.fiber(y_os, z_os, cell["area"], mat_tag["cover"])
         for i, (y, z, a) in enumerate(plan.bars):
             y_os, z_os = self._to_os(y, z)
-            ops.fiber(y_os, z_os, a, intermediate_tag if i in plan.intermediate_bars else steel_tag)
+            bar_tag = (slab_tag if i in plan.slab_bars
+                       else intermediate_tag if i in plan.intermediate_bars
+                       else steel_tag)
+            ops.fiber(y_os, z_os, a, bar_tag)
 
         vy, vz = self._new("mat"), self._new("mat")
         ops.uniaxialMaterial("Elastic", vy, plan.G * plan.As3)
@@ -1032,6 +1196,8 @@ class NonlinearSectionBuilder:
                 "int_tag": int_tag, "integration_command": command, "plan": plan}
         if plan.intermediate_bars:
             info["intermediate_steel_tag"] = intermediate_tag
+        if plan.slab_bars and plan.slab_rebar:
+            info["slab_steel_tag"] = slab_tag
         info["mesh"] = mesh
         self._built_variants[key] = info
         self._built.setdefault(sec_name, info)
@@ -1040,9 +1206,18 @@ class NonlinearSectionBuilder:
     @staticmethod
     def _extent(plan):
         xs = []
+        y0s, y1s, z0s, z1s = [], [], [], []
         for p in plan.patches:
             g = p["geom"]
-            xs += [abs(v) * 2 for v in (g if p["kind"] == "rect" else (g[1],))]
+            if p["kind"] == "rect":
+                y0s.append(min(g[0], g[2]))
+                y1s.append(max(g[0], g[2]))
+                z0s.append(min(g[1], g[3]))
+                z1s.append(max(g[1], g[3]))
+            else:
+                xs.append(abs(g[1]) * 2)
+        if y0s:
+            xs += [max(y1s) - min(y0s), max(z1s) - min(z0s)]
         return xs or [1.0]
 
     def _slip_scaled_spec(self, role, spec, lsp):
@@ -1156,12 +1331,18 @@ class NonlinearSectionBuilder:
         plan = self.plan_section(sec_name)
         sec = self.sections[sec_name]; r = ReinforcementData.from_dict(sec.get("reinforcement"))
         conc = self._material(sec["mat_name"], "concrete"); tie = self._material(r.tie_bar_material, "tie rebar")
-        if sec.get("type") != "rectangular":
-            raise ConversionError(f"section '{sec_name}': auto shear derivation implemented for rectangular sections only")
-        b, h = sec["b"], sec["h"]
-        td = self.dia[r.tie_bar_size]; db = self.dia[r.long_bar_size]
-        d = h - rectangular_covers(r)[1] - td - 0.5 * db
-        Ag = b * h; fc = float(conc["fy"]) / 1e6
+        if sec.get("type") not in ("rectangular", "tee"):
+            raise ConversionError(f"section '{sec_name}': auto shear derivation implemented for rectangular and T/L sections only")
+        b = sec["b_web"] if sec.get("type") == "tee" else sec["b"]
+        h = sec["h"]
+        bar_id = (r.long_bar_size if r.design_type == "column"
+                  else (r.long_bar_size or r.bottom_bar_size or r.top_bar_size
+                        or r.slab_top_bar_size or r.slab_bottom_bar_size))
+        td = self.dia[r.tie_bar_size]; db = self.dia[bar_id]
+        cover = r.cover_bottom if r.design_type == "beam" else rectangular_covers(r)[1]
+        d = h - cover - td - 0.5 * db
+        Ag = float(sec.get("properties", {}).get("A", b * h)) if sec.get("type") == "tee" else b * h
+        fc = float(conc["fy"]) / 1e6
         legs = max(int(r.num_ties_3dir), int(r.num_ties_2dir), 2)
         Av = legs * self.area[r.tie_bar_size]; fyt = float(tie["fy"])
                                                            

@@ -7,11 +7,12 @@ from .properties import (
     add_rectangular_section, 
     add_circular_section, 
     add_i_section, 
+    add_tee_section,
     add_general_section,
     add_mass_source,
 )
 
-from .geometry import node, frame, support, release, modify_frame
+from .geometry import node, frame, support, release, modify_frame, nodal_mass
 
 from .loading import pattern, joint_load, dist_load, point_load
 

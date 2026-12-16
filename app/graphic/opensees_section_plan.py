@@ -42,7 +42,7 @@ def section_model_snapshot(model):
     """Capture only display inputs in memory, including current DOFs/case settings."""
     if isinstance(model, dict):
         return copy.deepcopy(model)
-    from core.properties import RectangularSection, CircularSection, OctagonalSection
+    from core.properties import RectangularSection, CircularSection, OctagonalSection, TeeSection
     from core.units import unit_registry
 
     materials = []
@@ -61,7 +61,7 @@ def section_model_snapshot(model):
             sections.append(copy.deepcopy(sec))
             continue
         reinforcement = getattr(sec, "reinforcement", None)
-        if reinforcement is None or not isinstance(sec, (RectangularSection, CircularSection, OctagonalSection)):
+        if reinforcement is None or not isinstance(sec, (RectangularSection, CircularSection, OctagonalSection, TeeSection)):
             continue
         row = {"name": sec.name, "mat_name": sec.material.name,
                "properties": {"A": sec.A, "J": sec.J, "As2": sec.Asy, "As3": sec.Asz,
@@ -69,6 +69,9 @@ def section_model_snapshot(model):
                "reinforcement": reinforcement.to_dict()}
         if isinstance(sec, RectangularSection):
             row.update(type="rectangular", b=sec.b, h=sec.h)
+        elif isinstance(sec, TeeSection):
+            row.update(type="tee", h=sec.h, b_flange=sec.b_flange, t_flange=sec.t_flange,
+                       b_web=sec.b_web, flange_offset=sec.flange_offset)
         else:
             row.update(type="circular" if isinstance(sec, CircularSection) else "octagonal", d=sec.d)
         sections.append(row)
@@ -163,6 +166,9 @@ def _outline(section):
     if kind == "rectangular":
         b, h = section["b"], section["h"]
         return [[-b/2, -h/2], [b/2, -h/2], [b/2, h/2], [-b/2, h/2]]
+    if kind == "tee":
+        from core.properties import tee_geometry_from_dict
+        return tee_geometry_from_dict(section)["outline"]
     if kind == "octagonal":
         from core.octagonal_geometry import octagon_vertices
         return [list(point) for point in octagon_vertices(section["d"])]

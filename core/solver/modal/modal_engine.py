@@ -268,7 +268,23 @@ def run_modal_analysis(input_json_path, output_json_path, target_case_name="MODA
                 from OS_OP import opensees_modal_backend
             from scipy.sparse import diags
             req_modes = modal_case_def.get("num_modes", 12) if modal_case_def else 12
-            n_elim = sum(3 * (len(v) - 1) for v in getattr(dm, 'diaphragm_groups', {}).values() if len(v) >= 2)
+            if getattr(assembler, "kept_dofs", None) is not None:
+                n_elim = dm.total_dofs - len(assembler.kept_dofs)
+            else:
+                _ax_dofs = {"Z": (0, 1, 5), "X": (1, 2, 3), "Y": (2, 0, 4)}
+                n_elim = 0
+                for dia_name, v in getattr(dm, "diaphragm_groups", {}).items():
+                    if len(v) < 2:
+                        continue
+                    axis = getattr(dm, "diaphragm_axis", {}).get(dia_name, "Z")
+                    p1, p2, rot = _ax_dofs.get(axis, (0, 1, 5))
+                    if active_dofs[p1] and active_dofs[p2] and active_dofs[rot]:
+                        k_slave = 3
+                    elif not active_dofs[rot]:
+                        k_slave = sum(1 for d in (p1, p2) if active_dofs[d])
+                    else:
+                        k_slave = 3
+                    n_elim += k_slave * (len(v) - 1)
             n_free_dofs_sys = int(is_free.sum()) - n_elim
             safe_num_modes = min(req_modes, max(1, n_free_dofs_sys - 2))
             if safe_num_modes <= 0:

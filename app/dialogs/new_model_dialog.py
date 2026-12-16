@@ -6,14 +6,7 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont, QIcon
 from app.ui.theme import apply_dialog_style
-
-LENGTH_SCALES = {
-    "m":  1.0,
-    "cm": 100.0,
-    "mm": 1_000.0,
-    "ft": 3.28084,
-    "in": 39.3701,
-}
+from core.units import LENGTH_SCALES, UNIT_SYSTEMS
 
 class SmartDoubleInput(QLineEdit):
     """A unit-aware line edit that handles unit suffixes and scientific notation."""
@@ -110,15 +103,7 @@ class NewModelDialog(QDialog):
         name_hint.setWordWrap(True)
         unit_layout.addRow(name_hint)
         self.unit_combo = QComboBox()
-        self.unit_combo.addItems([
-            "kN, m, C", 
-            "N, m, C", 
-            "N, mm, C", 
-            "kN, mm, C",
-            "Tonf, m, C",
-            "kgf, m, C",
-            "kip, ft, F"
-        ])
+        self.unit_combo.addItems(list(UNIT_SYSTEMS))
         unit_layout.addRow("Default Units:", self.unit_combo)
         unit_group.setLayout(unit_layout)
         right_layout.addWidget(unit_group)

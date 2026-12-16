@@ -1,11 +1,13 @@
 import json
+import math
 import copy
 from core.compact_json import write_json
 from core.mesh import Node, FrameElement, TendonObject
 from core.properties import (Material, RectangularSection, ISection, GeneralSection,
                              CircularSection, OctagonalSection, PipeSection, TubeSection, TrapezoidalSection,
-                             ArbitrarySection, ShellSection, PlaneSection, AsolidSection, AreaSection, TendonSection,
-                             ReinforcementData, NonlinearMaterialData, MaterialDamping, HingeProperty)
+                             TeeSection, ArbitrarySection, ShellSection, PlaneSection, AsolidSection,
+                             AreaSection, TendonSection, ReinforcementData, NonlinearMaterialData,
+                             MaterialDamping, HingeProperty)
 from core.grid import GridLines
 from core.boundary import apply_restraint, Restraint
 from core.mesh import Slab, AreaElement 
@@ -43,6 +45,7 @@ class MassSource:
         self.name = name
         self.include_self_mass = True                                           
         self.include_patterns = True                              
+        self.include_nodal_mass = True
         self.load_patterns = []                                                         
 
 class LoadPattern:
@@ -281,6 +284,29 @@ class StructuralModel:
                                                       
         self._node_counter = new_id + 1 
         return new_node
+
+    def assign_nodal_mass(self, node_id, mx=0.0, my=0.0, mz=0.0, rx=0.0, ry=0.0, rz=0.0, mode="replace"):
+        """Assign direct nodal mass [Mx, My, Mz, Rx, Ry, Rz] in SI (kg, kg*m^2)."""
+        if node_id not in self.nodes:
+            raise KeyError(f"Node {node_id} does not exist.")
+        node = self.nodes[node_id]
+        if mode == "delete":
+            node.mass = None
+            return None
+        if mode not in ("replace", "add"):
+            raise ValueError(f"Unsupported nodal mass mode {mode!r}; use 'replace', 'add', or 'delete'.")
+        vals = []
+        for label, raw in zip(("mx", "my", "mz", "rx", "ry", "rz"), (mx, my, mz, rx, ry, rz)):
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(raw):
+                raise ValueError(f"Nodal mass {label} must be a finite number.")
+            if raw < 0:
+                raise ValueError(f"Nodal mass {label} must be nonnegative.")
+            vals.append(float(raw))
+        if mode == "add" and getattr(node, "mass", None) is not None:
+            base = list(node.mass)
+            vals = [float(b + v) for b, v in zip(base, vals)]
+        node.mass = vals if any(v > 0.0 for v in vals) else None
+        return node.mass
 
     def add_element(self, node_i, node_j, section, beta=0.0):
         """Creates and adds a frame element with a guaranteed unique ID."""
@@ -610,8 +636,8 @@ class StructuralModel:
                     "stages": copy.deepcopy(lc.stages)}
                    if lc.case_type == "Staged Analysis" else {}),
                 "mass_source": (next(iter(self.mass_sources), "Default")
-                                if lc.case_type == "Time History" and lc.mass_source == "Default"
-                                and "Default" not in self.mass_sources else lc.mass_source),
+                                if lc.case_type == "Time History" and (not lc.mass_source or lc.mass_source == "Default")
+                                and "Default" not in self.mass_sources else (lc.mass_source or "Default")),
                 "geom_nonlin": getattr(lc, 'geom_nonlin', 'None'),
                 "nl_params": {
                     "max_total_steps": getattr(lc, 'max_total_steps', 200),
@@ -721,6 +747,15 @@ class StructuralModel:
                 sec_data.update({"type": "tube", "d": sec.d, "b": sec.b, "tf": sec.tf, "tw": sec.tw})
             elif isinstance(sec, TrapezoidalSection):
                 sec_data.update({"type": "trapezoidal", "d": sec.d, "w_top": sec.w_top, "w_bot": sec.w_bot})
+            elif isinstance(sec, TeeSection):
+                sec_data.update({
+                    "type": "tee",
+                    "h": sec.h,
+                    "b_flange": sec.b_flange,
+                    "t_flange": sec.t_flange,
+                    "b_web": sec.b_web,
+                    "flange_offset": sec.flange_offset,
+                })
             elif isinstance(sec, ArbitrarySection):
                 sec_data.update({
                     "type": "arbitrary",
@@ -786,6 +821,8 @@ class StructuralModel:
                                                       
             if getattr(n, 'spring_matrix', None) is not None:
                 node_dict["spring_matrix"] = n.spring_matrix.tolist()
+            if getattr(n, 'mass', None) is not None and any(v > 0 for v in n.mass):
+                node_dict["mass"] = [float(v) for v in n.mass]
                 
             data["nodes"].append(node_dict)
 
@@ -1007,6 +1044,7 @@ class StructuralModel:
                     "name": ms.name,
                     "include_self_mass": ms.include_self_mass,
                     "include_patterns": ms.include_patterns,
+                    "include_nodal_mass": bool(getattr(ms, "include_nodal_mass", True)),
                     "load_patterns": ms.load_patterns                       
                 }
                 data["mass_sources"].append(ms_data)
@@ -1165,6 +1203,16 @@ class StructuralModel:
                 sec = TubeSection(s_data["name"], mat, s_data["d"], s_data["b"], s_data["tf"], s_data["tw"])
             elif s_data["type"] == "trapezoidal":
                 sec = TrapezoidalSection(s_data["name"], mat, s_data["d"], s_data["w_top"], s_data["w_bot"])
+            elif s_data["type"] == "tee":
+                sec = TeeSection(
+                    s_data["name"],
+                    mat,
+                    s_data["h"],
+                    s_data["b_flange"],
+                    s_data["t_flange"],
+                    s_data["b_web"],
+                    flange_offset=s_data.get("flange_offset", 0.0),
+                )
             elif s_data["type"] == "arbitrary":
                 p = s_data["properties"]
                 props_dict = {
@@ -1283,6 +1331,12 @@ class StructuralModel:
                 node.spring_matrix = np.array(n_data["spring_matrix"])
             else:
                 node.spring_matrix = None
+            raw_mass = n_data.get("mass")
+            if raw_mass is not None:
+                vals = [float(v) for v in raw_mass]
+                node.mass = vals if len(vals) == 6 and any(v > 0.0 for v in vals) else None
+            else:
+                node.mass = None
                 
             self._node_counter = max(self._node_counter, n_id + 1)
 
@@ -1482,7 +1536,7 @@ class StructuralModel:
                 new_lc.staged_initial_active = copy.deepcopy(lc_data.get("staged_initial_active", []))
                 new_lc.stages = copy.deepcopy(lc_data.get("stages", []))
 
-                new_lc.mass_source = lc_data.get("mass_source", "Default")
+                new_lc.mass_source = lc_data.get("mass_source") or "Default"
                 new_lc.geom_nonlin = lc_data.get("geom_nonlin", "None")
 
                 nl_params = lc_data.get("nl_params", {})
@@ -1572,6 +1626,7 @@ class StructuralModel:
                 new_ms = MassSource(ms_data["name"])
                 new_ms.include_self_mass = ms_data["include_self_mass"]
                 new_ms.include_patterns = ms_data["include_patterns"]
+                new_ms.include_nodal_mass = bool(ms_data.get("include_nodal_mass", True))
                                                                              
                 new_ms.load_patterns = [tuple(x) for x in ms_data["load_patterns"]]
 
@@ -3852,6 +3907,7 @@ def get_opensees_block(case):
 TH_CASE_DEFAULTS = {
     "th_subtype": "Nonlinear",
     "th_dt": 0.0, "th_duration": 0.0, "th_free_vib_tail": 0.0,
+    "th_settle_buffer_s": 0.0,
     "th_integrator": "Newmark", "th_gamma": 0.5, "th_beta": 0.25, "th_alpha": 0.9,
     "th_damping_mode": "Rayleigh", "th_t1": 0.0, "th_t2": 0.0, "th_zeta": 0.05,
     "th_rayleigh_override": False, "th_alpha_m": 0.0, "th_beta_k": 0.0,

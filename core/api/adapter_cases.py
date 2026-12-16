@@ -138,8 +138,25 @@ def _case_dependencies(model, name, visiting=None, done=None):
     if continued:
         if continued not in model.load_cases:
             raise ValueError(f"Missing continued load case {continued!r}")
-        if case.case_type != "Nonlinear Static" or model.load_cases[continued].case_type != "Nonlinear Static":
-            raise ValueError("Case continuation requires Nonlinear Static cases")
+        pred = model.load_cases[continued]
+        is_cur_nl_static = case.case_type == "Nonlinear Static"
+        is_cur_nl_th = (
+            case.case_type == "Time History"
+            and getattr(case, "th_subtype", "Nonlinear") == "Nonlinear"
+        )
+        is_pred_nl_static = pred.case_type == "Nonlinear Static"
+        is_pred_nl_th = (
+            pred.case_type == "Time History"
+            and getattr(pred, "th_subtype", "Nonlinear") == "Nonlinear"
+        )
+        if is_cur_nl_static:
+            if not is_pred_nl_static:
+                raise ValueError("Nonlinear Static continuation requires another Nonlinear Static case")
+        elif is_cur_nl_th:
+            if not (is_pred_nl_static or is_pred_nl_th):
+                raise ValueError("Time History continuation requires a Nonlinear Static or Nonlinear Time History case")
+        else:
+            raise ValueError("Case continuation requires Nonlinear Static or Nonlinear Time History cases")
         _case_dependencies(model, continued, visiting, done)
     modal = getattr(case, "modal_case", None)
     if modal:

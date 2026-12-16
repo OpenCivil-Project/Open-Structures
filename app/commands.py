@@ -1019,6 +1019,8 @@ class CmdReplicate(QUndoCommand):
 
                 orig_spring = getattr(original_node, 'spring_matrix', None)
                 new_node.spring_matrix = orig_spring.copy() if orig_spring is not None else None
+                orig_mass = getattr(original_node, 'mass', None)
+                new_node.mass = list(orig_mass) if orig_mass is not None else None
 
                 if nid in node_load_map:
                     for old_load in node_load_map[nid]:
@@ -1526,6 +1528,38 @@ class CmdAssignJointSpring(QUndoCommand):
             node = self.model.nodes[nid]
                                               
             node.spring_matrix = self.previous_states.get(nid)
+
+
+class CmdAssignJointMass(QUndoCommand):
+    """Command to Assign, Add, or Delete direct 6-DOF nodal masses."""
+
+    def __init__(self, model, main_window, node_ids, mass_si, mode, description="Assign Joint Masses"):
+        super().__init__(description)
+        self.model = model
+        self.main_window = main_window
+        self.node_ids = list(node_ids)
+        self.mass_si = [float(v) for v in mass_si]
+        self.mode = mode
+        self.previous_states = {}
+
+    def redo(self):
+        self.main_window._supports_only_refresh = True
+        for nid in self.node_ids:
+            node = self.model.nodes.get(nid)
+            if node is None:
+                continue
+            prev = getattr(node, "mass", None)
+            self.previous_states[nid] = list(prev) if prev is not None else None
+            self.model.assign_nodal_mass(nid, *self.mass_si, mode=self.mode)
+
+    def undo(self):
+        self.main_window._supports_only_refresh = True
+        for nid in self.node_ids:
+            node = self.model.nodes.get(nid)
+            if node is None:
+                continue
+            prev = self.previous_states.get(nid)
+            node.mass = list(prev) if prev is not None else None
 
 class CmdDrawLink2J(QUndoCommand):
     def __init__(self, model, main_window, p1, p2, prop_name):

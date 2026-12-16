@@ -1,3 +1,32 @@
+FORCE_SCALES = {
+    "N":    1.0,
+    "kN":   1.0 / 1_000.0,
+    "kgf":  1.0 / 9.80665,
+    "Tonf": 1.0 / 9_806.65,
+    "kip":  1.0 / 4_448.2216152605,
+}
+_EXTRA_FORCE_SCALES = {
+    "lbf":  1.0 / 4.4482216152605,
+    "lb":   1.0 / 4.4482216152605,
+}
+LENGTH_SCALES = {
+    "m":  1.0,
+    "cm": 100.0,
+    "mm": 1_000.0,
+    "ft": 1.0 / 0.3048,
+    "in": 1.0 / 0.0254,
+}
+
+
+def stress_unit_label(force_unit: str, length_unit: str) -> str:
+    """Standard display stress/pressure label for a (force, length) pair."""
+    if force_unit == "kip" and length_unit == "in":
+        return "ksi"
+    if force_unit in ("lb", "lbf") and length_unit == "in":
+        return "psi"
+    return f"{force_unit}/{length_unit}\u00b2"
+
+
 class UnitConverter:
     def __init__(self):
                                                                           
@@ -15,18 +44,14 @@ class UnitConverter:
         parts = unit_string.replace(" ", "").split(",")
         force_unit = parts[0]
         length_unit = parts[1]
-        
-        if force_unit == "kN": self.force_scale = 1/1000.0
-        elif force_unit == "N": self.force_scale = 1.0
-        elif force_unit == "Tonf": self.force_scale = 1/9806.65
-        elif force_unit == "kgf": self.force_scale = 1/9.80665
-        elif force_unit == "kip": self.force_scale = 1/4448.22
-        
-        if length_unit == "m": self.length_scale = 1.0
-        elif length_unit == "mm": self.length_scale = 1000.0
-        elif length_unit == "cm": self.length_scale = 100.0
-        elif length_unit == "ft": self.length_scale = 3.28084
-        elif length_unit == "in": self.length_scale = 39.3701
+
+        if force_unit in FORCE_SCALES:
+            self.force_scale = FORCE_SCALES[force_unit]
+        elif force_unit in _EXTRA_FORCE_SCALES:
+            self.force_scale = _EXTRA_FORCE_SCALES[force_unit]
+
+        if length_unit in LENGTH_SCALES:
+            self.length_scale = LENGTH_SCALES[length_unit]
 
     def to_display_force(self, base_val):
         """Convert SI force (N) → display units (e.g. kN)."""
@@ -68,10 +93,40 @@ class UnitConverter:
         """Convert display area → SI (m²)."""
         return disp_val / (self.length_scale ** 2)
 
+    def to_display_mass(self, base_val):
+        """Convert SI mass (kg = N·s²/m) -> display consistent mass (F_disp·s²/L_disp)."""
+        return base_val * (self.force_scale / self.length_scale)
+
+    def from_display_mass(self, disp_val):
+        """Convert display consistent mass -> SI (kg)."""
+        return disp_val * (self.length_scale / self.force_scale)
+
+    def to_display_rot_inertia(self, base_val):
+        """Convert SI rotational inertia (kg·m² = N·m·s²) -> display (F_disp·L_disp·s²)."""
+        return base_val * (self.force_scale * self.length_scale)
+
+    def from_display_rot_inertia(self, disp_val):
+        """Convert display rotational inertia -> SI (kg·m²)."""
+        return disp_val / (self.force_scale * self.length_scale)
+
     @property
     def acceleration_unit(self):
         """Returns length/s² unit label (e.g., 'm/s²', 'mm/s²')"""
         return f"{self.length_unit_name}/s\u00b2"
+
+    @property
+    def mass_unit(self):
+        """Consistent mass unit label (e.g., 'kg', 'kN·s²/m', 'kip·s²/in')."""
+        if self.force_unit_name == "N" and self.length_unit_name == "m":
+            return "kg"
+        return f"{self.force_unit_name}\u00b7s\u00b2/{self.length_unit_name}"
+
+    @property
+    def rot_inertia_unit(self):
+        """Consistent rotational inertia label (e.g., 'kg·m²', 'kip·in·s²')."""
+        if self.force_unit_name == "N" and self.length_unit_name == "m":
+            return "kg\u00b7m\u00b2"
+        return f"{self.force_unit_name}\u00b7{self.length_unit_name}\u00b7s\u00b2"
 
     @property
     def force_unit_name(self):
@@ -92,8 +147,8 @@ class UnitConverter:
 
     @property
     def pressure_unit(self):
-        """Returns force/length² unit label (e.g., 'kN/m²', 'kip/ft²')"""
-        return f"{self.force_unit_name}/{self.length_unit_name}\u00b2"
+        """Returns force/length² unit label (e.g., 'kN/m²', 'kip/ft²', 'ksi')"""
+        return stress_unit_label(self.force_unit_name, self.length_unit_name)
 
 unit_registry = UnitConverter()
 
@@ -105,6 +160,7 @@ UNIT_SYSTEMS = [
     "Tonf, m, C",
     "kgf, m, C",
     "kip, ft, F",
+    "kip, in, F",
 ]
 
 MODEL_DISPLAY_UNITS = "Model display units"

@@ -34,6 +34,11 @@ def support(node_id, u_x, u_y, u_z, r_x, r_y, r_z):
     model.nodes[node_id].restraints = restraints
     print(f" -> API: Node {node_id} supports set to {restraints}")
 
+def nodal_mass(node_id, mx=0.0, my=0.0, mz=0.0, rx=0.0, ry=0.0, rz=0.0, mode="replace"):
+    """Assign direct lumped mass [Mx, My, Mz, Rx, Ry, Rz] in SI (kg, kg*m^2) to a node."""
+    model = get_active_model()
+    return model.assign_nodal_mass(node_id, mx, my, mz, rx, ry, rz, mode=mode)
+
 def release(frame_id, end, m33=False, m22=False, t=False, v2=False, v3=False, p=False):
     """
     Assigns end releases to a frame. 

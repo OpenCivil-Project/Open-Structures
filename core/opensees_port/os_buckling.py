@@ -290,17 +290,24 @@ def _constraints(conv):
             for k in ds:
                 rules[slave, k] = {(master, k): 1.0}
     for master, (axis, slaves) in conv.diaphragm_slave_map.items():
-        a = "XYZ".index(axis)
-        for slave in slaves:
-            r = np.asarray(ops.nodeCoord(slave)) - np.asarray(ops.nodeCoord(master))
-            cross = np.cross(np.eye(3)[a], r)
-            for k in range(3):
-                if k != a:
-                    terms = {(master, k): 1.0}
-                    if cross[k]:
-                        terms[master, a + 3] = cross[k]
-                    rules[slave, k] = terms
-            rules[slave, a + 3] = {(master, a + 3): 1.0}
+        p1, p2, rot = {"Z": (0, 1, 5), "X": (1, 2, 3), "Y": (2, 0, 4)}[axis]
+        constrained = getattr(conv, "diaphragm_constrained_dofs", {}).get(master, (p1, p2, rot))
+        if constrained == (p1, p2, rot):
+            a = "XYZ".index(axis)
+            for slave in slaves:
+                r = np.asarray(ops.nodeCoord(slave)) - np.asarray(ops.nodeCoord(master))
+                cross = np.cross(np.eye(3)[a], r)
+                for k in range(3):
+                    if k != a:
+                        terms = {(master, k): 1.0}
+                        if cross[k]:
+                            terms[master, a + 3] = cross[k]
+                        rules[slave, k] = terms
+                rules[slave, a + 3] = {(master, a + 3): 1.0}
+        else:
+            for slave in slaves:
+                for k in constrained:
+                    rules[slave, k] = {(master, k): 1.0}
     return rules
 
 

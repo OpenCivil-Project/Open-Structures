@@ -14,7 +14,7 @@ from PyQt6.QtGui import QColor, QFont, QPainter, QPen, QPainterPath, QKeySequenc
 from PyQt6.QtCore import Qt, QPointF, QRectF
 from core.properties import (Material, NonlinearMaterialData, ManderConfinementData, MaterialDamping,
                              derived_materials, hinge_fiber_users, refresh_derived_twins)
-from core.units import unit_registry
+from core.units import unit_registry, FORCE_SCALES, LENGTH_SCALES, stress_unit_label
 from core.integrity_checks import check_material_in_use
 from app.ui.theme import apply_dialog_style
 from app.ui.details_panel import DetailsPanel
@@ -30,21 +30,7 @@ from app.dialogs.reinforcement_dialog import (
     TieHoopGeometryDialog, AdvancedTieGeometryDialog,
 )
 
-FORCE_SCALES = {
-    "N":    1.0,
-    "kN":   1 / 1_000.0,
-    "kgf":  1 / 9.80665,
-    "Tonf": 1 / 9_806.65,
-    "kip":  1 / 4_448.22,
-}
-
-LENGTH_SCALES = {
-    "m":  1.0,
-    "cm": 100.0,
-    "mm": 1_000.0,
-    "ft": 3.28084,
-    "in": 39.3701,
-}
+# FORCE_SCALES and LENGTH_SCALES are imported from core.units.
 
 _STEEL_SI    = dict(E=2.0e11, nu=0.30, gamma=78_500.0, fy=2.75e8, fu=4.1e8)
 _CONCRETE_SI = dict(E=3.0e10, nu=0.20, gamma=25_000.0, fy=3.0e7,  fu=0.0)
@@ -301,7 +287,7 @@ class MaterialEditor(QDialog):
         return self.combo_length.currentText()
 
     def _stress_unit(self) -> str:
-        return f"{self._force_unit()}/{self._length_unit()}²"
+        return stress_unit_label(self._force_unit(), self._length_unit())
 
     def _gamma_unit(self) -> str:
         return f"{self._force_unit()}/{self._length_unit()}³"

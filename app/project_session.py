@@ -16,7 +16,7 @@ VIEW_SETTING_KEYS = (
 _PROJECT_DIALOG_NAMES = frozenset((
     'draw_dialog', 'draw_area_dialog', 'draw_link1_dialog', 'draw_link2_dialog',
     'quick_area_dialog', 'cross_brace_dialog', 'beam_col_dialog', 'replicate_dialog',
-    'divide_frame_dialog', 'restraint_dlg', 'joint_spring_dlg', 'constraint_dlg',
+    'divide_frame_dialog', 'restraint_dlg', 'joint_spring_dlg', 'joint_mass_dlg', 'constraint_dlg',
     'joint_load_dlg', 'joint_disp_dlg', 'frame_load_dlg', 'release_dlg', 'axis_dlg',
     'insertion_dlg', 'end_offset_dlg', 'point_load_dlg', 'frame_hinge_dlg',
     'area_insertion_dlg', '_area_uniform_load_dlg', '_area_gravity_load_dlg',

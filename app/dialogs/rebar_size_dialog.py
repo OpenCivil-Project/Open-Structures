@@ -6,16 +6,8 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
                              QHeaderView, QAbstractItemView, QCheckBox)
 from PyQt6.QtCore import Qt
 
-from core.units import unit_registry
+from core.units import unit_registry, LENGTH_SCALES
 from app.ui.theme import apply_dialog_style
-
-LENGTH_SCALES = {
-    "m":  1.0,
-    "cm": 100.0,
-    "mm": 1_000.0,
-    "ft": 3.28084,
-    "in": 39.3701,
-}
 
 DEFAULT_REBARS = [
     {"id": "#3", "area": 7.096e-5, "diameter": 0.009525},

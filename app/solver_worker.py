@@ -109,6 +109,16 @@ def _opensees_static(input_path, output_path, name, progress):
     return False, outcome, f"{location}: {outcome}. {reason}"
 
 
+def _format_th_result(output_path, name, ok):
+    with open(output_path, encoding="utf8") as stream:
+        result = json.load(stream)
+    outcome = result["info"]["analysis_outcome"]
+    message = f"{name}: {outcome}"
+    if result["status"] == "INCOMPLETE":
+        message += f" at t = {result['info']['stopped_time_s']:.3f} s; partial history saved"
+    return ok, outcome, message + ". " + (result.get("error") or "")
+
+
 def _opensees_th(worker, output, name, progress):
     from core.opensees_port.os_time_history import run_opensees_time_history
     with open(worker.input_path, encoding="utf-8-sig") as stream:
@@ -123,13 +133,29 @@ def _opensees_th(worker, output, name, progress):
     finally:
         if marker and os.path.exists(marker):
             os.remove(marker)
-    with open(output, encoding="utf8") as stream:
-        result = json.load(stream)
-    outcome = result["info"]["analysis_outcome"]
-    message = f"{name}: {outcome}"
-    if result["status"] == "INCOMPLETE":
-        message += f" at t = {result['info']['stopped_time_s']:.3f} s; partial history saved"
-    return ok, outcome, message + ". " + (result.get("error") or "")
+    return _format_th_result(output, name, ok)
+
+
+def _opensees_th_chain(worker, output_map, terminal_name, progress):
+    from core.opensees_port.os_time_history import run_opensees_time_history_chain
+    with open(worker.input_path, encoding="utf-8-sig") as stream:
+        raw = json.load(stream)
+    if (raw.get("info") or {}).get("analysis_engine") != "opensees":
+        raise ValueError("Time History requires the OpenSees analysis engine.")
+    marker = getattr(worker, "transient_marker", None)
+    if marker:
+        open(marker, "a").close()
+    try:
+        results_ok = run_opensees_time_history_chain(
+            raw, output_map, terminal_name, progress, cancel_check=worker.isInterruptionRequested
+        )
+    finally:
+        if marker and os.path.exists(marker):
+            os.remove(marker)
+    return {
+        cname: _format_th_result(out_path, cname, bool(results_ok.get(cname, False)))
+        for cname, out_path in output_map.items()
+    }
 
 
 def run_staged_analysis(*args, **kwargs):
@@ -152,10 +178,13 @@ def _order_for_chaining(run_sequence, load_cases):
     already rejects with a clear error -- better to catch it here with
     the full chain visible.
     """
+    from core.opensees_port.os_case_scope import time_history_subtype
     deps = {}
     for name in run_sequence:
         case_obj = load_cases.get(name)
-        if getattr(case_obj, 'case_type', None) != "Nonlinear Static":
+        c_type = getattr(case_obj, 'case_type', None)
+        is_nl_th = (c_type == "Time History" and time_history_subtype(case_obj) == "Nonlinear")
+        if c_type != "Nonlinear Static" and not is_nl_th:
             continue
         dep = getattr(case_obj, 'continue_from_case', None)
         if dep:
@@ -307,6 +336,8 @@ class SolverWorker(QThread):
                 case_states = {}
                 excluded_from_combos = {}
                 self.batch_case_details = {}
+                completed_th = set()
+                from core.opensees_port.os_case_scope import time_history_subtype
 
                 for idx, base_case_name in enumerate(run_sequence):
                     base_case_obj = temp_model.load_cases.get(base_case_name)
@@ -329,16 +360,47 @@ class SolverWorker(QThread):
                             raise RuntimeError(f"Staged sequence '{base_case_name}' stopped; later batch cases were not run.")
 
                     elif c_type == "Time History":
-                        ok, outcome, message = _opensees_th(self,case_output_path,base_case_name,cb)
-                        self.batch_case_details[base_case_name] = {"status":outcome,"message":message}
-                        # A dynamic history has no single simultaneous static combination state.
-                        excluded_from_combos[base_case_name] = f"{base_case_name}: transient case"
-                        if not ok:
-                            self.batch_case_failures.append({"case":base_case_name,"message":message,
-                                                           "transient_history":outcome in ("incomplete","cancelled","collapse_limit_reached")})
-                        cb(message,progress_val)
-                        if outcome == "cancelled":
-                            self.signal_finished.emit(True, message)
+                        if base_case_name in completed_th:
+                            continue
+                        batch_chain = [base_case_name]
+                        if time_history_subtype(base_case_obj) == "Nonlinear":
+                            cur_tail = base_case_name
+                            while True:
+                                nxt = next(
+                                    (
+                                        cand for cand in run_sequence[idx + 1 :]
+                                        if cand not in completed_th
+                                        and cand not in batch_chain
+                                        and getattr(temp_model.load_cases.get(cand), "case_type", None) == "Time History"
+                                        and time_history_subtype(temp_model.load_cases.get(cand)) == "Nonlinear"
+                                        and getattr(temp_model.load_cases.get(cand), "continue_from_case", None) == cur_tail
+                                    ),
+                                    None,
+                                )
+                                if nxt is None:
+                                    break
+                                batch_chain.append(nxt)
+                                cur_tail = nxt
+                        output_map = {c: f"{base_path}_{c}_results.json" for c in batch_chain}
+                        chain_results = _opensees_th_chain(self, output_map, batch_chain[-1], cb)
+                        cancelled_msg = None
+                        for c_item in batch_chain:
+                            completed_th.add(c_item)
+                            ok, outcome, message = chain_results[c_item]
+                            self.batch_case_details[c_item] = {"status": outcome, "message": message}
+                            # A dynamic history has no single simultaneous static combination state.
+                            excluded_from_combos[c_item] = f"{c_item}: transient case"
+                            if not ok:
+                                self.batch_case_failures.append({
+                                    "case": c_item,
+                                    "message": message,
+                                    "transient_history": outcome in ("incomplete", "cancelled", "collapse_limit_reached"),
+                                })
+                            cb(message, progress_val)
+                            if outcome == "cancelled" and cancelled_msg is None:
+                                cancelled_msg = message
+                        if cancelled_msg is not None:
+                            self.signal_finished.emit(True, cancelled_msg)
                             return
                         continue
                     elif c_type == "Nonlinear Static":

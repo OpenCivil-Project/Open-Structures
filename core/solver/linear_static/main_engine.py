@@ -188,12 +188,15 @@ def run_linear_static_analysis(input_json_path, output_json_path, target_case_na
         assembled_mass = None
         try:
             mass_sources = dm.raw.get("mass_sources", [])
-            if mass_sources:
+            if mass_sources or any(n.get("mass") is not None for n in dm.nodes):
                 modal_dir = os.path.join(current_dir, 'modal')
                 if modal_dir not in sys.path:
                     sys.path.append(modal_dir)
                 from mass_assembler import GlobalMassAssembler
-                ms_name = mass_sources[0]["name"] if isinstance(mass_sources, list) else list(mass_sources.keys())[0]
+                if mass_sources:
+                    ms_name = mass_sources[0]["name"] if isinstance(mass_sources, list) else list(mass_sources.keys())[0]
+                else:
+                    ms_name = "Default"
                 mass_asm = GlobalMassAssembler(dm)
                 M = mass_asm.build_mass_matrix(ms_name)
                 assembled_mass = {}

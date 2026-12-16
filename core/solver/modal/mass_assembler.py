@@ -18,11 +18,20 @@ class GlobalMassAssembler:
     def build_mass_matrix(self, mass_source_name, progress_callback=None):
         print(f"Mass Assembler: Building M for source '{mass_source_name}'...")
         
-        ms_def = self._find_mass_source(mass_source_name)
+        req_name = (mass_source_name or "Default").strip() or "Default"
+        ms_def = self._find_mass_source(req_name)
         if not ms_def:
-            print(f"Error: Mass Source '{mass_source_name}' not found. Using zero mass.")
-            self.M = csc_matrix((self.total_dofs, self.total_dofs))
-            return self.M
+            has_sources = bool(self.dm.raw.get("mass_sources"))
+            if (not has_sources) and req_name in ("Default", "MSSSRC1") and any(n.get("mass") is not None for n in self.dm.nodes):
+                ms_def = {
+                    "include_self_mass": True,
+                    "include_patterns": False,
+                    "include_nodal_mass": True,
+                }
+            else:
+                print(f"Error: Mass Source '{mass_source_name}' not found. Using zero mass.")
+                self.M = csc_matrix((self.total_dofs, self.total_dofs))
+                return self.M
 
         if ms_def.get("include_self_mass", True):
             if progress_callback:
@@ -35,6 +44,11 @@ class GlobalMassAssembler:
                 progress_callback("Adding load pattern mass...", 33)
             self._add_mass_from_net_loads(patterns)
 
+        if ms_def.get("include_nodal_mass", True):
+            if progress_callback:
+                progress_callback("Adding direct nodal masses...", 35)
+            self._add_direct_nodal_mass()
+
         if self.M_data:
             M_coo = coo_matrix((self.M_data, (self.M_row, self.M_col)), shape=(self.total_dofs, self.total_dofs))
             self.M = M_coo.tocsc()
@@ -44,18 +58,38 @@ class GlobalMassAssembler:
         print(f"Mass Assembler: Mass Matrix Assembled. Non-zeros: {self.M.nnz}")
         return self.M
 
+    def _add_direct_nodal_mass(self):
+        r_app = self.M_row.append
+        c_app = self.M_col.append
+        d_app = self.M_data.append
+        for node in self.dm.nodes:
+            m6 = node.get("mass")
+            if m6 is None:
+                continue
+            start_dof = node["idx"] * 6
+            for k in range(6):
+                val = float(m6[k])
+                if val > 0.0:
+                    r_app(start_dof + k)
+                    c_app(start_dof + k)
+                    d_app(val)
+
     def _find_mass_source(self, name):
+        req = (name or "Default").strip() or "Default"
         sources = self.dm.raw.get("mass_sources", [])
         if isinstance(sources, list):
             for s in sources:
-                if s["name"] == name: return s
+                if s["name"] == req:
+                    return s
         elif isinstance(sources, dict):
-             if name in sources: return sources[name]
-        
-        if name == "Default":
-            if sources:
-                if isinstance(sources, list): return sources[0]  
-                elif isinstance(sources, dict): return list(sources.values())[0]
+            if req in sources:
+                return sources[req]
+
+        if req in ("Default", "MSSSRC1") and sources:
+            if isinstance(sources, list):
+                return sources[0]
+            if isinstance(sources, dict):
+                return list(sources.values())[0]
         return None
 
     def _add_element_self_mass(self, scale_factor=1.0):

@@ -13,8 +13,9 @@ from collections import defaultdict, deque
 import numpy as np
 from PyQt6.QtGui import QUndoCommand
 
-from app.commands import (CmdAssignJointSpring, CmdAssignReleases,
-                          CmdAssignRestraints, CmdDeleteSelection)
+from app.commands import (CmdAssignJointMass, CmdAssignJointSpring,
+                          CmdAssignReleases, CmdAssignRestraints,
+                          CmdDeleteSelection)
 from core.model_tree import _label_for
 
 
@@ -278,6 +279,7 @@ class DeleteSelectionReview:
                 continue
             for category, exists, label in (
                 ("spring", getattr(node, "spring_matrix", None) is not None, "Joint springs"),
+                ("mass", bool(getattr(node, "mass", None) and any(float(v) > 0.0 for v in node.mass)), "Joint masses"),
                 ("restraint", any(node.restraints), "Joint restraints"),
                 ("diaphragm", bool(node.diaphragm_name), "Diaphragm assignments"),
             ):
@@ -482,6 +484,9 @@ class CmdReviewedDelete(QUndoCommand):
             if kind == "spring":
                 self._assignment_commands.append(CmdAssignJointSpring(
                     model, main_window, [entry.key[1]], np.zeros((6, 6)), "delete"))
+            elif kind == "mass":
+                self._assignment_commands.append(CmdAssignJointMass(
+                    model, main_window, [entry.key[1]], [0.0] * 6, "delete"))
             elif kind == "restraint":
                 self._assignment_commands.append(CmdAssignRestraints(
                     model, main_window, [entry.key[1]], [False] * 6))
@@ -594,7 +599,7 @@ class CmdReviewedDelete(QUndoCommand):
     def _capture_live_state(self):
         containers = {kind: dict(getattr(self.model, kind)) for kind in GEOMETRY}
         fields = []
-        names = dict(spring=("spring_matrix",), restraint=("restraints",),
+        names = dict(spring=("spring_matrix",), mass=("mass",), restraint=("restraints",),
                      release=("releases_i", "releases_j"), diaphragm=("diaphragm_name",))
         for entry in self.assignments:
             # A later geometry command's Undo may replace the live node/frame
@@ -707,6 +712,11 @@ class CmdReviewedDelete(QUndoCommand):
                     node = self.model.nodes[nid]
                     if node.spring_matrix is not None:
                         node.spring_matrix = node.spring_matrix.copy()
+            elif isinstance(cmd, CmdAssignJointMass):
+                for nid in cmd.node_ids:
+                    node = self.model.nodes.get(nid)
+                    if node is not None and node.mass is not None:
+                        node.mass = list(node.mass)
         self.model.loads[:] = self._loads_before
         self.model.frame_hinges.clear()
         self.model.frame_hinges.update(self._hinges_before)

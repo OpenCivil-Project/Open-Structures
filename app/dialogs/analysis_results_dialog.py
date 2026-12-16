@@ -7,7 +7,7 @@ from PyQt6.QtGui import QColor, QFont, QKeySequence
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication
 
-from core.units import unit_registry, UnitConverter
+from core.units import unit_registry, UnitConverter, UNIT_SYSTEMS
 from app.ui.theme import apply_dialog_style, COLORS, on_theme_changed, off_theme_changed
 
 class SortableTableWidgetItem(QTableWidgetItem):
@@ -65,8 +65,7 @@ class CopyableTableWidget(QTableWidget):
 
 class AnalysisResultsDialog(QDialog):
 
-    AVAILABLE_UNITS = ["kN, m, C", "N, m, C", "N, mm, C", "kN, mm, C",
-                       "Tonf, m, C", "kgf, m, C", "kip, ft, F"]
+    AVAILABLE_UNITS = list(UNIT_SYSTEMS)
 
     _VM_DOF_INDEX = {"U1": 0, "U2": 1, "U3": 2, "R1": 3, "R2": 4, "R3": 5}
 
