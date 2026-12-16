@@ -12,7 +12,8 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont, QIcon
 
-from app.ui.theme import apply_dialog_style, on_theme_changed, off_theme_changed
+from app.ui.theme import (apply_dialog_style, on_theme_changed, off_theme_changed,
+                          SkeletonOverlay, attach_progress_button)
 from core.solver.solid_elements.solid_main_engine import (
     run_mesh_only, run_solid_analysis, run_submodel_analysis,
 )
@@ -362,6 +363,7 @@ class SolidAnalysisDialog(QDialog):
         self.log_output.setFont(QFont("Consolas", 10))
         self.log_output.setMinimumHeight(190)
         log_layout.addWidget(self.log_output)
+        self._log_skeleton = SkeletonOverlay(self.log_output, variant="text")
         layout.addWidget(grp_log, stretch=2)
 
         run_actions = QHBoxLayout()
@@ -373,6 +375,8 @@ class SolidAnalysisDialog(QDialog):
         self.btn_pause.setToolTip("Finish the current attempt, then pause between attempts.")
         self.btn_pause.clicked.connect(self._on_pause_clicked)
         self.btn_stop = QPushButton("Stop")
+        self.btn_stop.setObjectName("danger")
+        self.btn_stop.setProperty("hold_to_confirm", True)
         self.btn_stop.setEnabled(False)
         self.btn_stop.setToolTip("Finish the current attempt and save accepted states. Stop also wakes a paused run.")
         self.btn_stop.clicked.connect(self._on_stop_clicked)
@@ -410,6 +414,14 @@ class SolidAnalysisDialog(QDialog):
         h_btns.addWidget(self.btn_run)
         h_btns.addWidget(self.btn_close)
         layout.addLayout(h_btns)
+
+        self._progress_ctrls = {
+            "full": attach_progress_button(self.btn_run),
+            "mesh_only": attach_progress_button(self.btn_preview),
+            "submodel": attach_progress_button(self.btn_submodel),
+            "estimate": attach_progress_button(self.btn_estimate),
+        }
+        self._active_progress_ctrl = None
 
         # Signals
         self.cmb_analysis.currentIndexChanged.connect(self._on_analysis_type_changed)
@@ -850,6 +862,16 @@ class SolidAnalysisDialog(QDialog):
         self.btn_partial.setVisible(False)
         self.btn_pause.setText("Pause")
         self._set_ui_enabled(False)
+        self._log_skeleton.start()
+        self._active_progress_ctrl = self._progress_ctrls.get(mode)
+        if self._active_progress_ctrl is not None:
+            label = {
+                "full": "Running...",
+                "mesh_only": "Meshing...",
+                "submodel": "Analyzing...",
+                "estimate": "Estimating...",
+            }.get(mode, "Working...")
+            self._active_progress_ctrl.start_progress(indeterminate=True, text=label)
 
         try:
             self.worker = SolidAnalysisWorker(
@@ -857,7 +879,7 @@ class SolidAnalysisDialog(QDialog):
                 selected_ids=selected_ids, analysis_config=analysis_config,
                 source_identity=model.file_path, snapshot=snapshot,
             )
-            self.worker.log_message.connect(self.log_output.append)
+            self.worker.log_message.connect(self._on_worker_log)
             self.worker.estimate_ready.connect(self._on_estimate_ready)
             self.worker.finished.connect(self._on_worker_finished)
             if mode != "full":
@@ -867,11 +889,25 @@ class SolidAnalysisDialog(QDialog):
         except Exception as exc:
             if snapshot is not None:
                 snapshot.cleanup()
+            self._log_skeleton.handoff()
+            if self._active_progress_ctrl is not None:
+                self._active_progress_ctrl.reset_progress()
+                self._active_progress_ctrl = None
             self._set_ui_enabled(True)
             self.log_output.append(f"Could not start solid worker: {exc}")
 
+    def _on_worker_log(self, msg):
+        if self._log_skeleton.is_active():
+            self._log_skeleton.handoff()
+        self.log_output.append(msg)
+
     def _on_worker_finished(self, success, dm, stresses, U):
+        self._log_skeleton.handoff()
         self._set_ui_enabled(True)
+        ctrl = getattr(self, "_active_progress_ctrl", None)
+        self._active_progress_ctrl = None
+        if ctrl is not None:
+            ctrl.finish_progress(success=bool(success))
 
         if getattr(getattr(self, "worker", None), "mode", None) == "estimate":
             if not success:

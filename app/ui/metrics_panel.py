@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
 
 from core import metrics as M
 from app.ui.details_panel import DetailsPanel
+from app.ui.theme import SkeletonOverlay
 
 DASH = "\u2014"
 XI = "\u03be"
@@ -157,6 +158,7 @@ class MetricsPanel(QWidget):
         self.tabs.addTab(self.tbl_sum, "Summary")
         self.tabs.addTab(self.tbl_cyc, "Per Cycle")
         lay.addWidget(self.tabs, 1)
+        self._skeleton = SkeletonOverlay(self.tabs, variant="table")
 
         self.lbl_metric_status = QLabel()
         self.lbl_metric_status.setWordWrap(True)
@@ -176,6 +178,12 @@ class MetricsPanel(QWidget):
         btns.addWidget(self.btn_export)
         btns.addStretch(1)
         lay.addLayout(btns)
+
+    def set_loading(self, loading: bool) -> None:
+        if loading:
+            self._skeleton.start()
+        else:
+            self._skeleton.handoff()
 
     def set_data(self, primary, references=(), x_unit="", y_unit="", primary_name="Analysis", notes=()):
         """primary: (x, y) arrays or None.  references: [(name, x, y), ...].  Units are labels only."""

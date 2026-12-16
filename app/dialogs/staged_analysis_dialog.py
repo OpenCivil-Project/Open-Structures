@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog,
     QWidget)
 
 from app.ui.details_panel import DetailsPanel
-from app.ui.theme import apply_dialog_style
+from app.ui.theme import apply_dialog_style, ExpandableSearchBar
 from core.model import LoadCase
 
 
@@ -120,8 +120,11 @@ class StageTargetDialog(QDialog):
         _fit(self, 600, 560)
         self.nodes = nodes
         layout = QVBoxLayout(self)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Find label, identity, or assigned definition")
+        self.search = ExpandableSearchBar(
+            placeholder="Find label, identity, or assigned definition",
+            header_text="Filter objects",
+            parent=self,
+        )
         layout.addWidget(self.search)
         self.summary = QLabel()
         layout.addWidget(self.summary)

@@ -3,6 +3,8 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout,
                              QListWidgetItem, QGroupBox, QAbstractItemView)
 from PyQt6.QtCore import Qt, QTimer
 
+from app.ui.theme import apply_dialog_style, ExpandableSearchBar
+
 class SelectByFrameSectionDialog(QDialog):
     def __init__(self, main_window, mode="select"):
         super().__init__(main_window)
@@ -15,20 +17,17 @@ class SelectByFrameSectionDialog(QDialog):
         self.resize(320, 420)
         self.setModal(False)
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.WindowStaysOnTopHint)
+        apply_dialog_style(self)
 
         layout = QVBoxLayout(self)
 
-        filter_grp = QGroupBox("Filter")
-        filter_lay = QHBoxLayout()
-        self.filter_edit = QLineEdit()
-        self.filter_edit.setPlaceholderText("Type to filter sections...")
+        self.filter_edit = ExpandableSearchBar(
+            placeholder="Type to filter sections...",
+            header_text="Filter sections",
+            parent=self,
+        )
         self.filter_edit.textChanged.connect(self._apply_filter)
-        self.btn_clear_filter = QPushButton("Clear Filter")
-        self.btn_clear_filter.clicked.connect(self._clear_filter)
-        filter_lay.addWidget(self.filter_edit)
-        filter_lay.addWidget(self.btn_clear_filter)
-        filter_grp.setLayout(filter_lay)
-        layout.addWidget(filter_grp)
+        layout.addWidget(self.filter_edit)
 
         list_grp = QGroupBox("Frame Section Properties")
         list_lay = QVBoxLayout()
@@ -188,20 +187,17 @@ class SelectByAreaSectionDialog(QDialog):
         self.resize(320, 420)
         self.setModal(False)
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.WindowStaysOnTopHint)
+        apply_dialog_style(self)
 
         layout = QVBoxLayout(self)
 
-        filter_grp = QGroupBox("Filter")
-        filter_lay = QHBoxLayout()
-        self.filter_edit = QLineEdit()
-        self.filter_edit.setPlaceholderText("Type to filter sections...")
+        self.filter_edit = ExpandableSearchBar(
+            placeholder="Type to filter sections...",
+            header_text="Filter sections",
+            parent=self,
+        )
         self.filter_edit.textChanged.connect(self._apply_filter)
-        self.btn_clear_filter = QPushButton("Clear Filter")
-        self.btn_clear_filter.clicked.connect(self._clear_filter)
-        filter_lay.addWidget(self.filter_edit)
-        filter_lay.addWidget(self.btn_clear_filter)
-        filter_grp.setLayout(filter_lay)
-        layout.addWidget(filter_grp)
+        layout.addWidget(self.filter_edit)
 
         list_grp = QGroupBox("Area Section Properties")
         list_lay = QVBoxLayout()

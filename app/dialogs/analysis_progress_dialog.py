@@ -106,6 +106,8 @@ class AnalysisProgressDialog(QDialog):
         right.addSpacing(10)
 
         self.btn_stop = QPushButton("Stop Analysis")
+        self.btn_stop.setObjectName("danger")
+        self.btn_stop.setProperty("hold_to_confirm", True)
         self.btn_stop.setStyleSheet(
             "QPushButton { background-color: #c77873; color: white; font-weight: 600; "
             "border-radius: 4px; padding: 5px 12px; }"

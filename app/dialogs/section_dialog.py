@@ -19,7 +19,7 @@ from app.section_designer.section_designer_dialog import SectionDesignerDialog
 from core.integrity_checks import check_section_in_use
 from app.dialogs.section_manager_dialog import ShapeCard, AddFrameSectionPropertyDialog
 from app.ui.theme import (apply_dialog_style, COLORS, SIZES, section_map_palette,
-                          on_theme_changed, off_theme_changed)
+                          on_theme_changed, off_theme_changed, ExpandableSearchBar)
 from app.ui.details_panel import DetailsPanel
 from app.dialogs.reinforcement_dialog import ReinforcementDialog
 from core.properties import ReinforcementData
@@ -108,10 +108,12 @@ class AISCSelectionDialog(QDialog):
         self.selected_row = None
         
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Available Metric W-Shapes:"))
-        
-        self.search_box = QLineEdit()
-        self.search_box.setPlaceholderText("Search (e.g., W1100...)")
+
+        self.search_box = ExpandableSearchBar(
+            placeholder="Search (e.g., W1100...)",
+            header_text="Available Metric W-Shapes",
+            parent=self,
+        )
         self.search_box.textChanged.connect(self.filter_list)
         layout.addWidget(self.search_box)
 

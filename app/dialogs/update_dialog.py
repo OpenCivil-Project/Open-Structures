@@ -8,6 +8,8 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
                              QPushButton, QProgressBar, QMessageBox, QApplication)
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 
+from app.ui.theme import apply_dialog_style, COLORS, SkeletonOverlay, attach_progress_button
+
 CURRENT_VERSION = (0, 8, 30)
 
 class GitHubCheckWorker(QThread):
@@ -99,6 +101,7 @@ class UpdateDialog(QDialog):
         self.setWindowTitle("OpenCivil Updater")
         self.setFixedSize(350, 150)
         self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
+        apply_dialog_style(self)
 
         self.download_url = None
         self.download_worker = None
@@ -108,7 +111,10 @@ class UpdateDialog(QDialog):
         
         self.status_label = QLabel("Checking GitHub for updates...", self)
         self.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.status_label.setMinimumHeight(40)
         self.layout.addWidget(self.status_label)
+        self._status_skeleton = SkeletonOverlay(self.status_label, variant="text")
+        self._status_skeleton.start()
 
         self.progress_bar = QProgressBar(self)
         self.progress_bar.setRange(0, 0) 
@@ -116,10 +122,13 @@ class UpdateDialog(QDialog):
 
         self.button_layout = QHBoxLayout()
         self.btn_close = QPushButton("Close", self)
+        self.btn_close.setObjectName("secondary")
         self.btn_close.clicked.connect(self.reject)
         self.btn_update = QPushButton("Download && Install", self)
+        self.btn_update.setObjectName("primary")
         self.btn_update.setEnabled(False)
         self.btn_update.clicked.connect(self.start_download)
+        self._update_btn_progress = attach_progress_button(self.btn_update)
         
         self.button_layout.addStretch()
         self.button_layout.addWidget(self.btn_close)
@@ -132,6 +141,7 @@ class UpdateDialog(QDialog):
         self.check_worker.start()
 
     def on_check_finished(self, update_available, version_str, download_url):
+        self._status_skeleton.handoff()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(100)
         
@@ -140,16 +150,18 @@ class UpdateDialog(QDialog):
             self.status_label.setText(f"A new version is available: <b>v{version_str}</b><br>Would you like to install it?")
             self.download_url = download_url
             self.btn_update.setEnabled(True)
-            self.btn_update.setStyleSheet("background-color: #0078D7; color: white; font-weight: bold;")
         else:
             v_current_str = ".".join(map(str, CURRENT_VERSION))
             self.status_label.setText(f"You are running the latest version! (v{v_current_str})")
             self.btn_close.setText("Close")
 
     def on_error(self, error_msg):
+        self._status_skeleton.handoff()
+        if self._update_btn_progress.is_active():
+            self._update_btn_progress.finish_progress(success=False, done_text="Failed")
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
-        self.status_label.setText("<span style='color:red;'>An error occurred.</span>")
+        self.status_label.setText(f"<span style='color:{COLORS['danger_fill']};'>An error occurred.</span>")
         QMessageBox.warning(self, "Updater Error", error_msg)
         self.btn_update.setEnabled(False)
 
@@ -166,18 +178,24 @@ class UpdateDialog(QDialog):
         if reply == QMessageBox.StandardButton.No:
             return                                       
                          
-        self.btn_update.setEnabled(False)
         self.btn_close.setEnabled(False)
         self.status_label.setText("Downloading update... Please wait.")
         self.progress_bar.setValue(0)
+        self.progress_bar.hide()
+        self._update_btn_progress.start_progress(indeterminate=False, text="0%")
 
         self.download_worker = DownloadWorker(self.download_url, self.target_version_str)
-        self.download_worker.signal_progress.connect(self.progress_bar.setValue)
+        self.download_worker.signal_progress.connect(self._on_download_progress)
         self.download_worker.signal_finished.connect(self.on_download_finished)
         self.download_worker.signal_error.connect(self.on_error)
         self.download_worker.start()
 
+    def _on_download_progress(self, pct):
+        self.progress_bar.setValue(pct)
+        self._update_btn_progress.set_progress(pct, f"{pct}%")
+
     def on_download_finished(self, file_path):
+        self._update_btn_progress.finish_progress(success=True, done_text="Installing...")
         self.status_label.setText("Installing... OpenCivil will restart.")
         
         try:

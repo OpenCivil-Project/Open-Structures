@@ -7,7 +7,8 @@ from PyQt6.QtGui import QColor
 
 from app.ui.theme import (apply_dialog_style, COLORS, set_theme, current_theme,
                           glass_strength, set_glass_strength,
-                          glass_transparency, set_glass_transparency, GLASS_MAX_TRANSPARENCY)
+                          glass_transparency, set_glass_transparency, GLASS_MAX_TRANSPARENCY,
+                          animations_enabled, set_animations_enabled)
 from app.ui.blur import blur_supported
 from graphic.mouse_crosshair import CrosshairSettingsWidget
 
@@ -163,6 +164,15 @@ class GraphicsOptionsDialog(QDialog):
             self.sl_transp.setEnabled(False)
             self.sl_transp.setToolTip("Blur is only available on Windows 10/11.")
         v_gen.addLayout(h_transp)
+
+        self.chk_ui_animations = QCheckBox("Enable UI Micro-Animations")
+        self.chk_ui_animations.setChecked(bool(self.settings.get("ui_animations", animations_enabled())))
+        self.chk_ui_animations.setToolTip(
+            "Animate toggles, tab pill glides, origin-aware menus, hold-to-confirm fills, "
+            "skeleton handoffs, and search expansion."
+        )
+        v_gen.addWidget(self.chk_ui_animations)
+
         lbl_note = QLabel("MSAA changes apply after restart. Other settings apply with Apply.")
         lbl_note.setObjectName("hint")
         lbl_note.setWordWrap(True)
@@ -614,6 +624,7 @@ class GraphicsOptionsDialog(QDialog):
             "fxaa_strength": self.sl_fxaa.value(),
             "glass_strength": self.sl_glass.value(),
             "glass_transparency": self.sl_transp.value(),
+            "ui_animations": self.chk_ui_animations.isChecked(),
             "antialias": msaa_idx > 0,                                                     
             "node_size": self.spin_node_size.value(),
             "node_color": self.btn_node_col.get_color_tuple(),
@@ -670,6 +681,9 @@ class GraphicsOptionsDialog(QDialog):
         strength = self.sl_glass.value()
         theme_changed = name != current_theme()
         transp = self.sl_transp.value()
+        anim_on = self.chk_ui_animations.isChecked()
+        if anim_on != animations_enabled():
+            set_animations_enabled(anim_on)
         glass_changed = strength != glass_strength() or transp != glass_transparency()
         if theme_changed or glass_changed:
             if glass_changed:

@@ -21,7 +21,7 @@ _VIEW_KEYS = (
 )
 _APP_KEYS = (
     "msaa_level", "background_color", "edge_color", "shell_edge_color", "ui_theme",
-    "extrude_opacity", "glass_strength", "glass_transparency", "fxaa_strength",
+    "extrude_opacity", "glass_strength", "glass_transparency", "ui_animations", "fxaa_strength",
 )
 
 def _path_key(path):
@@ -113,7 +113,7 @@ class ModelHistoryController:
             elif getattr(canvas, "_pre_force_was_grid", False):
                 settings["show_grid"] = True
         for key in tuple(settings):
-            if key in ("glass_strength", "glass_transparency", "msaa_level", "fxaa_strength") or key.startswith("crosshair_"):
+            if key in ("glass_strength", "glass_transparency", "ui_animations", "msaa_level", "fxaa_strength") or key.startswith("crosshair_"):
                 settings.pop(key, None)
         descriptor, path = tempfile.mkstemp(suffix=".mf")
         os.close(descriptor)

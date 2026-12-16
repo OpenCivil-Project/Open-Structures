@@ -19,9 +19,9 @@ Design intent (per Ahmed):
 from PyQt6.QtWidgets import (QDockWidget, QTreeWidget, QTreeWidgetItem, QWidget,
                               QVBoxLayout, QLineEdit, QMenu)
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QColor
+from PyQt6.QtGui import QColor, QKeySequence, QShortcut
 
-from app.ui.theme import apply_dock_style, COLORS
+from app.ui.theme import apply_dock_style, COLORS, ExpandableSearchBar
 
 _IGNORE_ATTRS = {"functions", "th_functions", "plot_functions", "graphics_settings"}
 
@@ -202,10 +202,16 @@ class ModelTreeDock(QDockWidget):
         layout = QVBoxLayout(container)
         layout.setContentsMargins(4, 4, 4, 4)
 
-        self.search_box = QLineEdit()
-        self.search_box.setPlaceholderText("Filter by name, label or ID...")
+        self.search_box = ExpandableSearchBar(
+            placeholder="Filter by name, label or ID...",
+            header_text="Model Tree",
+            parent=container,
+        )
         self.search_box.setClearButtonEnabled(True)
         self.search_box.textChanged.connect(self._apply_filter)
+        self._search_shortcut = QShortcut(QKeySequence.StandardKey.Find, container)
+        self._search_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._search_shortcut.activated.connect(self.search_box.expand)
         layout.addWidget(self.search_box)
 
         self.tree = _SelectableTreeWidget()

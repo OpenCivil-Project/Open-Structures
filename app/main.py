@@ -2451,6 +2451,7 @@ class MainWindow(QMainWindow):
             model_graphics = self.graphics_settings.copy()
             model_graphics.pop("glass_strength", None)                                           
             model_graphics.pop("glass_transparency", None)
+            model_graphics.pop("ui_animations", None)
             model_graphics.pop("msaa_level", None)
             model_graphics.pop("fxaa_strength", None)
             for _ck in _CROSSHAIR_KEYS:

@@ -16,7 +16,7 @@ from core.properties import (Material, NonlinearMaterialData, ManderConfinementD
                              derived_materials, hinge_fiber_users, refresh_derived_twins)
 from core.units import unit_registry, FORCE_SCALES, LENGTH_SCALES, stress_unit_label
 from core.integrity_checks import check_material_in_use
-from app.ui.theme import apply_dialog_style
+from app.ui.theme import apply_dialog_style, SkeletonOverlay
 from app.ui.details_panel import DetailsPanel
 from app.material_preview_runner import (
     run_material_preview, reference_envelope_responses, MaterialPreviewError,
@@ -1873,6 +1873,7 @@ class OsConcretePreviewDialog(QDialog):
 
         self.plot = StressStrainPlotWidget()
         root.addWidget(self.plot, 1)
+        self._plot_skeleton = SkeletonOverlay(self.plot, variant="plot")
         self.preview_status = QLabel("Preview only · analysis uses section reinforcement.")
         self.preview_status.setWordWrap(True)
         root.addWidget(self.preview_status)
@@ -1922,6 +1923,13 @@ class OsConcretePreviewDialog(QDialog):
         return {"cyc": _split_cycles(pts, ids[:len(pts)]), "env": env, "ok": ok and ok_env}
 
     def _refresh(self, *_):
+        self._plot_skeleton.start()
+        try:
+            self._refresh_impl()
+        finally:
+            self._plot_skeleton.handoff()
+
+    def _refresh_impl(self, *_):
         from core.opensees_port import os_materials as osm
         from core.opensees_port import os_nonlinear as osn
         dlg = self._dlg

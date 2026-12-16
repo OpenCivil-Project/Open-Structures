@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app.ui.theme import apply_dialog_style
+from app.ui.interactions import attach_progress_button
 
 
 def snapshot_model_data(model):
@@ -103,6 +104,7 @@ class OpenSeesExportDialog(QDialog):
         self.export_button.setObjectName("primary")
         self.export_button.setEnabled(bool(cases))
         self.export_button.clicked.connect(self._on_export)
+        self._export_progress = attach_progress_button(self.export_button)
         buttons.addWidget(self.export_button)
         cancel_button = QPushButton("Cancel")
         cancel_button.setObjectName("secondary")
@@ -139,8 +141,8 @@ class OpenSeesExportDialog(QDialog):
         if not destination:
             QMessageBox.warning(self, "Choose a Folder", "Choose a new or empty export folder.")
             return
-        self.export_button.setEnabled(False)
         self.status_label.setText("Preparing the portable OpenSees folder...")
+        self._export_progress.start_progress(indeterminate=True, text="Exporting...")
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             manifest = export_opensees_package(self.model_data, destination, case_names=cases)
@@ -153,4 +155,5 @@ class OpenSeesExportDialog(QDialog):
             self.accept()
         finally:
             QApplication.restoreOverrideCursor()
+            self._export_progress.reset_progress()
             self.export_button.setEnabled(True)

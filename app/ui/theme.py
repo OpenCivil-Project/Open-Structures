@@ -84,6 +84,11 @@ LIGHT_COLORS = {
     "bg_btn_hover_solid":   "#E6F0FA",
     "border_btn":           "#8C8C8C",
     "btn_edge":             "#C4C4C4",
+    "danger_fill":          "#D93025",
+    "success_fill":         "#16A34A",
+    "skeleton_base":        "#E4E6EA",
+    "skeleton_highlight":   "#F4F6F9",
+    "toggle_track_off":     "#C8CCD2",
 }
 
 DARK_COLORS = {
@@ -119,6 +124,11 @@ DARK_COLORS = {
     "bg_btn_hover_solid":   "#4A4A4A",
     "border_btn":           "#8A8A8A",
     "btn_edge":             "#2A2A2A",
+    "danger_fill":          "#E5484D",
+    "success_fill":         "#22C55E",
+    "skeleton_base":        "#32343A",
+    "skeleton_highlight":   "#454852",
+    "toggle_track_off":     "#4A4D55",
 }
 
 SIZES = {
@@ -144,6 +154,7 @@ from PyQt6.QtGui import QPalette, QColor
 from PyQt6.QtWidgets import QApplication
 import tempfile
 from app.ui import blur as _blur
+from app.ui import interactions as _interactions
 
 _PREFS_PATH = os.path.join(os.path.expanduser("~"), ".OpenStructures_prefs.json")
 
@@ -233,6 +244,7 @@ def _glass_changed() -> None:
     app = QApplication.instance()
     if app is not None:
         app.setStyleSheet(_app_stylesheet())
+    _interactions.refresh()
     for cb in list(_listeners):
         try:
             cb(_CURRENT_THEME)
@@ -349,6 +361,8 @@ def _app_stylesheet() -> str:
         QPushButton#primary:hover {{ background-color: {_C["accent_hover"]}; }}
         QPushButton#secondary {{ background-color: {_C["bg_btn"]}; border: 1px solid {_C["border_btn"]}; border-bottom: 2px solid {_C["btn_edge"]}; border-radius: {_S["border_radius"]}px; padding: 5px 10px; }}
         QPushButton#secondary:hover {{ background-color: {_C["bg_btn_hover_solid"]}; border: 1px solid {_C["accent"]}; border-bottom: 2px solid {_C["accent"]}; }}
+        QPushButton[progressMorph="true"] {{ color: transparent; background-color: transparent; border-color: transparent; }}
+        QCheckBox[toggleSquash="true"]::indicator {{ width: 28px; height: 16px; border: none; background: transparent; image: none; }}
     """ + _menu_qss()
 
 def set_theme(name, app=None) -> str:
@@ -375,7 +389,9 @@ def set_theme(name, app=None) -> str:
         app.setPalette(_build_palette())
         app.setStyleSheet(_app_stylesheet())
         _blur.install(app)
+        _interactions.install(app)
     _blur.refresh()
+    _interactions.refresh()
     for cb in list(_listeners):
         try:
             cb(_CURRENT_THEME)
@@ -673,6 +689,22 @@ QRadioButton::indicator:checked:hover {{
 QRadioButton::indicator:checked:disabled {{
     border-color: {_C["text_disabled"]};
 }}
+QCheckBox[toggleSquash="true"]::indicator {{
+    width: 28px;
+    height: 16px;
+    border: none;
+    background: transparent;
+    image: none;
+}}
+QCheckBox[toggleSquash="true"]::indicator:checked,
+QCheckBox[toggleSquash="true"]::indicator:checked:hover,
+QCheckBox[toggleSquash="true"]::indicator:checked:disabled,
+QCheckBox[toggleSquash="true"]::indicator:hover,
+QCheckBox[toggleSquash="true"]::indicator:disabled {{
+    background: transparent;
+    border: none;
+    image: none;
+}}
 """
 
     _QSS_BUTTONS = f"""
@@ -742,6 +774,13 @@ QPushButton#danger:disabled {{
     color: {_C["text_disabled"]};
     border-color: {_C["border_light"]};
 }}
+QPushButton[progressMorph="true"],
+QPushButton[progressMorph="true"]:disabled,
+QPushButton[progressMorph="true"]:hover {{
+    color: transparent;
+    background-color: transparent;
+    border-color: transparent;
+}}
 """
 
     _QSS_TABS = f"""
@@ -752,14 +791,12 @@ QTabWidget::pane {{
     top: -1px;
 }}
 QTabBar::tab {{
-    background: {_C["bg_table_header"]};
+    background: transparent;
     color: {_C["text_secondary"]};
-    padding: 8px 20px;
-    border: 1px solid {_C["border"]};
-    border-bottom: none;
-    border-top-left-radius: 4px;
-    border-top-right-radius: 4px;
-    margin-right: 2px;
+    padding: 7px 16px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    margin: 2px 3px 3px 0px;
     font-size: {_S["font_size_heading"]}pt;
 }}
 QTabBar::tab:selected {{
@@ -767,6 +804,12 @@ QTabBar::tab:selected {{
     color: {_C["text_on_accent"]};
     font-weight: bold;
     border-color: {_C["accent"]};
+}}
+QTabBar[tabPillGlide="true"]::tab:selected {{
+    background: transparent;
+    border-color: transparent;
+    color: {_C["accent"]};
+    font-weight: bold;
 }}
 QTabBar::tab:hover:!selected {{
     background: {_C["bg_btn_hover"]};
@@ -1333,3 +1376,16 @@ def apply_dock_style(dock) -> None:
     stock, unstyled Qt widget bolted on the side.
     """
     dock.setStyleSheet(DOCK_STYLESHEET)
+
+
+from app.ui.interactions import (
+    SquashToggle,
+    attach_hold_to_confirm,
+    SkeletonOverlay,
+    skeleton_handoff,
+    ProgressButton,
+    attach_progress_button,
+    ExpandableSearchBar,
+    animations_enabled,
+    set_animations_enabled,
+)
