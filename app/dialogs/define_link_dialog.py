@@ -6,16 +6,18 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
 from PyQt6.QtCore import Qt
 
 from core.units import UnitConverter, unit_registry
-from core.integrity_checks import check_link_property_in_use
+from core.integrity_checks import check_link_property_in_use, is_duplicate_name, next_unique_name
 
 class LinkPropertyDataDialog(QDialog):
-    def __init__(self, parent=None, prop_name="LINK1", prop_data=None):
+    def __init__(self, parent=None, prop_name="LINK1", prop_data=None, existing_names=None, original_name=None):
         super().__init__(parent)
         self.setWindowTitle("Link/Support Property Data")
         self.setModal(True)
         self.setMinimumWidth(650)
         
         self.prop_data = prop_data if prop_data else {}
+        self._existing_names = existing_names
+        self._original_name = original_name
         
         self.local_units = UnitConverter()
         self.local_units.set_unit_system(unit_registry.current_unit_label)
@@ -272,6 +274,13 @@ class LinkPropertyDataDialog(QDialog):
         if not self.final_name:
             QMessageBox.warning(self, "Error", "Property name cannot be empty.")
             return
+        if is_duplicate_name(self.final_name, self._existing_names, self._original_name):
+            QMessageBox.warning(
+                self,
+                "Duplicate Name",
+                f"A link property named '{self.final_name}' already exists.\nPlease choose a different name.",
+            )
+            return
             
         self.final_data = self._extract_si_from_ui()
         if self.final_data is None:
@@ -319,10 +328,17 @@ class LinkManagerDialog(QDialog):
             self.list_widget.addItems(list(self.model.link_properties.keys()))
 
     def add_prop(self):
-        idx = len(self.model.link_properties) + 1 if hasattr(self.model, 'link_properties') else 1
-        dlg = LinkPropertyDataDialog(self, prop_name=f"LINK{idx}")
+        if not hasattr(self.model, 'link_properties') or self.model.link_properties is None:
+            self.model.link_properties = {}
+        props = self.model.link_properties
+        dlg = LinkPropertyDataDialog(
+            self,
+            prop_name=next_unique_name("LINK", props),
+            existing_names=props,
+            original_name=None,
+        )
         if dlg.exec():
-            self.model.link_properties[dlg.final_name] = dlg.final_data
+            props[dlg.final_name] = dlg.final_data
             self.refresh_list()
 
     def mod_prop(self):
@@ -330,7 +346,13 @@ class LinkManagerDialog(QDialog):
         if not current: return
         name = current.text()
         
-        dlg = LinkPropertyDataDialog(self, prop_name=name, prop_data=self.model.link_properties[name])
+        dlg = LinkPropertyDataDialog(
+            self,
+            prop_name=name,
+            prop_data=self.model.link_properties[name],
+            existing_names=self.model.link_properties,
+            original_name=name,
+        )
         if dlg.exec():
             if dlg.final_name != name:
                 del self.model.link_properties[name]

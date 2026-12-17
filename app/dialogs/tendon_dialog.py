@@ -7,6 +7,7 @@ from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtCore import Qt
 
 from app.ui.theme import apply_dialog_style
+from core.integrity_checks import is_duplicate_name, next_unique_name
 
 class TendonEditorDialog(QDialog):
     """
@@ -32,7 +33,12 @@ class TendonEditorDialog(QDialog):
         header_layout = QHBoxLayout()
         header_layout.addWidget(QLabel("<b>Section Name:</b>"))
         
-        self.name_edit = QLineEdit("TEN1")
+        default_name = (
+            tendon_data.name
+            if tendon_data is not None
+            else next_unique_name("TEN", getattr(model, "tendon_sections", {}))
+        )
+        self.name_edit = QLineEdit(default_name)
         self.name_edit.setFixedWidth(150)
         header_layout.addWidget(self.name_edit)
         
@@ -321,6 +327,15 @@ class TendonEditorDialog(QDialog):
             name = self.name_edit.text().strip()
             if not name:
                 raise ValueError("Tendon Section Name cannot be empty.")
+
+            original_name = self.original_tendon.name if self.original_tendon else None
+            if is_duplicate_name(name, getattr(self.model, "tendon_sections", {}), original_name):
+                QMessageBox.warning(
+                    self,
+                    "Duplicate Name",
+                    f"A tendon section named '{name}' already exists.\nPlease choose a different name.",
+                )
+                return
                 
             mat_name = self.combo_material.currentText()
             if not mat_name:

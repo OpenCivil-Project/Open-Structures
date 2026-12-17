@@ -7,6 +7,7 @@ from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtCore import Qt
 
 from app.ui.theme import apply_dialog_style
+from core.integrity_checks import is_duplicate_name, next_unique_name
 
 class CableEditorDialog(QDialog):
     """
@@ -33,7 +34,12 @@ class CableEditorDialog(QDialog):
         header_layout = QHBoxLayout()
         header_layout.addWidget(QLabel("<b>Cable Section Name:</b>"))
         
-        self.name_edit = QLineEdit("CAB1")
+        default_name = (
+            cable_data.name
+            if cable_data is not None
+            else next_unique_name("CAB", getattr(model, "cable_sections", {}))
+        )
+        self.name_edit = QLineEdit(default_name)
         self.name_edit.setFixedWidth(150)
         header_layout.addWidget(self.name_edit)
         
@@ -272,6 +278,15 @@ class CableEditorDialog(QDialog):
         try:
             name = self.name_edit.text().strip()
             if not name: raise ValueError("Cable Section Name cannot be empty.")
+
+            original_name = self.original_cable.name if self.original_cable else None
+            if is_duplicate_name(name, getattr(self.model, "cable_sections", {}), original_name):
+                QMessageBox.warning(
+                    self,
+                    "Duplicate Name",
+                    f"A cable section named '{name}' already exists.\nPlease choose a different name.",
+                )
+                return
                 
             mat_name = self.combo_material.currentText()
             if not mat_name: raise ValueError("Please define and select a Material first.")

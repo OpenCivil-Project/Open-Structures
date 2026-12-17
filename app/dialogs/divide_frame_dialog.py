@@ -28,6 +28,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app.ui.theme import apply_dialog_style
+from core.units import LENGTH_SCALES, unit_registry
 
 class DivideFrameDialog(QDialog):
 
@@ -59,6 +60,12 @@ class DivideFrameDialog(QDialog):
         self.radio_group = QButtonGroup(self)
 
         row = 0
+
+        grid.addWidget(QLabel("Length Unit (Absolute / Plane)"), row, 0)
+        self.combo_unit = QComboBox()
+        self.combo_unit.addItems(list(LENGTH_SCALES.keys()))
+        grid.addWidget(self.combo_unit, row, 1)
+        row += 1
 
         self.rb_number = QRadioButton("Divide into Specified Number of Frames")
         self.radio_group.addButton(self.rb_number)
@@ -150,7 +157,9 @@ class DivideFrameDialog(QDialog):
         self.rb_distance.toggled.connect(self._update_enabled_state)
         self.rb_coord_plane.toggled.connect(self._update_enabled_state)
         self.rb_grid_planes.toggled.connect(self._update_enabled_state)
+        self.combo_distance_type.currentIndexChanged.connect(self._update_enabled_state)
 
+        self.sync_default_unit()
         self.rb_number.setChecked(True)
         self._update_enabled_state()
 
@@ -186,6 +195,17 @@ class DivideFrameDialog(QDialog):
         lbl = QLabel("      " + text)
         return lbl
 
+    def selected_unit(self) -> str:
+        unit = self.combo_unit.currentText()
+        return unit if unit in LENGTH_SCALES else "m"
+
+    def sync_default_unit(self):
+        """Defaults the length unit selector to the active model display length unit."""
+        active = unit_registry.length_unit_name
+        idx = self.combo_unit.findText(active if active in LENGTH_SCALES else "m")
+        if idx >= 0:
+            self.combo_unit.setCurrentIndex(idx)
+
     def _update_enabled_state(self):
         for w in self._number_widgets:
             w.setEnabled(self.rb_number.isChecked())
@@ -193,8 +213,14 @@ class DivideFrameDialog(QDialog):
             w.setEnabled(self.rb_distance.isChecked())
         for w in self._plane_widgets:
             w.setEnabled(self.rb_coord_plane.isChecked())
+        uses_length_unit = (
+            (self.rb_distance.isChecked() and self.combo_distance_type.currentText() == "Absolute")
+            or self.rb_coord_plane.isChecked()
+        )
+        self.combo_unit.setEnabled(uses_length_unit)
 
     def _reset_defaults(self):
+        self.sync_default_unit()
         self.rb_number.setChecked(True)
         self.spin_num_frames.setValue(2)
         self.spin_ratio.setValue(1.0)
@@ -223,14 +249,17 @@ class DivideFrameDialog(QDialog):
             }
         if self.rb_intersections.isChecked():
             return self.MODE_INTERSECTIONS, {}
+        scale = LENGTH_SCALES[self.selected_unit()]
         if self.rb_distance.isChecked():
+            is_rel = (self.combo_distance_type.currentText() == "Relative")
+            val = self.spin_distance.value()
             return self.MODE_DISTANCE, {
-                "distance": self.spin_distance.value(),
-                "is_relative": (self.combo_distance_type.currentText() == "Relative"),
+                "distance": val if is_rel else (val / scale),
+                "is_relative": is_rel,
             }
         if self.rb_coord_plane.isChecked():
             return self.MODE_COORD_PLANE, {
                 "plane": self.combo_plane.currentText(),
-                "coordinate": self.spin_plane_coord.value(),
+                "coordinate": self.spin_plane_coord.value() / scale,
             }
         return self.MODE_GRID_PLANES, {}

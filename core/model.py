@@ -189,8 +189,6 @@ class StructuralModel:
         self._elem_counter = 1
         self._slab_counter = 1
 
-        self.add_load_pattern("DEAD", "DEAD", 1.0)
-
     @staticmethod
     def make_pushover_param_set(name):
         """
@@ -377,8 +375,13 @@ class StructuralModel:
             
         existing_indices = []
         for i, load in enumerate(self.loads):
-                                                                               
-            if hasattr(load, 'node_id') and load.node_id == node_id and load.pattern_name == pattern_name:
+            if (
+                hasattr(load, 'node_id')
+                and hasattr(load, 'fx')
+                and not hasattr(load, 'ux')
+                and load.node_id == node_id
+                and getattr(load, 'pattern_name', getattr(load, 'load_pattern_name', None)) == pattern_name
+            ):
                 existing_indices.append(i)
         
         if mode == "delete":

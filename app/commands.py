@@ -2062,3 +2062,120 @@ class CmdAssignAreaSolverMesh(QUndoCommand):
             if ae is not None:
                 ae.solver_mesh = copy.deepcopy(old)
         self.window.draw_both_canvases()
+
+
+class CmdMoveNodes(QUndoCommand):
+    """Atomic undoable Move backed by ModelState snapshots."""
+
+    def __init__(
+        self,
+        model,
+        main_window,
+        before,
+        after,
+        old_selected_nodes,
+        new_selected_nodes,
+        description="Move",
+    ):
+        super().__init__(description)
+        self.model = model
+        self.main_window = main_window
+        self.before = before
+        self.after = after
+        self.old_selected_nodes = list(old_selected_nodes)
+        self.new_selected_nodes = list(new_selected_nodes)
+        self.error = None
+
+    def _apply(self, state, rollback, selected_nodes):
+        from core.api.transactions import invalidate_results
+
+        self.error = None
+        window = self.main_window
+        if window is not None and getattr(window, "model", self.model) is not self.model:
+            self.error = "This move belongs to a previous model session."
+            self.setObsolete(True)
+            return
+
+        had_results = bool(
+            getattr(self.model, "has_results", False) or getattr(self.model, "results", None)
+        )
+        try:
+            state.apply(self.model)
+        except Exception as exc:
+            try:
+                rollback.apply(self.model)
+            except Exception:
+                pass
+            self.error = f"Move could not be applied: {exc}"
+            self.setObsolete(True)
+            return
+
+        invalidate_results(self.model)
+
+        if window is not None:
+            window._loads_only_refresh = False
+            window._supports_only_refresh = False
+            window.selected_node_ids = [
+                nid for nid in selected_nodes if nid in self.model.nodes
+            ]
+            from app.project_session import project_canvases
+
+            for cvs in project_canvases(window):
+                if hasattr(cvs, "invalidate_area_vbo"):
+                    cvs.invalidate_area_vbo()
+
+            if had_results:
+                callback = getattr(window, "_on_cli_inputs_changed", None)
+                if callback is not None:
+                    callback()
+
+            dlg = getattr(window, "move_dialog", None)
+            if dlg is not None and dlg.isVisible():
+                dlg.refresh_selection_summary()
+
+    def undo(self):
+        self._apply(self.before, self.after, self.old_selected_nodes)
+
+    def redo(self):
+        self._apply(self.after, self.before, self.new_selected_nodes)
+
+
+class CmdResetLabels(QUndoCommand):
+    """Undoable reset of node, frame, area, and slab labels back to defaults."""
+
+    _SPECS = (
+        ("nodes", "N"),
+        ("elements", "F"),
+        ("area_elements", "A"),
+        ("slabs", "S"),
+    )
+
+    def __init__(self, model, description="Reset Labels to Default"):
+        super().__init__(description)
+        self.model = model
+        self.changes = []
+        for attr, prefix in self._SPECS:
+            store = getattr(model, attr, None)
+            if not store:
+                continue
+            for obj_id, obj in store.items():
+                default_label = f"{prefix}{obj.id}"
+                old_label = getattr(obj, "label", None)
+                if old_label != default_label:
+                    self.changes.append((attr, obj_id, old_label, default_label))
+
+    @property
+    def has_changes(self) -> bool:
+        return bool(self.changes)
+
+    def redo(self):
+        for attr, obj_id, _old_label, default_label in self.changes:
+            obj = (getattr(self.model, attr, None) or {}).get(obj_id)
+            if obj is not None:
+                obj.label = default_label
+
+    def undo(self):
+        for attr, obj_id, old_label, _default_label in self.changes:
+            obj = (getattr(self.model, attr, None) or {}).get(obj_id)
+            if obj is not None:
+                obj.label = old_label

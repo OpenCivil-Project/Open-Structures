@@ -70,7 +70,7 @@ from PyQt6.QtGui import QActionGroup
 import pyqtgraph.opengl as gl
 from PyQt6.QtWidgets import QWidgetAction, QHBoxLayout
 
-from app.commands import CmdDrawFrame, CmdDeleteSelection, CmdReplicate, CmdDrawAreaElement, CmdDivideFrame, CmdJoinFrames
+from app.commands import CmdDrawFrame, CmdDeleteSelection, CmdReplicate, CmdDrawAreaElement, CmdDivideFrame, CmdJoinFrames, CmdMoveNodes
 from core.model_tree import ModelTreeDock
 from core.model import StructuralModel, LoadCase
 from app.canvas import MCanvas3D
@@ -340,6 +340,9 @@ class MainWindow(QMainWindow):
         self.picking_replicate = False 
         self.replicate_p1 = None      
         self.replicate_dialog = None
+        self.picking_move = False
+        self.move_p1 = None
+        self.move_dialog = None
         self.divide_frame_dialog = None
 
         self.draw_area_mode_active = False
@@ -490,29 +493,28 @@ class MainWindow(QMainWindow):
                                   
         reset_labels_action = QAction(qta.icon('fa5s.undo-alt', color='#6c757d', disabled_color='#cccccc'), "Reset Labels to Default", self)
         def reset_all_labels():
-            if not self.model: return
-            
-            for n in self.model.nodes.values():
-                n.label = f"N{n.id}"
-                
-            for el in self.model.elements.values():
-                el.label = f"F{el.id}"
-                
-            if hasattr(self.model, 'area_elements'):
-                for ae in self.model.area_elements.values():
-                    ae.label = f"A{ae.id}"
-                    
-            if hasattr(self.model, 'slabs'):
-                for sl in self.model.slabs.values():
-                    sl.label = f"S{sl.id}"
-                    
+            if not self.model:
+                return
+            if getattr(self, 'is_locked', False):
+                self.status.showMessage("Cannot modify model while locked. Unlock first.")
+                return
+            from app.commands import CmdResetLabels
+            cmd = CmdResetLabels(self.model)
+            if not cmd.has_changes:
+                self.status.showMessage("All labels are already set to default.")
+                return
+            self.add_command(cmd)
             self.status.showMessage("All labels successfully reverted to default.")
-            self.refresh_canvas()
-            
+
         reset_labels_action.triggered.connect(reset_all_labels)
         self.menu_edit.addAction(reset_labels_action)
 
         self._menu_header(self.menu_edit, "Modify")
+
+        move_action = QAction(qta.icon('fa5s.arrows-alt', color='#6c757d', disabled_color='#cccccc'), "Move...", self)
+        move_action.setShortcut("Ctrl+M")
+        move_action.triggered.connect(self.on_edit_move)
+        self.menu_edit.addAction(move_action)
                                   
         rep_action = QAction(qta.icon('fa5s.copy', color='#6c757d', disabled_color='#cccccc'), "Replicate...", self)
         rep_action.setShortcut("Ctrl+R") 
@@ -1406,6 +1408,8 @@ class MainWindow(QMainWindow):
     def _refresh_selection_overlay(self):
         for cvs in [self.canvas, self.canvas2]:
             cvs.update_selection_overlay(self.selected_ids, self.selected_node_ids, self.selected_area_ids, getattr(self, 'selected_link_ids', []), getattr(self, 'selected_tendon_ids', []))
+        if getattr(self, 'move_dialog', None) is not None and self.move_dialog.isVisible():
+            self.move_dialog.refresh_selection_summary()
 
     def _toolbar_zoom_in(self):
         """Zoom in button — simulates a scroll-up at canvas centre."""
@@ -2729,6 +2733,10 @@ class MainWindow(QMainWindow):
 
     def _on_sidebar_select_mode(self):
         """Kills any active drawing modes and returns to pure selection state."""
+        self.picking_replicate = False
+        self.replicate_p1 = None
+        self.picking_move = False
+        self.move_p1 = None
         if getattr(self, 'quick_area_mode_active', False):
             self.on_quick_area_finished()
                                                     
@@ -3043,6 +3051,8 @@ class MainWindow(QMainWindow):
         self._on_sidebar_select_mode()
         self.picking_replicate = False
         self.replicate_p1 = None
+        self.picking_move = False
+        self.move_p1 = None
         if not self.model.area_sections:
             QMessageBox.warning(self, "Error", "Define an Area Section Property first!")
             self.act_select.setChecked(True)
@@ -3208,6 +3218,25 @@ class MainWindow(QMainWindow):
         if self.beam_col_mode_active:
             self._place_beam_column_at()
             return
+        if self.picking_move:
+            if self.move_p1 is None:
+                self.move_p1 = (x, y, z)
+                self.status.showMessage("Move: Click Second Point...")
+            else:
+                x1, y1, z1 = self.move_p1
+                dx, dy, dz = x - x1, y - y1, z - z1
+
+                self.picking_move = False
+                self.move_p1 = None
+                for cvs in [self.canvas, self.canvas2]:
+                    cvs.snapping_enabled = False
+
+                if self.move_dialog:
+                    self.move_dialog.set_increments(dx, dy, dz)
+
+                self.status.showMessage("Move values set.")
+            return
+
         if self.picking_replicate:
             if self.replicate_p1 is None:
                 self.replicate_p1 = (x, y, z)
@@ -4268,9 +4297,172 @@ class MainWindow(QMainWindow):
             self.replicate_dialog.signal_pick_points.connect(self.start_replicate_picking)
             self.replicate_dialog.signal_apply.connect(self.on_replicate_apply)
 
+        self.replicate_dialog.sync_default_unit()
         self.replicate_dialog.show()
         self.replicate_dialog.raise_()
         self.replicate_dialog.activateWindow()
+
+    def _move_selection_summary_text(self) -> str:
+        if not self.model:
+            return "No active model."
+        from core.move_nodes import summarize_move_selection
+        info = summarize_move_selection(
+            self.model,
+            node_ids=self.selected_node_ids,
+            elem_ids=self.selected_ids,
+            area_ids=getattr(self, 'selected_area_ids', []),
+            link_ids=getattr(self, 'selected_link_ids', []),
+            cable_ids=getattr(self, 'selected_cable_ids', []),
+            tendon_ids=getattr(self, 'selected_tendon_ids', []),
+        )
+        total = info["total_nodes"]
+        if total == 0:
+            return "No objects selected. Select joints, frames, areas, or links."
+        parts = [f"{total} joint(s) will move ({info['direct_nodes']} selected"]
+        if info["extra_nodes"]:
+            parts[0] += f", {info['extra_nodes']} from elements)"
+        else:
+            parts[0] += ")"
+        connected = []
+        if info["affected_frames"]:
+            connected.append(f"{info['affected_frames']} frame(s)")
+        if info["affected_areas"]:
+            connected.append(f"{info['affected_areas']} area(s)")
+        if info["affected_links"]:
+            connected.append(f"{info['affected_links']} link(s)")
+        if connected:
+            parts.append("Affects " + ", ".join(connected) + ".")
+        return " · ".join(parts)
+
+    def on_edit_move(self):
+        if self.move_dialog is None:
+            from app.dialogs.move_dialog import MoveDialog
+            self.move_dialog = MoveDialog(self, summary_provider=self._move_selection_summary_text)
+            self.move_dialog.signal_pick_points.connect(self.start_move_picking)
+            self.move_dialog.signal_apply.connect(self.on_move_apply)
+
+        self.move_dialog.sync_default_unit()
+        self.move_dialog.refresh_selection_summary()
+        self.move_dialog.show()
+        self.move_dialog.raise_()
+        self.move_dialog.activateWindow()
+
+    def start_move_picking(self):
+        """Called when user clicks 'Pick Two Points' in Move dialog."""
+        if self.quick_area_mode_active:
+            self.on_quick_area_finished()
+        self.picking_replicate = False
+        self.replicate_p1 = None
+        self.picking_move = True
+        self.move_p1 = None
+        for cvs in [self.canvas, self.canvas2]:
+            cvs.snapping_enabled = True
+        self.status.showMessage("Move: Click First Point...")
+
+    def _format_bullet_list(self, items, limit=15) -> str:
+        shown = [f"• {msg}" for msg in items[:limit]]
+        if len(items) > limit:
+            shown.append(f"• ... and {len(items) - limit} more.")
+        return "\n".join(shown)
+
+    def on_move_apply(self):
+        if not self.model:
+            return
+        if getattr(self, 'is_locked', False):
+            QMessageBox.warning(self, "Model Locked", "Cannot move objects while model is locked. Unlock it first.")
+            return
+
+        from core.api.transactions import ModelState, clone_model
+        from core.move_nodes import apply_move_nodes, collect_move_node_ids, plan_move_nodes
+
+        node_ids = collect_move_node_ids(
+            self.model,
+            node_ids=self.selected_node_ids,
+            elem_ids=self.selected_ids,
+            area_ids=getattr(self, 'selected_area_ids', []),
+            link_ids=getattr(self, 'selected_link_ids', []),
+            cable_ids=getattr(self, 'selected_cable_ids', []),
+            tendon_ids=getattr(self, 'selected_tendon_ids', []),
+        )
+        if not node_ids:
+            QMessageBox.warning(self, "Selection", "Please select joints or elements to move first.")
+            return
+
+        dx = self.move_dialog.dx
+        dy = self.move_dialog.dy
+        dz = self.move_dialog.dz
+        merge = self.move_dialog.merge_duplicates
+
+        plan = plan_move_nodes(self.model, node_ids, dx, dy, dz, merge_duplicates=merge)
+        if plan.blockers:
+            QMessageBox.warning(
+                self,
+                "Cannot Move Selection",
+                "Move was blocked due to the following issue(s):\n\n" + self._format_bullet_list(plan.blockers),
+            )
+            return
+
+        diaphragm_policy = "keep"
+        if plan.diaphragm_conflicts:
+            conflict_msgs = [c["message"] for c in plan.diaphragm_conflicts]
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setWindowTitle("Move: Diaphragm Assignment Conflict")
+            box.setText(
+                "Moving will conflict with rigid diaphragm assignment(s):\n\n"
+                + self._format_bullet_list(conflict_msgs)
+                + "\n\nAllow and keep diaphragm assignments, or remove the conflicting assignment(s)?"
+            )
+            btn_allow = box.addButton("Allow (Keep)", QMessageBox.ButtonRole.AcceptRole)
+            btn_remove = box.addButton("Remove Assignment", QMessageBox.ButtonRole.DestructiveRole)
+            btn_cancel = box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(btn_cancel)
+            box.exec()
+            clicked = box.clickedButton()
+            if clicked == btn_cancel or clicked is None:
+                return
+            if clicked == btn_remove:
+                diaphragm_policy = "remove"
+
+        if plan.warnings or plan.reference_updates:
+            sections = []
+            if plan.warnings:
+                sections.append("Details:\n" + self._format_bullet_list(plan.warnings))
+            if plan.reference_updates:
+                sections.append("Joint ID references that will be updated:\n" + self._format_bullet_list(plan.reference_updates))
+            reply = QMessageBox.warning(
+                self,
+                "Confirm Move",
+                "\n\n".join(sections) + "\n\nProceed with Move?",
+                QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Ok,
+            )
+            if reply != QMessageBox.StandardButton.Ok:
+                return
+
+        try:
+            before = ModelState.capture(self.model)
+            candidate, origins = clone_model(self.model)
+            summary = apply_move_nodes(candidate, plan, diaphragm_policy=diaphragm_policy)
+            after = ModelState.capture(candidate, origins)
+        except Exception as exc:
+            QMessageBox.warning(self, "Move Failed", f"Could not apply move:\n{exc}")
+            return
+
+        old_sel = list(self.selected_node_ids)
+        new_sel = list(dict.fromkeys(plan.merge_map.get(nid, nid) for nid in old_sel))
+        cmd = CmdMoveNodes(self.model, self, before, after, old_sel, new_sel)
+        self.add_command(cmd)
+        if getattr(cmd, "error", None):
+            QMessageBox.warning(self, "Move Failed", cmd.error)
+            return
+
+        self.move_dialog.last_apply_succeeded = True
+        self.move_dialog.refresh_selection_summary()
+        self.status.showMessage(
+            f"Moved {summary['moved']} joint(s)"
+            + (f", merged {summary['merged']} duplicate joint(s)." if summary['merged'] else ".")
+        )
 
     def on_replicate_apply(self):
         if (not self.selected_ids and not self.selected_node_ids
@@ -4448,6 +4640,8 @@ class MainWindow(QMainWindow):
         """Called when user clicks 'Pick Two Points' in dialog"""
         if self.quick_area_mode_active:
             self.on_quick_area_finished()
+        self.picking_move = False
+        self.move_p1 = None
         self.picking_replicate = True
         self.replicate_p1 = None
         for cvs in [self.canvas, self.canvas2]:
@@ -4478,6 +4672,7 @@ class MainWindow(QMainWindow):
             from app.dialogs.divide_frame_dialog import DivideFrameDialog
             self.divide_frame_dialog = DivideFrameDialog(self)
             self.divide_frame_dialog.signal_apply.connect(self.on_divide_frame_apply)
+        self.divide_frame_dialog.sync_default_unit()
         self.divide_frame_dialog.show()
         self.divide_frame_dialog.raise_()
         self.divide_frame_dialog.activateWindow()

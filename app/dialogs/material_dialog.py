@@ -15,7 +15,7 @@ from PyQt6.QtCore import Qt, QPointF, QRectF
 from core.properties import (Material, NonlinearMaterialData, ManderConfinementData, MaterialDamping,
                              derived_materials, hinge_fiber_users, refresh_derived_twins)
 from core.units import unit_registry, FORCE_SCALES, LENGTH_SCALES, stress_unit_label
-from core.integrity_checks import check_material_in_use
+from core.integrity_checks import check_material_in_use, is_duplicate_name, next_unique_name
 from app.ui.theme import apply_dialog_style, SkeletonOverlay
 from app.ui.details_panel import DetailsPanel
 from app.material_preview_runner import (
@@ -118,6 +118,7 @@ class MaterialEditor(QDialog):
         self.setWindowTitle("Material Property Data")
         self.resize(430, 600)                                                                 
         self.model = model
+        self._original_name = material.name if material is not None else None
         self.material_data: Material | None = None
         self.selected_color = (0.7, 0.7, 0.7, 1.0)
 
@@ -142,7 +143,8 @@ class MaterialEditor(QDialog):
         id_form  = QFormLayout(id_group)
         id_form.setVerticalSpacing(6)
 
-        self.name_edit = QLineEdit("Mat1")
+        default_name = next_unique_name("Mat", getattr(model, "materials", {})) if material is None else material.name
+        self.name_edit = QLineEdit(default_name)
         id_form.addRow("Name:", self.name_edit)
 
         self.type_combo = QComboBox()
@@ -441,6 +443,18 @@ class MaterialEditor(QDialog):
         )
 
     def _save_data(self):
+        name = self.name_edit.text().strip()
+        if not name:
+            QMessageBox.warning(self, "Input Error", "Material name cannot be empty.")
+            return
+        if is_duplicate_name(name, getattr(self.model, "materials", {}), self._original_name):
+            QMessageBox.warning(
+                self,
+                "Duplicate Name",
+                f"A material named '{name}' already exists.\nPlease choose a different name.",
+            )
+            return
+
         try:
             ss = self._stress_scale()
             gs = self._gamma_scale()
@@ -454,7 +468,7 @@ class MaterialEditor(QDialog):
             nu       = float(self.input_nu.text()  or 0)
 
             new_mat = Material(
-                name    = self.name_edit.text().strip() or "Mat1",
+                name    = name,
                 E       = base_E,
                 nu      = nu,
                 density = base_rho,

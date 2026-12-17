@@ -16,7 +16,7 @@ from core.properties import (RectangularSection, ISection, Material,
                              PipeSection, TubeSection, TrapezoidalSection,
                              TeeSection, tee_geometry, ArbitrarySection)
 from app.section_designer.section_designer_dialog import SectionDesignerDialog
-from core.integrity_checks import check_section_in_use
+from core.integrity_checks import check_section_in_use, is_duplicate_name
 from app.dialogs.section_manager_dialog import ShapeCard, AddFrameSectionPropertyDialog
 from app.ui.theme import (apply_dialog_style, COLORS, SIZES, section_map_palette,
                           on_theme_changed, off_theme_changed, ExpandableSearchBar)
@@ -1133,14 +1133,13 @@ class AddSectionDialog(QDialog):
             return
         
         original_name = self.section_data.name if self.section_data else None
-        if name != original_name and name in self.model.sections:
-            reply = QMessageBox.question(
-                self, "Duplicate Name", 
-                f"A section named '{name}' already exists. Do you want to overwrite it?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        if is_duplicate_name(name, self.model.sections, original_name):
+            QMessageBox.warning(
+                self,
+                "Duplicate Name",
+                f"A section named '{name}' already exists.\nPlease choose a different name.",
             )
-            if reply == QMessageBox.StandardButton.No:
-                return
+            return
 
         mat_name = self.mat_combo.currentText()
         if not mat_name:

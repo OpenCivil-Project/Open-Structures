@@ -1,7 +1,14 @@
+import math
+
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, 
                              QLineEdit, QPushButton, QCheckBox, QGroupBox, 
-                             QTabWidget, QWidget, QDialogButtonBox, QMessageBox)
+                             QTabWidget, QWidget, QDialogButtonBox, QMessageBox,
+                             QComboBox)
 from PyQt6.QtCore import pyqtSignal
+
+from app.ui.theme import apply_dialog_style
+from core.move_nodes import format_length_input
+from core.units import LENGTH_SCALES, unit_registry
 
 class ReplicateDialog(QDialog):
                                                         
@@ -13,6 +20,7 @@ class ReplicateDialog(QDialog):
         self.setWindowTitle("Replicate")
         self.resize(350, 400)
         self.setModal(False)
+        apply_dialog_style(self)
         
         self.dx = 0.0
         self.dy = 0.0
@@ -34,6 +42,14 @@ class ReplicateDialog(QDialog):
         
         grp_inc = QGroupBox("Increments (Global)")
         inc_layout = QVBoxLayout()
+
+        row_u = QHBoxLayout()
+        row_u.addWidget(QLabel("Unit:"))
+        self.combo_unit = QComboBox()
+        self.combo_unit.addItems(list(LENGTH_SCALES.keys()))
+        row_u.addWidget(self.combo_unit)
+        inc_layout.addLayout(row_u)
+        self.sync_default_unit()
         
         row_x = QHBoxLayout()
         row_x.addWidget(QLabel("dx:"))
@@ -90,40 +106,57 @@ class ReplicateDialog(QDialog):
         self.hide()
         self.signal_pick_points.emit()
 
+    def selected_unit(self) -> str:
+        unit = self.combo_unit.currentText()
+        return unit if unit in LENGTH_SCALES else "m"
+
+    def sync_default_unit(self):
+        """Defaults the unit box to the active model display length unit."""
+        active = unit_registry.length_unit_name
+        idx = self.combo_unit.findText(active if active in LENGTH_SCALES else "m")
+        if idx >= 0:
+            self.combo_unit.setCurrentIndex(idx)
+
     def set_increments(self, dx, dy, dz):
-        """Called by Main Window after picking points"""
-        self.input_dx.setText(f"{dx:.3f}")
-        self.input_dy.setText(f"{dy:.3f}")
-        self.input_dz.setText(f"{dz:.3f}")
+        """Called by Main Window after picking points (values arrive in SI meters)."""
+        scale = LENGTH_SCALES[self.selected_unit()]
+        self.input_dx.setText(format_length_input(dx * scale))
+        self.input_dy.setText(format_length_input(dy * scale))
+        self.input_dz.setText(format_length_input(dz * scale))
         self.show()                 
         self.raise_()
 
     def _parse_inputs(self):
         """Reads and validates the input fields. Returns True on success.
-        Shows a message and returns False on bad input, instead of failing silently."""
+        Converts entered values from the selected length unit into SI meters."""
         try:
-            dx = float(self.input_dx.text())
-            dy = float(self.input_dy.text())
-            dz = float(self.input_dz.text())
+            dx_disp = float(self.input_dx.text())
+            dy_disp = float(self.input_dy.text())
+            dz_disp = float(self.input_dz.text())
             num = int(self.input_num.text())
         except ValueError:
             QMessageBox.warning(self, "Invalid Input",
                                 "dx, dy, and dz must be numbers, and Number must be a whole number.")
             return False
 
+        if not all(math.isfinite(v) for v in (dx_disp, dy_disp, dz_disp)):
+            QMessageBox.warning(self, "Invalid Input", "dx, dy, and dz must be finite numbers.")
+            return False
+
         if num < 1:
             QMessageBox.warning(self, "Invalid Input", "Number must be at least 1.")
             return False
 
-        if dx == 0 and dy == 0 and dz == 0 and not self.chk_delete.isChecked():
+        if dx_disp == 0 and dy_disp == 0 and dz_disp == 0 and not self.chk_delete.isChecked():
             QMessageBox.warning(self, "Invalid Input",
                                 "dx, dy and dz are all zero, so the copies would land "
                                 "on the originals.")
             return False
 
-        self.dx = dx
-        self.dy = dy
-        self.dz = dz
+        scale = LENGTH_SCALES[self.selected_unit()]
+        self.dx = dx_disp / scale
+        self.dy = dy_disp / scale
+        self.dz = dz_disp / scale
         self.num = num
         self.delete_original = self.chk_delete.isChecked()
         return True

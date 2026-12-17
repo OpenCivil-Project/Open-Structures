@@ -115,3 +115,20 @@ def check_link_property_in_use(model, prop_name):
         "Delete or reassign those links first, then try again."
     )
     return True, msg
+
+
+def next_unique_name(base: str, existing) -> str:
+    """Return 'base1', 'base2', ... that is not in `existing`."""
+    idx = 1
+    while f"{base}{idx}" in existing:
+        idx += 1
+    return f"{base}{idx}"
+
+
+def is_duplicate_name(name: str, existing, original_name: str | None = None) -> bool:
+    """True if `name` collides with an entry in `existing` (excluding `original_name`)."""
+    if not existing:
+        return False
+    if original_name is not None and name == original_name:
+        return False
+    return name in existing

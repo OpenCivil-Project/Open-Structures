@@ -1228,6 +1228,15 @@ class SectionDesignerDialog(QDialog):
         if not name:
             QMessageBox.warning(self, "Name required", "Please enter a section name.")
             return
+        from core.integrity_checks import is_duplicate_name
+        original_name = self.section_data.name if self.section_data is not None else None
+        if is_duplicate_name(name, getattr(self.model, "sections", {}), original_name):
+            QMessageBox.warning(
+                self,
+                "Duplicate Name",
+                f"A section named '{name}' already exists.\nPlease choose a different name.",
+            )
+            return
         if not self._computed_props:
             QMessageBox.warning(self, "No section",
                 "Draw and close a polygon first.")

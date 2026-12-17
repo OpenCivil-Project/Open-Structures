@@ -15,7 +15,7 @@ VIEW_SETTING_KEYS = (
 
 _PROJECT_DIALOG_NAMES = frozenset((
     'draw_dialog', 'draw_area_dialog', 'draw_link1_dialog', 'draw_link2_dialog',
-    'quick_area_dialog', 'cross_brace_dialog', 'beam_col_dialog', 'replicate_dialog',
+    'quick_area_dialog', 'cross_brace_dialog', 'beam_col_dialog', 'replicate_dialog', 'move_dialog',
     'divide_frame_dialog', 'restraint_dlg', 'joint_spring_dlg', 'joint_mass_dlg', 'constraint_dlg',
     'joint_load_dlg', 'joint_disp_dlg', 'frame_load_dlg', 'release_dlg', 'axis_dlg',
     'insertion_dlg', 'end_offset_dlg', 'point_load_dlg', 'frame_hinge_dlg',
@@ -31,7 +31,7 @@ _PROJECT_DIALOG_NAMES = frozenset((
 
 _OPTIONAL_DIALOG_NAMES = frozenset((
     'draw_dialog', 'draw_area_dialog', 'draw_link1_dialog', 'draw_link2_dialog',
-    'quick_area_dialog', 'cross_brace_dialog', 'beam_col_dialog', 'replicate_dialog',
+    'quick_area_dialog', 'cross_brace_dialog', 'beam_col_dialog', 'replicate_dialog', 'move_dialog',
     'divide_frame_dialog', 'forces_dialog', 'reactions_dialog', '_deformed_dlg',
     '_plot_functions_dlg', '_pushover_dlg', '_os_diag_dlg', '_hinge_results_dlg',
     '_node_res_dlg', '_sec_viewer_dlg', '_solid_analysis_dialog', '_progress_dialog',
@@ -178,10 +178,12 @@ def clear_project_session(window):
         setattr(window, name, [])
     for name in ('draw_mode_active', 'draw_area_mode_active', 'draw_link1_mode_active',
                  'draw_link2_mode_active', 'quick_area_mode_active',
-                 'cross_brace_mode_active', 'beam_col_mode_active', 'picking_replicate'):
+                 'cross_brace_mode_active', 'beam_col_mode_active', 'picking_replicate',
+                 'picking_move'):
         setattr(window, name, False)
     window.draw_start_node = None
     window.replicate_p1 = None
+    window.move_p1 = None
     window._current_area_nodes = []
     window._pending_analysis_args = None
     window._view_overrides = {}

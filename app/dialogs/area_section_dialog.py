@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor
-from core.integrity_checks import check_area_section_in_use
+from core.integrity_checks import check_area_section_in_use, is_duplicate_name, next_unique_name
 
 try:
     from app.ui.theme import apply_dialog_style
@@ -125,6 +125,8 @@ class ShellSectionDialog(QDialog):
         self._build_ui()
         if section:
             self._populate(section)
+        else:
+            self.eName.setText(next_unique_name("ASEC", getattr(self.model, "area_sections", {})))
 
     def _build_ui(self):
         root = QVBoxLayout(self)
@@ -289,7 +291,8 @@ class ShellSectionDialog(QDialog):
         if not name:
             QMessageBox.warning(self, "Input Error", "Section Name cannot be empty.")
             return
-        if self._source is None and name in self.model.area_sections:
+        original_name = self._source.name if self._source is not None else None
+        if is_duplicate_name(name, self.model.area_sections, original_name):
             QMessageBox.warning(self, "Duplicate Name",
                                 f"A section named '{name}' already exists.")
             return
@@ -331,6 +334,8 @@ class TributarySlabSectionDialog(QDialog):
         self._build_ui()
         if section:
             self._populate(section)
+        else:
+            self.eName.setText(next_unique_name("SLAB", getattr(self.model, "area_sections", {})))
 
     def _build_ui(self):
         root = QVBoxLayout(self)
@@ -395,7 +400,8 @@ class TributarySlabSectionDialog(QDialog):
         if not name:
             QMessageBox.warning(self, "Input Error", "Section Name cannot be empty.")
             return
-        if self._source is None and name in self.model.area_sections:
+        original_name = self._source.name if self._source is not None else None
+        if is_duplicate_name(name, self.model.area_sections, original_name):
             QMessageBox.warning(self, "Duplicate Name",
                                 f"A section named '{name}' already exists.")
             return
@@ -434,6 +440,8 @@ class PlaneSectionDialog(QDialog):
         self._build_ui()
         if section:
             self._populate(section)
+        else:
+            self.eName.setText(next_unique_name("PLANE", getattr(self.model, "area_sections", {})))
 
     def _build_ui(self):
         root = QVBoxLayout(self)
@@ -533,7 +541,8 @@ class PlaneSectionDialog(QDialog):
         if not name:
             QMessageBox.warning(self, "Input Error", "Section Name cannot be empty.")
             return
-        if self._source is None and name in self.model.area_sections:
+        original_name = self._source.name if self._source is not None else None
+        if is_duplicate_name(name, self.model.area_sections, original_name):
             QMessageBox.warning(self, "Duplicate Name",
                                 f"A section named '{name}' already exists.")
             return
@@ -571,6 +580,8 @@ class AsolidSectionDialog(QDialog):
         self._build_ui()
         if section:
             self._populate(section)
+        else:
+            self.eName.setText(next_unique_name("ASOLID", getattr(self.model, "area_sections", {})))
 
     def _build_ui(self):
         root = QVBoxLayout(self)
@@ -678,7 +689,8 @@ class AsolidSectionDialog(QDialog):
         if not name:
             QMessageBox.warning(self, "Input Error", "Section Name cannot be empty.")
             return
-        if self._source is None and name in self.model.area_sections:
+        original_name = self._source.name if self._source is not None else None
+        if is_duplicate_name(name, self.model.area_sections, original_name):
             QMessageBox.warning(self, "Duplicate Name",
                                 f"A section named '{name}' already exists.")
             return
