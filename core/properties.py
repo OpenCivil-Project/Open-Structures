@@ -1282,6 +1282,99 @@ class ArbitrarySection(GeneralSection):
         """
         return [(y - self._y_c, z - self._z_c) for y, z in self.vertices]
 
+
+@dataclass
+class NonprismaticSegment:
+    """One ETABS-style segment of a NonprismaticSection."""
+    start_section: str
+    end_section: str
+    length: float = 1.0
+    length_type: str = "Absolute"
+    ei33_variation: str = "Linear"
+    ei22_variation: str = "Linear"
+
+    def to_dict(self):
+        return {
+            "start_section": str(self.start_section),
+            "end_section": str(self.end_section),
+            "length": float(self.length),
+            "length_type": str(self.length_type),
+            "ei33_variation": str(self.ei33_variation),
+            "ei22_variation": str(self.ei22_variation),
+        }
+
+    @staticmethod
+    def from_dict(d):
+        if not d:
+            return None
+        known = NonprismaticSegment.__dataclass_fields__.keys()
+        clean = {k: v for k, v in d.items() if k in known}
+        return NonprismaticSegment(
+            start_section=str(clean.get("start_section", "")),
+            end_section=str(clean.get("end_section", "")),
+            length=float(clean.get("length", 1.0)),
+            length_type=str(clean.get("length_type", "Absolute")),
+            ei33_variation=str(clean.get("ei33_variation", "Linear")),
+            ei22_variation=str(clean.get("ei22_variation", "Linear")),
+        )
+
+
+class NonprismaticSection(Section):
+    """ETABS-style multi-segment tapered/stepped frame section."""
+    is_nonprismatic = True
+
+    def __init__(self, name, material, segments=None, color=None, notes="", sections_map=None):
+        super().__init__(name, material, color)
+        self.segments = [
+            s if isinstance(s, NonprismaticSegment) else NonprismaticSegment.from_dict(s)
+            for s in (segments or [])
+        ]
+        self.notes = str(notes or "")
+        self._preview_coords = []
+        self._bbox_start = (0.0, 0.0, 0.0, 0.0)
+        self._bbox_end = (0.0, 0.0, 0.0, 0.0)
+        if sections_map is not None:
+            self.sync_summary(sections_map)
+
+    def referenced_section_names(self):
+        names = set()
+        for seg in self.segments:
+            if seg.start_section:
+                names.add(seg.start_section)
+            if seg.end_section:
+                names.add(seg.end_section)
+        return names
+
+    def sync_summary(self, sections_map):
+        """Sync display fallback properties and cached end bboxes from referenced sections."""
+        if not self.segments or not sections_map:
+            return
+        start_sec = sections_map.get(self.segments[0].start_section)
+        end_sec = sections_map.get(self.segments[-1].end_section)
+        if start_sec is not None:
+            if getattr(start_sec, "material", None) is not None:
+                self.material = start_sec.material
+            # Display fallbacks only; solver always integrates segment-by-segment.
+            for attr in ("A", "J", "I33", "I22", "Asy", "Asz",
+                         "S33", "S22", "Z33", "Z22", "r33", "r22"):
+                setattr(self, attr, float(getattr(start_sec, attr, 0.0)))
+            self._preview_coords = list(start_sec.get_shape_coords())
+            self._bbox_start = tuple(start_sec.get_bbox_offsets())
+        if end_sec is not None:
+            self._bbox_end = tuple(end_sec.get_bbox_offsets())
+
+    def get_shape_coords(self):
+        """Display fallback polygon (start section); nonprismatic-aware callers sample per station."""
+        return list(self._preview_coords)
+
+    def get_bbox_offsets(self, end="start"):
+        """Return cached (y_left, y_right, z_bot, z_top) at 'start' (i-end) or 'end' (j-end)."""
+        return tuple(self._bbox_end if end == "end" else self._bbox_start)
+
+    def __repr__(self):
+        return f"NonprismaticSection({self.name}, {len(self.segments)} segs)"
+
+
 class AreaSection:
     """
     Base class for 2D area element sections (Shell, Plane, Asolid).

@@ -1186,7 +1186,11 @@ class ManderDataDialog(QDialog):
         
         self.combo_frame_sec = QComboBox()
                                                     
-        concrete_sections = [name for name, sec in self.model.sections.items() if getattr(sec.material, "mat_type", "").lower() == "concrete"]
+        concrete_sections = [
+            name for name, sec in self.model.sections.items()
+            if not getattr(sec, "is_nonprismatic", False)
+            and getattr(getattr(sec, "material", None), "mat_type", "").lower() == "concrete"
+        ]
         self.combo_frame_sec.addItems(concrete_sections)
         self.combo_frame_sec.setEnabled(False)                                        
         

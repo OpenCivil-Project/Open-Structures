@@ -1,10 +1,11 @@
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, 
                              QListWidget, QPushButton, QFormLayout, QComboBox, 
-                             QGroupBox, QGridLayout, QFrame)
+                             QGroupBox, QGridLayout, QFrame, QMessageBox)
 from PyQt6.QtCore import Qt, QRect, QRectF, QPointF, QTimer
 from PyQt6.QtGui import QPainter, QColor, QPen, QBrush, QPainterPath, QPolygonF
 from app.section_designer.section_designer_dialog import SectionDesignerDialog
 from app.ui.theme import apply_dialog_style
+from core.nonprismatic import is_nonprismatic_section
 
 class ShapeCard(QFrame):
     """Clickable visual card for section selection."""
@@ -137,6 +138,19 @@ class ShapeCard(QFrame):
             p.drawRect(QRectF(cx - 22, cy - 25, 30, 30))
             p.drawEllipse(QPointF(cx + 5, cy + 5), 18, 18)
 
+        elif self.shape_id == "nonprism":
+            poly = QPolygonF([
+                QPointF(cx - 28, cy - 16),
+                QPointF(cx - 10, cy - 10),
+                QPointF(cx + 10, cy - 10),
+                QPointF(cx + 28, cy - 16),
+                QPointF(cx + 28, cy + 16),
+                QPointF(cx + 10, cy + 10),
+                QPointF(cx - 10, cy + 10),
+                QPointF(cx - 28, cy + 16),
+            ])
+            p.drawPolygon(poly)
+
         p.setPen(QPen(QColor("#1A1A1A")))
         font = p.font()
         font.setPointSize(8)
@@ -207,6 +221,7 @@ class AddFrameSectionPropertyDialog(QDialog):
             cards_to_show = [
                 ("gen", "General", 6),
                 ("sec_designer", "Section Designer", -1),
+                ("nonprism", "Nonprismatic", -5),
             ]
         elif cat == "Import":
             cards_to_show = [
@@ -250,6 +265,23 @@ class AddFrameSectionPropertyDialog(QDialog):
                 self.main_manager.model.add_section(dlg.result_section)
                 self.main_manager.refresh_list()
             
+        elif internal_index == -5:
+            has_prismatic = any(
+                not is_nonprismatic_section(s)
+                for s in self.main_manager.model.sections.values()
+            )
+            if not has_prismatic:
+                QMessageBox.warning(
+                    self.main_manager,
+                    "Prismatic Section Required",
+                    "Define at least one prismatic frame section before creating a Nonprismatic section.",
+                )
+                return
+            from app.dialogs.nonprismatic_section_dialog import NonprismaticSectionDialog
+            dlg = NonprismaticSectionDialog(self.main_manager.model, parent=self.main_manager)
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                self.main_manager.refresh_list()
+
         else:                            
             from app.dialogs.section_dialog import AddSectionDialog
             dlg = AddSectionDialog(self.main_manager.model, parent=self.main_manager,

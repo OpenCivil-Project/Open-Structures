@@ -86,6 +86,16 @@ SOLVER_ERRORS = {
         "desc": "The solver supports Shell (Thin/Thick), Plate (Thin/Thick) and Membrane sections. Layered/Nonlinear shells and Plane / Asolid sections are not solved.",
         "fix": "Assign a Shell, Plate or Membrane section to the area (or mark it as a Tributary Area slab if it is only a load distributor)."
     },
+    "E209": {
+        "title": "Nonprismatic Section Not Supported",
+        "desc": "One or more frame elements use a Nonprismatic section in an analysis type or solver mode that does not support nonprismatic members.",
+        "fix": "Use Linear Static or Modal analysis for nonprismatic frame elements, or assign a prismatic section."
+    },
+    "E210": {
+        "title": "Invalid Nonprismatic Segment Layout",
+        "desc": "A nonprismatic section's Absolute segment lengths exceed the element's clear span, leave no room for Proportional segments, or do not sum to the clear span.",
+        "fix": "Edit the nonprismatic section segments (Absolute/Proportional lengths) or the element's rigid end offsets."
+    },
 
     "E301": {
         "title": "Structure is Unstable (Singular Matrix)",

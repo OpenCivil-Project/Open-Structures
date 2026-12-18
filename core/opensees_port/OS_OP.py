@@ -140,6 +140,18 @@ class OpenCivilToOpenSees:
 
     def build_model(self, case_name=None):
         """Build geometry and constraints for the requested case and its prerequisite loads."""
+        for eid, el in self.elements.items():
+            sec = self.sections.get(el.get("sec_name"))
+            if sec and sec.get("type") == "nonprismatic":
+                try:
+                    from error_definitions import SolverException
+                except ImportError:
+                    from core.solver.linear_static.error_definitions import SolverException
+                raise SolverException(
+                    "E209",
+                    f"Element {eid} uses nonprismatic section '{el.get('sec_name')}'. "
+                    "OpenSees nonprismatic solver support is not enabled yet (Phase 1 guard)."
+                )
         if case_name is not None:
             from core.opensees_port.os_case_scope import case_patterns
             self.case_name = case_name
@@ -649,6 +661,15 @@ class OpenCivilToOpenSees:
 
     def _check_unsupported_data(self):
         scope = getattr(self, "chain_patterns", None)
+        sections_by_name = {s.get("name"): s for s in self.d.get("sections", []) if s.get("name")}
+        np_els = [
+            el.get("id") for el in self.d.get("elements", [])
+            if (sections_by_name.get(el.get("sec_name")) or {}).get("type") == "nonprismatic"
+        ]
+        if np_els:
+            self.unsupported.append(
+                f"{len(np_els)} frame element(s) use nonprismatic sections (not supported in this Phase 1 guard)"
+            )
         for load in self.d.get('loads', []):
             if scope is not None and load.get("pattern") not in scope:
                 continue

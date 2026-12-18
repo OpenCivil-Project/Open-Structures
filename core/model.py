@@ -5,9 +5,11 @@ from core.compact_json import write_json
 from core.mesh import Node, FrameElement, TendonObject
 from core.properties import (Material, RectangularSection, ISection, GeneralSection,
                              CircularSection, OctagonalSection, PipeSection, TubeSection, TrapezoidalSection,
-                             TeeSection, ArbitrarySection, ShellSection, PlaneSection, AsolidSection,
+                             TeeSection, ArbitrarySection, NonprismaticSection, NonprismaticSegment,
+                             ShellSection, PlaneSection, AsolidSection,
                              AreaSection, TendonSection, ReinforcementData, NonlinearMaterialData,
                              MaterialDamping, HingeProperty)
+from core.nonprismatic import is_nonprismatic_section
 from core.grid import GridLines
 from core.boundary import apply_restraint, Restraint
 from core.mesh import Slab, AreaElement 
@@ -721,9 +723,11 @@ class StructuralModel:
 
         _p(f"Saving {len(self.sections)} frame section(s)...")
         for sec in self.sections.values():
+            if isinstance(sec, NonprismaticSection):
+                sec.sync_summary(self.sections)
             sec_data = {
                 "name": sec.name,
-                "mat_name": sec.material.name,
+                "mat_name": sec.material.name if getattr(sec, "material", None) else "",
                 "color": sec.color,
                 "modifiers": sec.modifiers,
                 "properties": {
@@ -736,7 +740,15 @@ class StructuralModel:
                     "theta_p": getattr(sec, 'theta_p', 0.0)
                 }
             }
-            if isinstance(sec, RectangularSection):
+            if isinstance(sec, NonprismaticSection):
+                sec_data.update({
+                    "type": "nonprismatic",
+                    "notes": getattr(sec, "notes", ""),
+                    "segments": [seg.to_dict() for seg in sec.segments],
+                    "bbox_start": list(sec.get_bbox_offsets("start")),
+                    "bbox_end": list(sec.get_bbox_offsets("end")),
+                })
+            elif isinstance(sec, RectangularSection):
                 sec_data.update({"type": "rectangular", "b": sec.b, "h": sec.h})
             elif isinstance(sec, ISection):
                 sec_data.update({"type": "i_section", "h": sec.h, "w_top": sec.w_top, "t_top": sec.t_top, "w_bot": sec.w_bot, "t_bot": sec.t_bot, "t_web": sec.t_web})
@@ -1184,7 +1196,11 @@ class StructuralModel:
             self.add_material(mat)
 
         _p(f"Loading {len(data.get('sections', []))} frame section(s)...")
+        pending_nonprismatic = []
         for s_data in data["sections"]:
+            if s_data.get("type") == "nonprismatic":
+                pending_nonprismatic.append(s_data)
+                continue
             mat = self.materials.get(s_data["mat_name"])
             if not mat: continue 
             sec = None
@@ -1244,6 +1260,31 @@ class StructuralModel:
                 if "reinforcement" in s_data:
                     sec.reinforcement = ReinforcementData.from_dict(s_data["reinforcement"])
                 self.add_section(sec)
+
+        for s_data in pending_nonprismatic:
+            segments = [
+                NonprismaticSegment.from_dict(seg_d)
+                for seg_d in s_data.get("segments", [])
+                if seg_d
+            ]
+            mat = self.materials.get(s_data.get("mat_name"))
+            if mat is None and segments:
+                first_sec = self.sections.get(segments[0].start_section)
+                if first_sec is not None:
+                    mat = getattr(first_sec, "material", None)
+            if mat is None:
+                continue
+            sec = NonprismaticSection(
+                s_data["name"],
+                mat,
+                segments=segments,
+                color=tuple(s_data["color"]) if "color" in s_data else None,
+                notes=s_data.get("notes", ""),
+                sections_map=self.sections,
+            )
+            if "modifiers" in s_data:
+                sec.modifiers = s_data["modifiers"]
+            self.add_section(sec)
 
         _p(f"Loading {len(data.get('hinge_properties', []))} hinge propert(y/ies)...")
         for hp_data in data.get("hinge_properties", []):
@@ -3344,11 +3385,17 @@ class StructuralModel:
         if element_id not in self.elements:
             raise KeyError(f"Element {element_id} does not exist.")
 
+        el = self.elements[element_id]
+        if is_nonprismatic_section(getattr(el, "section", None)):
+            raise ValueError(
+                f"Frame {element_id} uses nonprismatic section '{el.section.name}'. "
+                "Dividing nonprismatic frames is not supported."
+            )
+
         clean_t = sorted(set(round(float(t), 9) for t in t_values if tol < t < 1 - tol))
         if not clean_t:
             raise ValueError("No valid interior division points (must fall strictly between the two end joints).")
 
-        el = self.elements[element_id]
         n_i, n_j = el.node_i, el.node_j
         p_i = np.array([n_i.x, n_i.y, n_i.z])
         p_j = np.array([n_j.x, n_j.y, n_j.z])
@@ -3658,6 +3705,14 @@ class StructuralModel:
         for eid in element_ids:
             if eid not in self.elements:
                 raise KeyError(f"Element {eid} does not exist.")
+        nonprism_ids = [
+            eid for eid in element_ids
+            if is_nonprismatic_section(getattr(self.elements[eid], "section", None))
+        ]
+        if nonprism_ids:
+            raise ValueError(
+                f"Cannot join frame(s) {nonprism_ids}: joining frames with nonprismatic sections is not supported."
+            )
         if keep_props_from_id not in element_ids:
             raise ValueError("keep_props_from_id must be one of the selected frames.")
 

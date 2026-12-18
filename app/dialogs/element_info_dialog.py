@@ -361,7 +361,17 @@ class ObjectInfoDialog(QDialog):
         elif isinstance(self.obj, FrameElement):
             sec = self.obj.section
             self.add_row(table, "Section Property", sec.name, bold=True)
-            self.add_row(table, "Material", sec.material.name)
+            mat_name = getattr(getattr(sec, "material", None), "name", "—")
+            self.add_row(table, "Material", mat_name)
+            if getattr(sec, "is_nonprismatic", False):
+                segs = getattr(sec, "segments", ())
+                self.add_row(table, "Section Shape", f"Nonprismatic ({len(segs)} segment{'s' if len(segs) != 1 else ''})")
+                for idx, seg in enumerate(segs, start=1):
+                    self.add_row(
+                        table,
+                        f"Segment {idx}",
+                        f"{seg.start_section} -> {seg.end_section} ({seg.length_type}: {seg.length:.4g})",
+                    )
             
             self.add_row(table, "Insertion Point & Offsets", "", sub_header=True)
             cp = getattr(self.obj, 'cardinal_point', 10)

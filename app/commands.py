@@ -3,6 +3,7 @@ import copy
 from core.loads import MemberPointLoad, GroundDisplacement, CableDistributedLoad
                                                                          
 from core.model import NodalLoad, MemberLoad
+from core.nonprismatic import is_nonprismatic_section
 
 class CmdDrawFrame(QUndoCommand):
 
@@ -43,18 +44,20 @@ class CmdDrawFrame(QUndoCommand):
         el.do_not_transform_stiffness = self.no_transform
         
         if self.cardinal_point != 10:
-                                                                             
-            el.cardinal_point = self.cardinal_point
-            cy, cz = el.get_cardinal_offsets()
-            
-            v1, v2, v3 = el.get_local_axes()
-            
-            global_offset = (cy * v2) + (cz * v3)
-            
-            el.joint_offset_i = global_offset
-            el.joint_offset_j = global_offset
-            
-            el.cardinal_point = 10
+            if is_nonprismatic_section(self.section):
+                el.cardinal_point = self.cardinal_point
+            else:
+                el.cardinal_point = self.cardinal_point
+                cy, cz = el.get_cardinal_offsets()
+                
+                v1, v2, v3 = el.get_local_axes()
+                
+                global_offset = (cy * v2) + (cz * v3)
+                
+                el.joint_offset_i = global_offset
+                el.joint_offset_j = global_offset
+                
+                el.cardinal_point = 10
         else:
             el.cardinal_point = 10
         
@@ -2179,3 +2182,37 @@ class CmdResetLabels(QUndoCommand):
             obj = (getattr(self.model, attr, None) or {}).get(obj_id)
             if obj is not None:
                 obj.label = old_label
+
+
+class CmdAssignSection(QUndoCommand):
+    """Undoable assignment of a frame Section (prismatic or nonprismatic) to frame elements."""
+
+    def __init__(self, model, main_window, elem_ids, new_section, description="Assign Frame Section"):
+        super().__init__(description)
+        self.model = model
+        self.main_window = main_window
+        self.elem_ids = list(elem_ids)
+        self.new_section = new_section
+        self.old_sections = {
+            eid: model.elements[eid].section
+            for eid in self.elem_ids
+            if eid in model.elements
+        }
+
+    def _refresh(self):
+        if self.main_window is not None and hasattr(self.main_window, "draw_both_canvases"):
+            self.main_window.draw_both_canvases()
+
+    def redo(self):
+        for eid in self.elem_ids:
+            el = self.model.elements.get(eid)
+            if el is not None:
+                el.section = self.new_section
+        self._refresh()
+
+    def undo(self):
+        for eid, old_sec in self.old_sections.items():
+            el = self.model.elements.get(eid)
+            if el is not None:
+                el.section = old_sec
+        self._refresh()

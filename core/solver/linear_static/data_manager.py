@@ -251,7 +251,15 @@ class DataManager:
 
     def _parse_elements(self):
         coords_by_idx = self._coords_by_idx()
+        raw_sections_by_name = {s['name']: s for s in self.raw.get('sections', [])}
         for el_data in self.raw['elements']:
+            raw_sec = raw_sections_by_name.get(el_data.get('sec_name'))
+            if raw_sec and raw_sec.get('type') == 'nonprismatic':
+                raise SolverException(
+                    "E209",
+                    f"Element {el_data['id']} uses nonprismatic section '{el_data['sec_name']}'. "
+                    "Nonprismatic solver support is not enabled yet (Phase 1 guard)."
+                )
                               
             idx_i = self.node_id_to_idx[el_data['n1_id']]
             idx_j = self.node_id_to_idx[el_data['n2_id']]

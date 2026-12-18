@@ -62,22 +62,87 @@ def check_material_in_use(model, material_name):
     )
     return True, msg
 
+def nonprismatic_referencing_section(model, section_name):
+    """Return sorted names of NonprismaticSections that reference `section_name`."""
+    refs = []
+    for name, sec in getattr(model, "sections", {}).items():
+        if getattr(sec, "is_nonprismatic", False):
+            for seg in getattr(sec, "segments", ()):
+                if seg.start_section == section_name or seg.end_section == section_name:
+                    refs.append(name)
+                    break
+    return sorted(refs)
+
+
 def check_section_in_use(model, section_name):
     """Can a Frame Section named `section_name` be safely deleted?"""
+    reasons = []
     count = sum(
         1 for el in model.elements.values()
         if getattr(el, "section", None) is not None
         and el.section.name == section_name
     )
-    if count == 0:
+    if count > 0:
+        reasons.append(f"assigned to {_plural(count, 'frame member')}")
+
+    np_refs = nonprismatic_referencing_section(model, section_name)
+    if np_refs:
+        quoted = ", ".join(f"'{n}'" for n in np_refs)
+        reasons.append(f"referenced by nonprismatic section(s) {quoted}")
+
+    if not reasons:
         return False, ""
 
     msg = (
         f"Frame Property '{section_name}' can't be deleted because it's "
-        f"still assigned to {_plural(count, 'frame member')}.\n\n"
-        "Reassign or delete those members first, then try again."
+        f"still {' and '.join(reasons)}.\n\n"
+        "Reassign or delete those first, then try again."
     )
     return True, msg
+
+
+def check_section_rename_allowed(model, old_name, new_name):
+    """Block renaming a prismatic section that is referenced by a nonprismatic section."""
+    if not old_name or old_name == new_name:
+        return True, ""
+    np_refs = nonprismatic_referencing_section(model, old_name)
+    if not np_refs:
+        return True, ""
+    quoted = ", ".join(f"'{n}'" for n in np_refs)
+    return False, (
+        f"Frame Property '{old_name}' cannot be renamed while it is referenced by "
+        f"nonprismatic section(s) {quoted}.\n\n"
+        "Editing its dimensions is allowed; keep the section name unchanged or update the nonprismatic section first."
+    )
+
+
+def check_section_material_change_allowed(model, section_name, new_mat_name):
+    """Block changing a referenced prismatic section's material if a nonprismatic section would become mixed-material."""
+    if not section_name or not new_mat_name:
+        return True, ""
+    np_refs = nonprismatic_referencing_section(model, section_name)
+    if not np_refs:
+        return True, ""
+    for np_name in np_refs:
+        np_sec = model.sections.get(np_name)
+        if np_sec is None:
+            continue
+        other_mats = set()
+        for seg in getattr(np_sec, "segments", ()):
+            for ref_name in (seg.start_section, seg.end_section):
+                if ref_name == section_name:
+                    other_mats.add(new_mat_name)
+                else:
+                    ref_sec = model.sections.get(ref_name)
+                    m_name = getattr(getattr(ref_sec, "material", None), "name", None)
+                    if m_name:
+                        other_mats.add(m_name)
+        if len(other_mats) > 1:
+            return False, (
+                f"Cannot change material of '{section_name}' to '{new_mat_name}' because "
+                f"nonprismatic section '{np_name}' requires all segments to share one material."
+            )
+    return True, ""
 
 def check_area_section_in_use(model, section_name):
     """Can an Area Section named `section_name` be safely deleted?"""

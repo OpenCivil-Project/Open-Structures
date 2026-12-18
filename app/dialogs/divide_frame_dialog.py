@@ -24,10 +24,11 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QGroupBox,
     QRadioButton, QButtonGroup, QLabel, QComboBox, QSpinBox,
-    QDoubleSpinBox, QPushButton, QWidget
+    QDoubleSpinBox, QPushButton, QWidget, QMessageBox
 )
 
 from app.ui.theme import apply_dialog_style
+from core.nonprismatic import is_nonprismatic_section
 from core.units import LENGTH_SCALES, unit_registry
 
 class DivideFrameDialog(QDialog):
@@ -229,10 +230,33 @@ class DivideFrameDialog(QDialog):
         self.combo_plane.setCurrentIndex(0)
         self.spin_plane_coord.setValue(0.0)
 
+    def _has_nonprismatic_selection(self):
+        parent = self.parent()
+        model = getattr(parent, "model", None)
+        selected = getattr(parent, "selected_ids", None)
+        if model is None or not selected:
+            return False
+        blocked = [
+            eid for eid in selected
+            if eid in model.elements and is_nonprismatic_section(getattr(model.elements[eid], "section", None))
+        ]
+        if blocked:
+            QMessageBox.warning(
+                self,
+                "Divide Not Supported",
+                f"Cannot divide frame(s) {blocked} because they use a Nonprismatic section.",
+            )
+            return True
+        return False
+
     def _on_apply(self):
+        if self._has_nonprismatic_selection():
+            return
         self.signal_apply.emit()
 
     def _on_ok(self):
+        if self._has_nonprismatic_selection():
+            return
         self.signal_apply.emit()
         self.close()
 

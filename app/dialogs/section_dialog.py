@@ -14,9 +14,16 @@ from core.units import unit_registry, LENGTH_SCALES
 from core.properties import (RectangularSection, ISection, Material, 
                              GeneralSection, CircularSection, OctagonalSection,
                              PipeSection, TubeSection, TrapezoidalSection,
-                             TeeSection, tee_geometry, ArbitrarySection)
+                             TeeSection, tee_geometry, ArbitrarySection,
+                             NonprismaticSection)
 from app.section_designer.section_designer_dialog import SectionDesignerDialog
-from core.integrity_checks import check_section_in_use, is_duplicate_name
+from core.integrity_checks import (
+    check_section_in_use,
+    check_section_rename_allowed,
+    check_section_material_change_allowed,
+    is_duplicate_name,
+)
+from core.nonprismatic import is_nonprismatic_section
 from app.dialogs.section_manager_dialog import ShapeCard, AddFrameSectionPropertyDialog
 from app.ui.theme import (apply_dialog_style, COLORS, SIZES, section_map_palette,
                           on_theme_changed, off_theme_changed, ExpandableSearchBar)
@@ -1145,6 +1152,16 @@ class AddSectionDialog(QDialog):
         if not mat_name:
             QMessageBox.critical(self, "Material Missing", "No Material Selected!")
             return
+
+        if original_name and original_name in self.model.sections:
+            ok_ren, msg_ren = check_section_rename_allowed(self.model, original_name, name)
+            if not ok_ren:
+                QMessageBox.warning(self, "Section Referenced", msg_ren)
+                return
+            ok_mat, msg_mat = check_section_material_change_allowed(self.model, original_name, mat_name)
+            if not ok_mat:
+                QMessageBox.warning(self, "Material Change Blocked", msg_mat)
+                return
         
         mat = self.model.materials[mat_name]
         
@@ -1255,6 +1272,9 @@ class AddSectionDialog(QDialog):
             if element.section.name == name:
                 element.section = sec
                 count += 1
+        for other_sec in self.model.sections.values():
+            if is_nonprismatic_section(other_sec) and name in other_sec.referenced_section_names():
+                other_sec.sync_summary(self.model.sections)
         if count > 0: print(f"Updated {count} elements.")
 
         self.accept()
@@ -1440,7 +1460,8 @@ SHAPE_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
 def _section_type_label(sec):
-    for cls, label in ((RectangularSection, "Rectangular"),
+    for cls, label in ((NonprismaticSection, "Nonprismatic"),
+                       (RectangularSection, "Rectangular"),
                        (TeeSection, "T / L Flanged"),
                        (ISection, "I / Wide Flange"),
                        (CircularSection, "Circular"),
@@ -1504,6 +1525,9 @@ def section_outline(sec):
             if not verts:
                 return None
             poly([(v[0], -v[1]) for v in verts])
+        elif isinstance(sec, NonprismaticSection):
+            poly([(-0.5, -0.32), (0.5, -0.32), (0.5, 0.32), (0.2, 0.16),
+                  (-0.2, 0.16), (-0.5, 0.32)])
         else:
             return None
 
@@ -1573,7 +1597,10 @@ class SectionManagerDialog(QDialog):
         self.btn_del = QPushButton("Delete")
         self.btn_del.setObjectName("danger")
         self.btn_del.clicked.connect(self.delete_section)
-        for b in (self.btn_add, self.btn_copy, self.btn_mod, self.btn_del):
+        self.btn_assign = QPushButton("Assign to Selected...")
+        self.btn_assign.setObjectName("secondary")
+        self.btn_assign.clicked.connect(self.assign_section)
+        for b in (self.btn_add, self.btn_copy, self.btn_mod, self.btn_del, self.btn_assign):
             actions.addWidget(b)
         actions.addStretch()
         layout.addLayout(actions)
@@ -1636,6 +1663,13 @@ class SectionManagerDialog(QDialog):
         self.btn_copy.setEnabled(has)
         self.btn_mod.setEnabled(has)
         self.btn_del.setEnabled(has)
+        can_assign = (
+            has
+            and self.parent() is not None
+            and hasattr(self.parent(), "selected_ids")
+            and hasattr(self.parent(), "add_command")
+        )
+        self.btn_assign.setEnabled(can_assign)
         count = len(self.model.sections)
         self.lbl_status.setText(f"{count} section{'s' if count != 1 else ''}"
                                 + (" \u00b7 1 selected" if has else ""))
@@ -1692,8 +1726,19 @@ class SectionManagerDialog(QDialog):
             idx += 1
         new_sec.name = test_name
 
-        if AddSectionDialog(self.model, parent=self, section_data=new_sec).exec():
+        if is_nonprismatic_section(new_sec):
+            from app.dialogs.nonprismatic_section_dialog import NonprismaticSectionDialog
+            if NonprismaticSectionDialog(self.model, parent=self, section_data=new_sec).exec():
+                self.refresh_list()
+        elif AddSectionDialog(self.model, parent=self, section_data=new_sec).exec():
             self.refresh_list()
+
+    def assign_section(self):
+        parent = self.parent()
+        if parent is None or not hasattr(parent, "selected_ids") or not hasattr(parent, "add_command"):
+            return
+        from app.dialogs.assign_frame_section_dialog import AssignFrameSectionDialog
+        AssignFrameSectionDialog(parent, preselected=self.selected_name(), parent=self).exec()
 
     def add_section(self):
         if not self.model.materials:
@@ -1796,6 +1841,13 @@ class SectionManagerDialog(QDialog):
                 for el in self.model.elements.values():
                     if el.section.name == name:
                         el.section = result
+                for other_sec in self.model.sections.values():
+                    if is_nonprismatic_section(other_sec) and result.name in other_sec.referenced_section_names():
+                        other_sec.sync_summary(self.model.sections)
+                self.refresh_list()
+        elif is_nonprismatic_section(sec):
+            from app.dialogs.nonprismatic_section_dialog import NonprismaticSectionDialog
+            if NonprismaticSectionDialog(self.model, parent=self, section_data=sec).exec():
                 self.refresh_list()
         elif AddSectionDialog(self.model, parent=self, section_data=sec).exec():
             self.refresh_list()
