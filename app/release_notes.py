@@ -81,6 +81,17 @@ NOTICES = [
 
 RELEASE_NOTES = [
     {
+        "version": "v0.8.40",
+        "date": "December 18, 2026",
+        "items": [
+            ("new", "Edit > Move (Ctrl+M) — translate selected joints, frames, areas, or links with automatic duplicate-joint merging, geometry/load safety checks, diaphragm conflict prompts, node-ID reference updates (pushover, staged analysis, virtual measurements, plot functions), and full Undo/Redo."),
+            ("new", "Length Unit Selectors — Move, Replicate, and Divide Frames dialogs now include a length-unit box defaulting to the active display unit."),
+            ("fix", "Duplicate Property Name Protection — Material, Frame Section, Section Designer, Area Section, Link, Cable, and Tendon dialogs now generate unique default names and warn instead of silently overwriting existing properties."),
+            ("fix", "Joint Loads & Ground Displacements — assigning or replicating nodal loads no longer collides with ground displacements on the same joint and pattern."),
+            ("fix", "Theme & Edit Hygiene — applied theme styling to Move and Replicate dialogs, and made Reset Labels to Default lock-aware and undoable."),
+        ],
+    },
+    {
         "version": "v0.8.30",
         "date": "November 26, 2026",
         "items": [

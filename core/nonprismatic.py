@@ -15,6 +15,7 @@ corresponds to ETABS's width-driven EI22 and maps to OpenCivil internal `I33`.
 from __future__ import annotations
 
 import math
+import numpy as np
 
 # Hard rule: segments are laid out strictly over the flexible clear span
 # between the rigid-zone faces (`ri` at i-end, `rj` at j-end). Rigid zones
@@ -386,3 +387,678 @@ def sample_nonprismatic_profile_at(
             bbox = interpolate_bbox_offsets(sec_i, sec_j, s)
             return coords, get_cardinal_offset_from_bbox(cardinal_point, *bbox)
     return [], (0.0, 0.0)
+
+
+# ==============================================================================
+# PHASE 2: FLEXIBILITY-METHOD SOLVER KERNEL (Timoshenko 3D Frame)
+# ==============================================================================
+
+_GAUSS_PTS_12, _GAUSS_WTS_12 = np.polynomial.legendre.leggauss(12)
+
+
+def _get_gauss_rule(n_gp: int = 12):
+    if n_gp == 12:
+        return _GAUSS_PTS_12, _GAUSS_WTS_12
+    return np.polynomial.legendre.leggauss(int(n_gp))
+
+
+def _section_to_props_dict(sec) -> dict:
+    """Normalize either a solver section dict or a Section object into props dict."""
+    if isinstance(sec, dict):
+        if "properties" in sec:
+            p = sec["properties"]
+            m = sec.get("modifiers") or {}
+            return {
+                "mat_name": sec.get("mat_name", ""),
+                "A_gross": float(p.get("A", 0.0)),
+                "A": float(p.get("A", 0.0)) * float(m.get("A", 1.0)),
+                "J": float(p.get("J", 0.0)) * float(m.get("J", 1.0)),
+                "I33": float(p.get("I33", 0.0)) * float(m.get("I3", 1.0)),
+                "I22": float(p.get("I22", 0.0)) * float(m.get("I2", 1.0)),
+                "As2": float(p.get("As2", 0.0)) * float(m.get("As2", 1.0)),
+                "As3": float(p.get("As3", 0.0)) * float(m.get("As3", 1.0)),
+                "mass_mod": float(m.get("Mass", 1.0)),
+                "weight_mod": float(m.get("Weight", 1.0)),
+            }
+        return sec
+    m = getattr(sec, "modifiers", None) or {}
+    return {
+        "mat_name": getattr(getattr(sec, "material", None), "name", ""),
+        "A_gross": float(getattr(sec, "A", 0.0)),
+        "A": float(getattr(sec, "A", 0.0)) * float(m.get("A", 1.0)),
+        "J": float(getattr(sec, "J", 0.0)) * float(m.get("J", 1.0)),
+        "I33": float(getattr(sec, "I33", 0.0)) * float(m.get("I3", 1.0)),
+        "I22": float(getattr(sec, "I22", 0.0)) * float(m.get("I2", 1.0)),
+        "As2": float(getattr(sec, "Asy", 0.0)) * float(m.get("As2", 1.0)),
+        "As3": float(getattr(sec, "Asz", 0.0)) * float(m.get("As3", 1.0)),
+        "mass_mod": float(m.get("Mass", 1.0)),
+        "weight_mod": float(m.get("Weight", 1.0)),
+    }
+
+
+def _material_to_dict(mat) -> dict:
+    if isinstance(mat, dict):
+        E = float(mat["E"])
+        G = float(mat["G"]) if mat.get("G") else E / (2.0 * (1.0 + float(mat.get("nu", 0.2))))
+        rho = float(mat.get("rho", mat.get("density", 0.0)))
+        return {"E": E, "G": G, "rho": rho}
+    return {"E": float(mat.E), "G": float(mat.G), "rho": float(mat.density)}
+
+
+def _resolve_seg_end_dicts(seg, sections_map: dict, materials_map: dict):
+    s_name = _seg_field(seg, "start_section")
+    e_name = _seg_field(seg, "end_section")
+    raw_si = sections_map.get(s_name)
+    raw_sj = sections_map.get(e_name)
+    if raw_si is None or raw_sj is None:
+        raise ValueError(f"Nonprismatic segment references missing section ({s_name!r}, {e_name!r}).")
+    pi = _section_to_props_dict(raw_si)
+    pj = _section_to_props_dict(raw_sj)
+    mi_name = pi.get("mat_name") or getattr(getattr(raw_si, "material", None), "name", "")
+    mj_name = pj.get("mat_name") or getattr(getattr(raw_sj, "material", None), "name", "")
+    mi = _material_to_dict(materials_map[mi_name]) if mi_name in materials_map else _material_to_dict(raw_si.material)
+    mj = _material_to_dict(materials_map[mj_name]) if mj_name in materials_map else _material_to_dict(raw_sj.material)
+    return pi, mi, pj, mj
+
+
+def _equilibrium_matrix(L: float) -> np.ndarray:
+    """12x6 static equilibrium matrix B mapping basic forces q=[N, T, Mz_i, Mz_j, My_i, My_j] to local end forces."""
+    B = np.zeros((12, 6), dtype=float)
+    invL = 1.0 / L
+    # Axial N (f6 = +N, f0 = -N)
+    B[0, 0] = -1.0
+    B[6, 0] = 1.0
+    # Torsion T (f9 = +T, f3 = -T)
+    B[3, 1] = -1.0
+    B[9, 1] = 1.0
+    # 1-2 bending Mz_i, Mz_j (DOFs 1, 5, 7, 11)
+    B[1, 2] = invL
+    B[5, 2] = 1.0
+    B[7, 2] = -invL
+    B[1, 3] = invL
+    B[7, 3] = -invL
+    B[11, 3] = 1.0
+    # 1-3 bending My_i, My_j (DOFs 2, 4, 8, 10)
+    B[2, 4] = -invL
+    B[4, 4] = 1.0
+    B[8, 4] = invL
+    B[2, 5] = -invL
+    B[8, 5] = invL
+    B[10, 5] = 1.0
+    return B
+
+
+def get_nonprismatic_station_properties(
+    segments,
+    sections_map: dict,
+    materials_map: dict,
+    L_clear: float,
+    x_clear: float,
+) -> dict:
+    """Evaluate interpolated section & material properties at clear-span coordinate x_clear in [0, L_clear]."""
+    resolved = resolve_segments(segments, L_clear)
+    x_clear = min(max(0.0, float(x_clear)), float(L_clear))
+    for item in resolved:
+        if x_clear <= item["x1"] + 1e-12 or item is resolved[-1]:
+            seg = item["segment"]
+            pi, mi, pj, mj = _resolve_seg_end_dicts(seg, sections_map, materials_map)
+            s = (x_clear - item["x0"]) / item["length"] if item["length"] > 1e-12 else 0.0
+            return interpolate_section_properties(
+                pi, mi, pj, mj, s,
+                _seg_field(seg, "ei33_variation", "Linear"),
+                _seg_field(seg, "ei22_variation", "Linear"),
+            )
+    raise ValueError("Unable to locate station inside nonprismatic clear span.")
+
+
+def compute_nonprismatic_flexibility_and_stiffness(
+    segments,
+    sections_map: dict,
+    materials_map: dict,
+    L_clear: float,
+    ri: float = 0.0,
+    rj: float = 0.0,
+    n_gp: int = 12,
+) -> dict:
+    """Build exact 12x12 local Timoshenko stiffness by Gauss-Legendre flexibility integration.
+
+    Segments are laid out over `L_clear` (NONPRISMATIC_LAYOUT_DOMAIN = 'clear_span').
+    Axial and torsional flexibilities include the rigid end zones (`ri`, `rj`) using
+    the constant outer end sections to remain consistent with `L_tor = L_total` in
+    `element_library.get_local_stiffness_matrix`.
+    """
+    L_clear = float(L_clear)
+    if L_clear <= 1e-12:
+        raise ValueError("Clear span must be positive for nonprismatic stiffness.")
+
+    resolved = resolve_segments(segments, L_clear)
+    pts, wts = _get_gauss_rule(n_gp)
+
+    f_ax_clear = 0.0
+    f_tor_clear = 0.0
+    f_z = np.zeros((2, 2), dtype=float)
+    f_y = np.zeros((2, 2), dtype=float)
+    invL = 1.0 / L_clear
+
+    for item in resolved:
+        x0, x1, seg_len = item["x0"], item["x1"], item["length"]
+        if seg_len <= 1e-12:
+            continue
+        seg = item["segment"]
+        pi, mi, pj, mj = _resolve_seg_end_dicts(seg, sections_map, materials_map)
+        ei33_var = _seg_field(seg, "ei33_variation", "Linear")
+        ei22_var = _seg_field(seg, "ei22_variation", "Linear")
+
+        half_len = 0.5 * seg_len
+        mid_x = 0.5 * (x0 + x1)
+
+        for pt, wt in zip(pts, wts):
+            x = mid_x + half_len * float(pt)
+            w = half_len * float(wt)
+            s = (x - x0) / seg_len
+            xi = x * invL
+
+            props = interpolate_section_properties(pi, mi, pj, mj, s, ei33_var, ei22_var)
+            EA = props["EA"]
+            GJ = props["GJ"]
+            EI33 = props["EI33"]
+            EI22 = props["EI22"]
+            GAs2 = props["GAs2"]
+            GAs3 = props["GAs3"]
+
+            if EA <= 0.0 or EI33 <= 0.0 or EI22 <= 0.0:
+                raise ValueError("Nonprismatic section has non-positive EA, EI22, or EI33 along span.")
+
+            f_ax_clear += w / EA
+            if GJ > 0.0:
+                f_tor_clear += w / GJ
+
+            m_i = -(1.0 - xi)
+            m_j = xi
+
+            # 1-2 bending (I33, As2)
+            sh_y = (invL * invL / GAs2) if GAs2 > 0.0 else 0.0
+            f_z[0, 0] += w * (m_i * m_i / EI33 + sh_y)
+            f_z[1, 1] += w * (m_j * m_j / EI33 + sh_y)
+            f_z[0, 1] += w * (m_i * m_j / EI33 + sh_y)
+
+            # 1-3 bending (I22, As3)
+            sh_z = (invL * invL / GAs3) if GAs3 > 0.0 else 0.0
+            f_y[0, 0] += w * (m_i * m_i / EI22 + sh_z)
+            f_y[1, 1] += w * (m_j * m_j / EI22 + sh_z)
+            f_y[0, 1] += w * (m_i * m_j / EI22 + sh_z)
+
+    f_z[1, 0] = f_z[0, 1]
+    f_y[1, 0] = f_y[0, 1]
+
+    # Axial & torsional rigid-zone flexibilities using constant outer end sections
+    first_seg = resolved[0]["segment"]
+    last_seg = resolved[-1]["segment"]
+    p_start, m_start, _, _ = _resolve_seg_end_dicts(first_seg, sections_map, materials_map)
+    _, _, p_end, m_end = _resolve_seg_end_dicts(last_seg, sections_map, materials_map)
+
+    EA_start = m_start["E"] * p_start["A"]
+    EA_end = m_end["E"] * p_end["A"]
+    GJ_start = m_start["G"] * p_start["J"]
+    GJ_end = m_end["G"] * p_end["J"]
+
+    f_ax_stiff = f_ax_clear
+    if ri > 0.0 and EA_start > 0.0:
+        f_ax_stiff += ri / EA_start
+    if rj > 0.0 and EA_end > 0.0:
+        f_ax_stiff += rj / EA_end
+
+    f_tor_stiff = f_tor_clear
+    if f_tor_clear > 0.0:
+        if ri > 0.0 and GJ_start > 0.0:
+            f_tor_stiff += ri / GJ_start
+        if rj > 0.0 and GJ_end > 0.0:
+            f_tor_stiff += rj / GJ_end
+
+    k_ax = 1.0 / f_ax_stiff if f_ax_stiff > 0.0 else 0.0
+    k_tor = 1.0 / f_tor_stiff if f_tor_stiff > 0.0 else 0.0
+    k_z = np.linalg.inv(f_z)
+    k_y = np.linalg.inv(f_y)
+
+    k_basic = np.zeros((6, 6), dtype=float)
+    k_basic[0, 0] = k_ax
+    k_basic[1, 1] = k_tor
+    k_basic[2:4, 2:4] = k_z
+    k_basic[4:6, 4:6] = k_y
+
+    B = _equilibrium_matrix(L_clear)
+    k_local = B @ k_basic @ B.T
+    k_local = 0.5 * (k_local + k_local.T)
+
+    # Clear-span axial/torsion stiffness for exact intra-span FEF compatibility
+    k_ax_clear = 1.0 / f_ax_clear if f_ax_clear > 0.0 else 0.0
+    k_tor_clear = 1.0 / f_tor_clear if f_tor_clear > 0.0 else 0.0
+
+    return {
+        "k_local": k_local,
+        "resolved": resolved,
+        "B": B,
+        "k_z": k_z,
+        "k_y": k_y,
+        "k_ax_clear": k_ax_clear,
+        "k_tor_clear": k_tor_clear,
+    }
+
+
+def compute_nonprismatic_local_stiffness(
+    segments,
+    sections_map: dict,
+    materials_map: dict,
+    L_clear: float,
+    ri: float = 0.0,
+    rj: float = 0.0,
+    n_gp: int = 12,
+) -> np.ndarray:
+    """Return the 12x12 Timoshenko local stiffness matrix for a nonprismatic element."""
+    return compute_nonprismatic_flexibility_and_stiffness(
+        segments, sections_map, materials_map, L_clear, ri=ri, rj=rj, n_gp=n_gp
+    )["k_local"]
+
+
+def _solve_fef_from_virtual_work(bundle: dict, L_clear: float, f0: np.ndarray, v0_ax: float, v0_tor: float, v0_z: np.ndarray, v0_y: np.ndarray) -> np.ndarray:
+    q_fef = np.zeros(6, dtype=float)
+    q_fef[0] = -bundle["k_ax_clear"] * v0_ax
+    q_fef[1] = -bundle["k_tor_clear"] * v0_tor
+    q_fef[2:4] = -bundle["k_z"] @ v0_z
+    q_fef[4:6] = -bundle["k_y"] @ v0_y
+    return f0 + bundle["B"] @ q_fef
+
+
+def compute_nonprismatic_point_fef(
+    segments,
+    sections_map: dict,
+    materials_map: dict,
+    L_clear: float,
+    a: float,
+    P_vec_local,
+    M_vec_local=None,
+    n_gp: int = 12,
+) -> np.ndarray:
+    """Compute exact fixed-end forces on clear span [0, L_clear] for a point force/moment at x = a."""
+    L_clear = float(L_clear)
+    if L_clear <= 1e-12:
+        return np.zeros(12, dtype=float)
+
+    P = np.asarray(P_vec_local, dtype=float)
+    M = np.zeros(3, dtype=float) if M_vec_local is None else np.asarray(M_vec_local, dtype=float)
+    Px, Py, Pz = float(P[0]), float(P[1]), float(P[2])
+    Mx, My, Mz = float(M[0]), float(M[1]), float(M[2])
+
+    a = float(a)
+    if a <= 1e-12:
+        fef = np.zeros(12, dtype=float)
+        fef[0:3] = -P
+        fef[3:6] = -M
+        return fef
+    if a >= L_clear - 1e-12:
+        fef = np.zeros(12, dtype=float)
+        fef[6:9] = -P
+        fef[9:12] = -M
+        return fef
+
+    bundle = compute_nonprismatic_flexibility_and_stiffness(
+        segments, sections_map, materials_map, L_clear, ri=0.0, rj=0.0, n_gp=n_gp
+    )
+    resolved = bundle["resolved"]
+    pts, wts = _get_gauss_rule(n_gp)
+    invL = 1.0 / L_clear
+
+    # Primary simply-supported reactions (axial/torsion released at j-end, pinned at both ends in bending)
+    f0 = np.zeros(12, dtype=float)
+    f0[0] = -Px
+    f0[3] = -Mx
+    f0[1] = -Py * (1.0 - a * invL) + Mz * invL
+    f0[7] = -Py * (a * invL) - Mz * invL
+    f0[2] = -Pz * (1.0 - a * invL) - My * invL
+    f0[8] = -Pz * (a * invL) + My * invL
+
+    v0_ax = 0.0
+    v0_tor = 0.0
+    v0_z = np.zeros(2, dtype=float)
+    v0_y = np.zeros(2, dtype=float)
+
+    for item in resolved:
+        x0, x1, seg_len = item["x0"], item["x1"], item["length"]
+        if seg_len <= 1e-12:
+            continue
+        seg = item["segment"]
+        pi, mi, pj, mj = _resolve_seg_end_dicts(seg, sections_map, materials_map)
+        ei33_var = _seg_field(seg, "ei33_variation", "Linear")
+        ei22_var = _seg_field(seg, "ei22_variation", "Linear")
+
+        sub_breaks = [x0, x1]
+        if x0 + 1e-12 < a < x1 - 1e-12:
+            sub_breaks = [x0, a, x1]
+
+        for k in range(len(sub_breaks) - 1):
+            sa, sb = sub_breaks[k], sub_breaks[k + 1]
+            sub_len = sb - sa
+            if sub_len <= 1e-12:
+                continue
+            half_len = 0.5 * sub_len
+            mid_x = 0.5 * (sa + sb)
+            left_of_a = (mid_x < a)
+
+            for pt, wt in zip(pts, wts):
+                x = mid_x + half_len * float(pt)
+                w = half_len * float(wt)
+                s = (x - x0) / seg_len
+                xi = x * invL
+
+                props = interpolate_section_properties(pi, mi, pj, mj, s, ei33_var, ei22_var)
+                EA = props["EA"]
+                GJ = props["GJ"]
+                EI33 = props["EI33"]
+                EI22 = props["EI22"]
+                GAs2 = props["GAs2"]
+                GAs3 = props["GAs3"]
+
+                if left_of_a:
+                    v0_ax += w * (Px / EA)
+                    if GJ > 0.0:
+                        v0_tor += w * (Mx / GJ)
+
+                # Primary internal forces on cut [0, x]
+                Vy0 = f0[1] if left_of_a else (f0[1] + Py)
+                Mz0 = f0[1] * x + (0.0 if left_of_a else (Py * (x - a) - Mz))
+
+                Vz0 = f0[2] if left_of_a else (f0[2] + Pz)
+                My0 = -f0[2] * x + (0.0 if left_of_a else (-Pz * (x - a) - My))
+
+                m_i = -(1.0 - xi)
+                m_j = xi
+
+                sh_z = (invL * Vy0 / GAs2) if GAs2 > 0.0 else 0.0
+                v0_z[0] += w * (m_i * Mz0 / EI33 + sh_z)
+                v0_z[1] += w * (m_j * Mz0 / EI33 + sh_z)
+
+                sh_y = (-invL * Vz0 / GAs3) if GAs3 > 0.0 else 0.0
+                v0_y[0] += w * (m_i * My0 / EI22 + sh_y)
+                v0_y[1] += w * (m_j * My0 / EI22 + sh_y)
+
+    return _solve_fef_from_virtual_work(bundle, L_clear, f0, v0_ax, v0_tor, v0_z, v0_y)
+
+
+def compute_nonprismatic_varying_fef(
+    segments,
+    sections_map: dict,
+    materials_map: dict,
+    L_clear: float,
+    L_total: float,
+    ri: float,
+    rj: float,
+    distances,
+    w_vectors_local,
+    n_gp: int = 12,
+):
+    """Compute FEF + rigid-zone end forces for piecewise-linear distributed loads.
+
+    Matches `element_library.get_varying_fef_via_integration()` return signature:
+    `(fef_local, F_ri, M_ri_cent, F_rj, M_rj_cent)`.
+    """
+    fef_local = np.zeros(12, dtype=float)
+    F_ri = np.zeros(3, dtype=float)
+    M_ri_cent = np.zeros(3, dtype=float)
+    F_rj = np.zeros(3, dtype=float)
+    M_rj_cent = np.zeros(3, dtype=float)
+
+    L_clear = float(L_clear)
+    L_total = float(L_total)
+    ri = float(ri)
+    rj = float(rj)
+    rj_start = L_total - rj
+
+    clear_intervals = []
+    for i in range(len(distances) - 1):
+        xA = float(distances[i])
+        xB = float(distances[i + 1])
+        if xB - xA <= 1e-12:
+            continue
+        wA = np.asarray(w_vectors_local[i], dtype=float)
+        wB = np.asarray(w_vectors_local[i + 1], dtype=float)
+
+        # Clip to [0, ri], [ri, rj_start], [rj_start, L_total]
+        bps = sorted({xA, xB, *(b for b in (ri, rj_start) if xA + 1e-12 < b < xB - 1e-12)})
+        for j in range(len(bps) - 1):
+            sa, sb = bps[j], bps[j + 1]
+            L_sub = sb - sa
+            if L_sub <= 1e-12:
+                continue
+            ta = (sa - xA) / (xB - xA)
+            tb = (sb - xA) / (xB - xA)
+            wa = wA + ta * (wB - wA)
+            wb = wA + tb * (wB - wA)
+            mid = 0.5 * (sa + sb)
+
+            if mid <= ri + 1e-12:
+                F_rect = wa * L_sub
+                F_tri = 0.5 * (wb - wa) * L_sub
+                F_ri += F_rect + F_tri
+                M_ri_cent += np.cross(np.array([sa + 0.5 * L_sub, 0.0, 0.0]), F_rect)
+                M_ri_cent += np.cross(np.array([sa + (2.0 / 3.0) * L_sub, 0.0, 0.0]), F_tri)
+            elif mid >= rj_start - 1e-12:
+                F_rect = wa * L_sub
+                F_tri = 0.5 * (wb - wa) * L_sub
+                F_rj += F_rect + F_tri
+                arm_rect = -(L_total - (sa + 0.5 * L_sub))
+                arm_tri = -(L_total - (sa + (2.0 / 3.0) * L_sub))
+                M_rj_cent += np.cross(np.array([arm_rect, 0.0, 0.0]), F_rect)
+                M_rj_cent += np.cross(np.array([arm_tri, 0.0, 0.0]), F_tri)
+            else:
+                clear_intervals.append((sa - ri, sb - ri, wa, wb))
+
+    if not clear_intervals or L_clear <= 1e-12:
+        return fef_local, F_ri, M_ri_cent, F_rj, M_rj_cent
+
+    bundle = compute_nonprismatic_flexibility_and_stiffness(
+        segments, sections_map, materials_map, L_clear, ri=0.0, rj=0.0, n_gp=n_gp
+    )
+    resolved = bundle["resolved"]
+    pts, wts = _get_gauss_rule(n_gp)
+    invL = 1.0 / L_clear
+
+    # Primary reactions from all clear-span trapezoidal load intervals
+    f0 = np.zeros(12, dtype=float)
+    for xA, xB, wA, wB in clear_intervals:
+        L_sub = xB - xA
+        F_rect = wA * L_sub
+        F_tri = 0.5 * (wB - wA) * L_sub
+        c_rect = xA + 0.5 * L_sub
+        c_tri = xA + (2.0 / 3.0) * L_sub
+
+        F_tot = F_rect + F_tri
+        My_about_i_y = F_rect[1] * c_rect + F_tri[1] * c_tri
+        My_about_i_z = F_rect[2] * c_rect + F_tri[2] * c_tri
+
+        f0[0] -= F_tot[0]
+        f0[7] -= My_about_i_y * invL
+        f0[1] -= F_tot[1] - My_about_i_y * invL
+        f0[8] -= My_about_i_z * invL
+        f0[2] -= F_tot[2] - My_about_i_z * invL
+
+    load_bps = {0.0, L_clear}
+    for xA, xB, _, _ in clear_intervals:
+        load_bps.add(xA)
+        load_bps.add(xB)
+
+    v0_ax = 0.0
+    v0_tor = 0.0
+    v0_z = np.zeros(2, dtype=float)
+    v0_y = np.zeros(2, dtype=float)
+
+    def _primary_internal_at(x: float):
+        """Exact primary internal forces (N0, Vy0, Mz0, Vz0, My0) at x in [0, L_clear]."""
+        cum_F = np.zeros(3, dtype=float)
+        cum_Mx = np.zeros(3, dtype=float)  # moment about cut x from load left of x
+        for xA, xB, wA, wB in clear_intervals:
+            if x <= xA:
+                continue
+            x_end = min(x, xB)
+            dx = x_end - xA
+            if dx <= 1e-15:
+                continue
+            L_sub = xB - xA
+            w_end = wA + (wB - wA) * (dx / L_sub)
+            f_rect = wA * dx
+            f_tri = 0.5 * (w_end - wA) * dx
+            arm_rect = (x - xA) - 0.5 * dx
+            arm_tri = (x - xA) - (2.0 / 3.0) * dx
+            cum_F += f_rect + f_tri
+            cum_Mx += f_rect * arm_rect + f_tri * arm_tri
+
+        N0 = -f0[0] - cum_F[0]
+        Vy0 = f0[1] + cum_F[1]
+        Mz0 = f0[1] * x + cum_Mx[1]
+        Vz0 = f0[2] + cum_F[2]
+        My0 = -f0[2] * x - cum_Mx[2]
+        return N0, Vy0, Mz0, Vz0, My0
+
+    for item in resolved:
+        x0, x1, seg_len = item["x0"], item["x1"], item["length"]
+        if seg_len <= 1e-12:
+            continue
+        seg = item["segment"]
+        pi, mi, pj, mj = _resolve_seg_end_dicts(seg, sections_map, materials_map)
+        ei33_var = _seg_field(seg, "ei33_variation", "Linear")
+        ei22_var = _seg_field(seg, "ei22_variation", "Linear")
+
+        sub_bps = sorted({x0, x1, *(b for b in load_bps if x0 + 1e-12 < b < x1 - 1e-12)})
+        for k in range(len(sub_bps) - 1):
+            sa, sb = sub_bps[k], sub_bps[k + 1]
+            sub_len = sb - sa
+            if sub_len <= 1e-12:
+                continue
+            half_len = 0.5 * sub_len
+            mid_x = 0.5 * (sa + sb)
+
+            for pt, wt in zip(pts, wts):
+                x = mid_x + half_len * float(pt)
+                w = half_len * float(wt)
+                s = (x - x0) / seg_len
+                xi = x * invL
+
+                props = interpolate_section_properties(pi, mi, pj, mj, s, ei33_var, ei22_var)
+                EA = props["EA"]
+                EI33 = props["EI33"]
+                EI22 = props["EI22"]
+                GAs2 = props["GAs2"]
+                GAs3 = props["GAs3"]
+
+                N0, Vy0, Mz0, Vz0, My0 = _primary_internal_at(x)
+                v0_ax += w * (N0 / EA)
+
+                m_i = -(1.0 - xi)
+                m_j = xi
+
+                sh_z = (invL * Vy0 / GAs2) if GAs2 > 0.0 else 0.0
+                v0_z[0] += w * (m_i * Mz0 / EI33 + sh_z)
+                v0_z[1] += w * (m_j * Mz0 / EI33 + sh_z)
+
+                sh_y = (-invL * Vz0 / GAs3) if GAs3 > 0.0 else 0.0
+                v0_y[0] += w * (m_i * My0 / EI22 + sh_y)
+                v0_y[1] += w * (m_j * My0 / EI22 + sh_y)
+
+    fef_local = _solve_fef_from_virtual_work(bundle, L_clear, f0, v0_ax, v0_tor, v0_z, v0_y)
+    return fef_local, F_ri, M_ri_cent, F_rj, M_rj_cent
+
+
+def compute_nonprismatic_self_weight_profile(
+    segments,
+    sections_map: dict,
+    materials_map: dict,
+    L_clear: float,
+    L_total: float,
+    ri: float,
+    rj: float,
+) -> tuple[list[float], list[float]]:
+    """Return (distances, w_per_len_N_per_m) over [0, L_total] for self-weight.
+
+    Rigid zones [0, ri] and [L_total - rj, L_total] carry the constant outer end sections;
+    segments along [ri, L_total - rj] vary linearly between each segment's end weights.
+    Repeated distance entries represent step jumps between adjacent segments.
+    """
+    L_clear = float(L_clear)
+    L_total = float(L_total)
+    ri = max(0.0, float(ri))
+    rj = max(0.0, float(rj))
+    resolved = resolve_segments(segments, L_clear)
+
+    distances = []
+    weights = []
+
+    p0, m0, _, _ = _resolve_seg_end_dicts(resolved[0]["segment"], sections_map, materials_map)
+    w_outer_i = interpolate_section_properties(p0, m0, p0, m0, 0.0)["weight_per_len"]
+    if ri > 1e-12:
+        distances.extend([0.0, ri])
+        weights.extend([w_outer_i, w_outer_i])
+
+    for item in resolved:
+        seg = item["segment"]
+        pi, mi, pj, mj = _resolve_seg_end_dicts(seg, sections_map, materials_map)
+        w_i = interpolate_section_properties(pi, mi, pj, mj, 0.0)["weight_per_len"]
+        w_j = interpolate_section_properties(pi, mi, pj, mj, 1.0)["weight_per_len"]
+        distances.extend([ri + item["x0"], ri + item["x1"]])
+        weights.extend([w_i, w_j])
+
+    _, _, p1, m1 = _resolve_seg_end_dicts(resolved[-1]["segment"], sections_map, materials_map)
+    w_outer_j = interpolate_section_properties(p1, m1, p1, m1, 1.0)["weight_per_len"]
+    if rj > 1e-12:
+        distances.extend([L_total - rj, L_total])
+        weights.extend([w_outer_j, w_outer_j])
+
+    return distances, weights
+
+
+def compute_nonprismatic_lumped_mass(
+    segments,
+    sections_map: dict,
+    materials_map: dict,
+    L_clear: float,
+    L_total: float,
+    ri: float,
+    rj: float,
+) -> tuple[float, float]:
+    """Return (m_i, m_j) in kg by static-moment lumping of varying mass/length over [0, L_total]."""
+    L_clear = float(L_clear)
+    L_total = float(L_total)
+    ri = max(0.0, float(ri))
+    rj = max(0.0, float(rj))
+    resolved = resolve_segments(segments, L_clear)
+
+    intervals = []
+    p0, m0, _, _ = _resolve_seg_end_dicts(resolved[0]["segment"], sections_map, materials_map)
+    mu_outer_i = interpolate_section_properties(p0, m0, p0, m0, 0.0)["mass_per_len"]
+    if ri > 1e-12:
+        intervals.append((0.0, ri, mu_outer_i, mu_outer_i))
+
+    for item in resolved:
+        seg = item["segment"]
+        pi, mi, pj, mj = _resolve_seg_end_dicts(seg, sections_map, materials_map)
+        mu_i = interpolate_section_properties(pi, mi, pj, mj, 0.0)["mass_per_len"]
+        mu_j = interpolate_section_properties(pi, mi, pj, mj, 1.0)["mass_per_len"]
+        intervals.append((ri + item["x0"], ri + item["x1"], mu_i, mu_j))
+
+    _, _, p1, m1 = _resolve_seg_end_dicts(resolved[-1]["segment"], sections_map, materials_map)
+    mu_outer_j = interpolate_section_properties(p1, m1, p1, m1, 1.0)["mass_per_len"]
+    if rj > 1e-12:
+        intervals.append((L_total - rj, L_total, mu_outer_j, mu_outer_j))
+
+    m_tot = 0.0
+    moment_about_i = 0.0
+    for x0, x1, mu0, mu1 in intervals:
+        seg_len = x1 - x0
+        if seg_len <= 1e-12:
+            continue
+        m_rect = mu0 * seg_len
+        m_tri = 0.5 * (mu1 - mu0) * seg_len
+        m_tot += m_rect + m_tri
+        moment_about_i += m_rect * (x0 + 0.5 * seg_len) + m_tri * (x0 + (2.0 / 3.0) * seg_len)
+
+    m_j = (moment_about_i / L_total) if L_total > 1e-12 else 0.5 * m_tot
+    m_i = m_tot - m_j
+    return m_i, m_j

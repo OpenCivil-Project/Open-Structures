@@ -10,7 +10,7 @@ from PyQt6.QtCore import Qt, QThread, pyqtSignal
 
 from app.ui.theme import apply_dialog_style, COLORS, SkeletonOverlay, attach_progress_button
 
-CURRENT_VERSION = (0, 8, 30)
+CURRENT_VERSION = (0, 8, 40)
 
 class GitHubCheckWorker(QThread):
     """Background thread to ping GitHub without freezing the UI."""

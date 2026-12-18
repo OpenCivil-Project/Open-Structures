@@ -2,7 +2,7 @@ import sys
 import os
 
 # Update the release version here. Window titles, splash and About dialog share it.
-APP_VERSION = "0.8.30"
+APP_VERSION = "0.8.40"
 APP_TITLE = f"Open//Structures v{APP_VERSION}"
 
 if getattr(sys, 'frozen', False):

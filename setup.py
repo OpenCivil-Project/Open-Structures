@@ -2,7 +2,7 @@ from setuptools import setup, find_packages
 
 setup(
     name="opencivil",
-    version="0.8.30",
+    version="0.8.40",
     description="A parametric 3D structural analysis API and GUI",
     author="Shaikh Ahmed Azad",
     packages=find_packages(),
