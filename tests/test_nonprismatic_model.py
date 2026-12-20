@@ -277,6 +277,20 @@ class TestNonprismaticModelPhase1(unittest.TestCase):
         self.assertEqual(dlg.table.rowCount(), 2)
         dlg.combo_cardinal.setCurrentIndex(7)  # 8 (Top Center)
         dlg._refresh_previews()
+
+        # Verify both preview widgets paint cleanly with visible beam/section geometry (no paintEvent crash)
+        dlg.cross_preview.resize(320, 170)
+        dlg.elev_preview.resize(640, 180)
+        for widget in (dlg.cross_preview, dlg.elev_preview):
+            img = widget.grab().toImage()
+            self.assertFalse(img.isNull())
+            unique_rgb = set()
+            for y in range(0, img.height(), 4):
+                for x in range(0, img.width(), 4):
+                    unique_rgb.add(img.pixel(x, y))
+            # Must contain background, grid, filled section/beam color, outline, and axes/datum
+            self.assertGreaterEqual(len(unique_rgb), 4)
+
         dlg._on_ok()
         self.assertIn("NP_UI", model.sections)
         self.assertTrue(is_nonprismatic_section(model.sections["NP_UI"]))

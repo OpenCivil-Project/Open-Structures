@@ -1120,6 +1120,10 @@ class MainWindow(QMainWindow):
 
         self._menu_header(frame_menu, "Properties")
 
+        frame_sec_action = QAction(qta.icon('fa5s.shapes', color='#6c757d', disabled_color='#cccccc'), "Frame Section...", self)
+        frame_sec_action.triggered.connect(self.on_assign_frame_section)
+        frame_menu.addAction(frame_sec_action)
+
         frame_rel_action = QAction(qta.icon('fa5s.unlink', color='#6c757d', disabled_color='#cccccc'), "Releases && Partial Fixity...", self)
         frame_rel_action.triggered.connect(self.on_assign_releases)
         frame_menu.addAction(frame_rel_action)
@@ -4798,6 +4802,11 @@ class MainWindow(QMainWindow):
 
         ref_key = _key(els[0])
         return any(_key(el) != ref_key for el in els[1:])
+
+    def on_assign_frame_section(self):
+        from app.dialogs.assign_frame_section_dialog import AssignFrameSectionDialog
+        dlg = AssignFrameSectionDialog(self)
+        dlg.exec()
 
     def on_assign_insertion_point(self):
         if not hasattr(self, 'insertion_dlg') or not self.insertion_dlg.isVisible():
