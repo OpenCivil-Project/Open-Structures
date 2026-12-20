@@ -13,6 +13,26 @@ from graphic.view_cube import ViewCube
 from graphic.mouse_crosshair import MouseCrosshair, mode_flag_property
 from OpenGL.GL import *
 from core.properties import RectangularSection, CircularSection, TrapezoidalSection
+from core.nonprismatic import (
+    get_cardinal_offset_from_bbox,
+    interpolate_section_polygon,
+    is_nonprismatic_section,
+    resolve_segments,
+    sample_nonprismatic_profile_at,
+)
+
+
+def _match_loft_polygons(shape_a, shape_b):
+    """Ensure two 2D polygons have identical vertex counts for lofting."""
+    if len(shape_a) == len(shape_b):
+        return shape_a, shape_b
+    def _bbox_rect(pts):
+        ys = [p[0] for p in pts]
+        zs = [p[1] for p in pts]
+        y_min, y_max = min(ys), max(ys)
+        z_min, z_max = min(zs), max(zs)
+        return [(y_max, z_max), (y_min, z_max), (y_min, z_min), (y_max, z_min)]
+    return _bbox_rect(shape_a), _bbox_rect(shape_b)
 from PyQt6.QtWidgets import QLabel        
 from graphic.vbo_engine import VBORenderManager, VectorizedLTHAEngine                               
 from graphic.sdf_text import SDFTextBuilder
@@ -3271,6 +3291,17 @@ void main() {
             is_active_elem = (v1 == 2 and v2 == 2)
 
             sec = el.section
+            if getattr(sec, 'section_type', None) == 'nonprismatic' or sec.__class__.__name__ == 'NonprismaticSection':
+                self._loft_nonprismatic_element(
+                    model, el, sec, is_active_elem, can_deflect, displacements,
+                    contour_on, contour_c_min if contour_on else 0.0,
+                    contour_c_max if contour_on else 1.0,
+                    opacity, show_edges, edge_c,
+                    ghost_ex_verts, ghost_ex_faces, ghost_ex_colors,
+                    fallback_line_pos, fallback_line_colors,
+                )
+                continue
+
             shape_yz = sec.get_shape_coords()
             if not shape_yz:
                 _p1 = np.array([n1.x, n1.y, n1.z])
@@ -3487,7 +3518,207 @@ void main() {
             self.addItem(ghost_ext_mesh)
             self.element_items.append(ghost_ext_mesh)
 
-    def _add_loft_segment(self, c1, c2, v2_a, v3_a, v2_b, v3_b, shape, color, show_edges, edge_color, draw_start_ring=False, draw_end_ring=False, draw_caps=False, color_a=None, color_b=None):
+    def _loft_nonprismatic_element(
+        self, model, el, sec, is_active_elem, can_deflect, displacements,
+        contour_on, contour_c_min, contour_c_max,
+        opacity, show_edges, edge_c,
+        ghost_ex_verts, ghost_ex_faces, ghost_ex_colors,
+        fallback_line_pos, fallback_line_colors,
+    ):
+        """Extrude one nonprismatic frame element with tapered segments, divider rings,
+        clear-span rigid-zone layout, and per-station cardinal alignment."""
+        from core.nonprismatic import (
+            get_cardinal_offset_from_bbox,
+            interpolate_section_polygon,
+            resolve_segments,
+            sample_nonprismatic_profile_at,
+        )
+        n1, n2 = el.node_i, el.node_j
+        p1 = np.array([n1.x, n1.y, n1.z], dtype=float)
+        p2 = np.array([n2.x, n2.y, n2.z], dtype=float)
+        vec = p2 - p1
+        L_total = float(np.linalg.norm(vec))
+
+        def _fallback_line():
+            _c_raw = list(getattr(sec, 'color', [0.5, 0.5, 0.5, 1.0]))
+            if len(_c_raw) == 3:
+                _c_raw.append(1.0)
+            _lc = np.array(_c_raw[:4], dtype=np.float32)
+            if not is_active_elem:
+                _lc = np.array([0.6, 0.6, 0.6, 0.4], dtype=np.float32)
+            fallback_line_pos.extend([p1, p2])
+            fallback_line_colors.extend([_lc, _lc])
+
+        if L_total <= 1e-6 or not getattr(sec, 'segments', None):
+            _fallback_line()
+            return
+
+        off_i = float(getattr(el, 'end_offset_i', 0.0) or 0.0)
+        off_j = float(getattr(el, 'end_offset_j', 0.0) or 0.0)
+        rz = float(getattr(el, 'rigid_zone_factor', 0.0) or 0.0)
+        ri = max(0.0, off_i * rz)
+        rj = max(0.0, off_j * rz)
+        L_clear = L_total - ri - rj
+        if L_clear <= 1e-6:
+            _fallback_line()
+            return
+
+        try:
+            resolved = resolve_segments(sec.segments, L_clear)
+        except ValueError:
+            _fallback_line()
+            return
+
+        sections_map = getattr(model, 'sections', {}) or {}
+        for item in resolved:
+            seg = item['segment']
+            si = sections_map.get(seg.start_section)
+            sj = sections_map.get(seg.end_section)
+            if si is None or sj is None or not si.get_shape_coords() or not sj.get_shape_coords():
+                _fallback_line()
+                return
+
+        if not is_active_elem:
+            face_color = np.array([0.6, 0.6, 0.6, 0.15])
+            current_edge_color = np.array([0.6, 0.6, 0.6, 0.1])
+            show_edges_for_this = False
+        else:
+            c_raw = getattr(sec, 'color', [0.7, 0.7, 0.7])
+            if len(c_raw) == 4:
+                c_raw = c_raw[:3]
+            face_color = np.array([c_raw[0], c_raw[1], c_raw[2], opacity])
+            current_edge_color = edge_c
+            show_edges_for_this = show_edges
+
+        cp = int(getattr(el, 'cardinal_point', 10))
+        off_vec_i = np.asarray(getattr(el, 'joint_offset_i', np.zeros(3)), dtype=float)
+        off_vec_j = np.asarray(getattr(el, 'joint_offset_j', np.zeros(3)), dtype=float)
+
+        def _emit(center_a, center_b, v2_a, v3_a, v2_b, v3_b, sh_a, sh_b,
+                  draw_start_ring, draw_end_ring, draw_caps, col_a=None, col_b=None):
+            if not is_active_elem:
+                self._add_loft_to_arrays(
+                    center_a, center_b, v2_a, v3_a, v2_b, v3_b,
+                    sh_a, face_color, show_edges=False, edge_color=None,
+                    draw_start_ring=draw_start_ring, draw_end_ring=draw_end_ring,
+                    draw_caps=draw_caps,
+                    ex_vertices=ghost_ex_verts,
+                    ex_faces=ghost_ex_faces,
+                    ex_colors=ghost_ex_colors,
+                    ex_edges=[], ex_edge_colors=[],
+                    shape_b=sh_b,
+                )
+            else:
+                self._add_loft_segment(
+                    center_a, center_b, v2_a, v3_a, v2_b, v3_b,
+                    sh_a, face_color, show_edges_for_this, current_edge_color,
+                    draw_start_ring=draw_start_ring, draw_end_ring=draw_end_ring,
+                    draw_caps=draw_caps, color_a=col_a, color_b=col_b,
+                    shape_b=sh_b,
+                )
+
+        if can_deflect:
+            res_i = displacements.get(str(n1.id))
+            res_j = displacements.get(str(n2.id))
+            if res_i and res_j:
+                v1_orig, v2_orig, v3_orig = self._get_consistent_axes(el)
+                eff_scale = self.deflection_scale * self.anim_factor
+                curve_data = self._get_frame_deflected_shape(
+                    el, [n1.x, n1.y, n1.z], [n2.x, n2.y, n2.z],
+                    res_i, res_j, v1_orig, v2_orig, v3_orig,
+                    scale=eff_scale, num_points=21,
+                )
+                physical_mesh_curve = hasattr(curve_data, 'rest_positions')
+                if physical_mesh_curve:
+                    off_vec_i = off_vec_j = np.zeros(3)
+                K = len(curve_data)
+                if contour_on:
+                    s_i = self._contour_scalar(res_i) * self.anim_factor
+                    s_j = self._contour_scalar(res_j) * self.anim_factor
+                stations = []
+                path_colors = []
+                for k in range(K):
+                    pos, tan_vec, twist = curve_data[k]
+                    v1_curr = tan_vec
+                    c_t = np.cos(twist); s_t = np.sin(twist)
+                    v2_twisted = (c_t * v2_orig) + (s_t * v3_orig)
+                    v2_curr = v2_twisted - np.dot(v2_twisted, v1_curr) * v1_curr
+                    n2_len = np.linalg.norm(v2_curr)
+                    v2_curr = v2_curr / n2_len if n2_len > 1e-6 else v2_orig
+                    v3_curr = np.cross(v1_curr, v2_curr)
+                    frac = k / (K - 1) if K > 1 else 0.0
+                    sh_k, (ys_k, zs_k) = sample_nonprismatic_profile_at(
+                        sec, sections_map, L_total, off_i, off_j, rz, frac * L_total, cp
+                    )
+                    curr_off = (1.0 - frac) * off_vec_i + frac * off_vec_j
+                    center = pos + curr_off + (ys_k * v2_curr) + (zs_k * v3_curr)
+                    stations.append((center, v2_curr, v3_curr, sh_k))
+                    if contour_on:
+                        scalar = s_i + (s_j - s_i) * frac
+                        denom = contour_c_max - contour_c_min
+                        t_c = (scalar - contour_c_min) / denom if abs(denom) > 1e-12 else 0.0
+                        path_colors.append(self._contour_colormap(t_c, alpha=opacity))
+                for k in range(K - 1):
+                    c_a, v2_a, v3_a, sh_a = stations[k]
+                    c_b, v2_b, v3_b, sh_b = stations[k + 1]
+                    if not sh_a or not sh_b:
+                        continue
+                    sh_a, sh_b = _match_loft_polygons(sh_a, sh_b)
+                    _emit(
+                        c_a, c_b, v2_a, v3_a, v2_b, v3_b, sh_a, sh_b,
+                        draw_start_ring=(k == 0), draw_end_ring=(k == K - 2),
+                        draw_caps=(k == 0 or k == K - 2),
+                        col_a=path_colors[k] if contour_on else None,
+                        col_b=path_colors[k + 1] if contour_on else None,
+                    )
+                return
+
+        # Undeformed tapered extrusion: rigid zones (constant outer section) + clear-span segments
+        _, v2, v3 = self._get_consistent_axes(el)
+        intervals = []
+        first_sec = sections_map[resolved[0]['segment'].start_section]
+        last_sec = sections_map[resolved[-1]['segment'].end_section]
+
+        if ri > 1e-9:
+            sh0 = first_sec.get_shape_coords()
+            off0 = get_cardinal_offset_from_bbox(cp, *first_sec.get_bbox_offsets())
+            intervals.append((0.0, ri, sh0, off0, sh0, off0))
+
+        for item in resolved:
+            seg = item['segment']
+            sec_i = sections_map[seg.start_section]
+            sec_j = sections_map[seg.end_section]
+            sh_a = interpolate_section_polygon(sec_i, sec_j, 0.0)
+            sh_b = interpolate_section_polygon(sec_i, sec_j, 1.0)
+            off_a = get_cardinal_offset_from_bbox(cp, *sec_i.get_bbox_offsets())
+            off_b = get_cardinal_offset_from_bbox(cp, *sec_j.get_bbox_offsets())
+            intervals.append((ri + item['x0'], ri + item['x1'], sh_a, off_a, sh_b, off_b))
+
+        if rj > 1e-9:
+            shN = last_sec.get_shape_coords()
+            offN = get_cardinal_offset_from_bbox(cp, *last_sec.get_bbox_offsets())
+            intervals.append((L_total - rj, L_total, shN, offN, shN, offN))
+
+        n_int = len(intervals)
+        for idx, (x_a, x_b, sh_a, off_a, sh_b, off_b) in enumerate(intervals):
+            if x_b - x_a <= 1e-9 or not sh_a or not sh_b:
+                continue
+            sh_a, sh_b = _match_loft_polygons(sh_a, sh_b)
+            s_a = x_a / L_total
+            s_b = x_b / L_total
+            c_a = p1 + s_a * vec + (1.0 - s_a) * off_vec_i + s_a * off_vec_j + off_a[0] * v2 + off_a[1] * v3
+            c_b = p1 + s_b * vec + (1.0 - s_b) * off_vec_i + s_b * off_vec_j + off_b[0] * v2 + off_b[1] * v3
+            # Cap outer ends and any abrupt step change between adjacent segments
+            prev_step = idx > 0 and (intervals[idx - 1][4] != sh_a or intervals[idx - 1][5] != off_a)
+            next_step = idx < n_int - 1 and (intervals[idx + 1][2] != sh_b or intervals[idx + 1][3] != off_b)
+            cap_this = (idx == 0) or (idx == n_int - 1) or prev_step or next_step
+            _emit(
+                c_a, c_b, v2, v3, v2, v3, sh_a, sh_b,
+                draw_start_ring=True, draw_end_ring=True,
+                draw_caps=cap_this,
+            )
+
+    def _add_loft_segment(self, c1, c2, v2_a, v3_a, v2_b, v3_b, shape, color, show_edges, edge_color, draw_start_ring=False, draw_end_ring=False, draw_caps=False, color_a=None, color_b=None, shape_b=None):
         """
         Smart Extrusion: Generates triangles but selectively hides internal 'ribs' 
         to maintain the clean 'glass' look.
@@ -3500,13 +3731,14 @@ void main() {
         lit fragment shader flips normals to face the camera, so getting a
         face's winding "backwards" still shades correctly.)
         """
+        end_shape = shape_b if shape_b is not None else shape
         verts_a = []
         for y, z in shape:
             p = c1 + (y * v2_a) + (z * v3_a)
             verts_a.append(p)
 
         verts_b = []
-        for y, z in shape:
+        for y, z in end_shape:
             p = c2 + (y * v2_b) + (z * v3_b)
             verts_b.append(p)
 
@@ -3723,13 +3955,14 @@ void main() {
     def _add_loft_to_arrays(self, c1, c2, v2_a, v3_a, v2_b, v3_b, shape, color, show_edges, edge_color,
                             draw_start_ring=False, draw_end_ring=False,
                             ex_vertices=None, ex_faces=None, ex_colors=None,
-                            ex_edges=None, ex_edge_colors=None, draw_caps=False):
+                            ex_edges=None, ex_edge_colors=None, draw_caps=False, shape_b=None):
         """
         Same as _add_loft_segment but adds to provided arrays instead of self.ex_*
         Used for pre-rendering animation frames.
         """
                                
         start_idx = len(ex_vertices)
+        end_shape = shape_b if shape_b is not None else shape
         
         verts_a = []
         for y, z in shape:
@@ -3737,7 +3970,7 @@ void main() {
             verts_a.append(p)
         
         verts_b = []
-        for y, z in shape:
+        for y, z in end_shape:
             p = c2 + (y * v2_b) + (z * v3_b)
             verts_b.append(p)
         
@@ -4119,12 +4352,28 @@ void main() {
             if abs(direction[index]) < 1e-9:
                 continue
             _, local_y, local_z = self._get_consistent_axes(el)
-            dy, dz = el.get_cardinal_offsets()
-            start = start + dy * local_y + dz * local_z
-            cut = start + (level - start[index]) / direction[index] * direction
             color = ((*el.section.color[:3], 1.0) if visibility == 2
                      else (0.6, 0.6, 0.6, 0.4))
-            shape = el.section.get_shape_coords()
+            if getattr(el.section, 'section_type', None) == 'nonprismatic' or el.section.__class__.__name__ == 'NonprismaticSection':
+                from core.nonprismatic import sample_nonprismatic_profile_at
+                L_el = float(np.linalg.norm(direction))
+                s_cut = float(np.clip((level - start[index]) / direction[index], 0.0, 1.0))
+                try:
+                    shape, (dy, dz) = sample_nonprismatic_profile_at(
+                        el.section, model.sections, L_el,
+                        getattr(el, 'end_offset_i', 0.0), getattr(el, 'end_offset_j', 0.0),
+                        getattr(el, 'rigid_zone_factor', 0.0), s_cut * L_el,
+                        getattr(el, 'cardinal_point', 10),
+                    )
+                except ValueError:
+                    shape, (dy, dz) = [], (0.0, 0.0)
+                start = start + dy * local_y + dz * local_z
+                cut = start + (level - start[index]) / direction[index] * direction
+            else:
+                dy, dz = el.get_cardinal_offsets()
+                start = start + dy * local_y + dz * local_z
+                cut = start + (level - start[index]) / direction[index] * direction
+                shape = el.section.get_shape_coords()
             if not shape:
                 point_pos.append(cut)
                 point_colors.append(color)
@@ -5968,6 +6217,27 @@ void main() {
                 off_vec_i = off_vec_j = np.zeros(3)
             
             num_pts = len(path_points)
+            is_np_anim = (
+                (getattr(sec, 'section_type', None) == 'nonprismatic' or sec.__class__.__name__ == 'NonprismaticSection')
+                and getattr(self, 'current_model', None) is not None
+            )
+            np_anim_samples = None
+            if is_np_anim:
+                from core.nonprismatic import sample_nonprismatic_profile_at
+                L_anim = float(np.linalg.norm(p2 - p1))
+                try:
+                    np_anim_samples = [
+                        sample_nonprismatic_profile_at(
+                            sec, self.current_model.sections, L_anim,
+                            getattr(el, 'end_offset_i', 0.0), getattr(el, 'end_offset_j', 0.0),
+                            getattr(el, 'rigid_zone_factor', 0.0),
+                            (k / (num_pts - 1) if num_pts > 1 else 0.0) * L_anim,
+                            getattr(el, 'cardinal_point', 10),
+                        )
+                        for k in range(num_pts)
+                    ]
+                except ValueError:
+                    np_anim_samples = None
             
             for i in range(num_pts - 1):
                 pos_a, v2_a, v3_a = path_points[i]
@@ -5982,8 +6252,22 @@ void main() {
                 curr_off_a = (1 - s_a) * off_vec_i + s_a * off_vec_j
                 curr_off_b = (1 - s_b) * off_vec_i + s_b * off_vec_j
                 
-                center_a = pos_a + curr_off_a + (y_shift * v2_a) + (z_shift * v3_a)
-                center_b = pos_b + curr_off_b + (y_shift * v2_b) + (z_shift * v3_b)
+                if np_anim_samples is not None:
+                    sh_a, (ys_a, zs_a) = np_anim_samples[i]
+                    sh_b, (ys_b, zs_b) = np_anim_samples[i + 1]
+                    if not sh_a or not sh_b:
+                        continue
+                    if len(sh_a) != len(sh_b):
+                        def _br(pts):
+                            ys = [p[0] for p in pts]; zs = [p[1] for p in pts]
+                            return [(max(ys), max(zs)), (min(ys), max(zs)), (min(ys), min(zs)), (max(ys), min(zs))]
+                        sh_a, sh_b = _br(sh_a), _br(sh_b)
+                    center_a = pos_a + curr_off_a + (ys_a * v2_a) + (zs_a * v3_a)
+                    center_b = pos_b + curr_off_b + (ys_b * v2_b) + (zs_b * v3_b)
+                else:
+                    sh_a, sh_b = shape_yz, None
+                    center_a = pos_a + curr_off_a + (y_shift * v2_a) + (z_shift * v3_a)
+                    center_b = pos_b + curr_off_b + (y_shift * v2_b) + (z_shift * v3_b)
                 
                 is_first_seg = (i == 0)
                 is_last_seg = (i == num_pts - 2)
@@ -5991,16 +6275,17 @@ void main() {
                 self._add_loft_to_arrays(
                     center_a, center_b,
                     v2_a, v3_a, v2_b, v3_b,
-                    shape_yz, face_color,
+                    sh_a, face_color,
                     show_edges, current_edge_color,
                     draw_start_ring=is_first_seg,
                     draw_end_ring=is_last_seg,
-                    draw_caps=needs_caps,
+                    draw_caps=(needs_caps or (np_anim_samples is not None and (is_first_seg or is_last_seg))),
                     ex_vertices=ex_vertices,
                     ex_faces=ex_faces,
                     ex_colors=ex_colors,
                     ex_edges=ex_edges,
-                    ex_edge_colors=ex_edge_colors
+                    ex_edge_colors=ex_edge_colors,
+                    shape_b=sh_b,
                 )
         
         return {
@@ -9267,6 +9552,12 @@ void main() {
 
     def _build_ltha_extruded_metadata(self):
         """Builds initial topology and vertex mappings for the GPU Extruded Tensor (vectorised)."""
+        if any(
+            getattr(el.section, 'section_type', None) == 'nonprismatic'
+            or el.section.__class__.__name__ == 'NonprismaticSection'
+            for el in getattr(self, '_ltha_elements', [])
+        ):
+            return self._build_ltha_extruded_metadata_slow()
         try:
             return self._build_ltha_extruded_metadata_vec()
         except Exception:
@@ -9337,10 +9628,14 @@ void main() {
         
         for e_idx, el in enumerate(self._ltha_elements):
             sec = el.section
+            is_np_ltha = (
+                (getattr(sec, 'section_type', None) == 'nonprismatic' or sec.__class__.__name__ == 'NonprismaticSection')
+                and getattr(self, 'current_model', None) is not None
+            )
             shape_yz = sec.get_shape_coords()
             if not shape_yz: continue
                 
-            needs_caps = isinstance(sec, (RectangularSection, CircularSection, TrapezoidalSection))
+            needs_caps = isinstance(sec, (RectangularSection, CircularSection, TrapezoidalSection)) or is_np_ltha
             face_color = np.array([*getattr(sec, 'color', [0.7, 0.7, 0.7])[:3], opacity])
             
             y_shift, z_shift = el.get_cardinal_offsets()
@@ -9348,17 +9643,48 @@ void main() {
             off_vec_j = getattr(el, 'joint_offset_j', np.array([0.0, 0.0, 0.0]))
             
             num_pts = 11
-            M = len(shape_yz)
+            np_ltha_samples = None
+            if is_np_ltha:
+                from core.nonprismatic import sample_nonprismatic_profile_at
+                L_el = el.length()
+                try:
+                    np_ltha_samples = [
+                        sample_nonprismatic_profile_at(
+                            sec, self.current_model.sections, L_el,
+                            getattr(el, 'end_offset_i', 0.0), getattr(el, 'end_offset_j', 0.0),
+                            getattr(el, 'rigid_zone_factor', 0.0),
+                            (k / (num_pts - 1)) * L_el,
+                            getattr(el, 'cardinal_point', 10),
+                        )
+                        for k in range(num_pts)
+                    ]
+                except ValueError:
+                    np_ltha_samples = None
             
             for i in range(num_pts - 1):
                 s_a, s_b = i / 10.0, (i + 1) / 10.0
                 curr_off_a = (1 - s_a) * off_vec_i + s_a * off_vec_j
                 curr_off_b = (1 - s_b) * off_vec_i + s_b * off_vec_j
-                
-                for off, P_idx in [(curr_off_a, i), (curr_off_b, i + 1)]:
-                    for y, z in shape_yz:
+
+                if np_ltha_samples is not None:
+                    sh_a, (ys_a, zs_a) = np_ltha_samples[i]
+                    sh_b, (ys_b, zs_b) = np_ltha_samples[i + 1]
+                    if not sh_a or not sh_b:
+                        continue
+                    if len(sh_a) != len(sh_b):
+                        def _br(pts):
+                            ys = [p[0] for p in pts]; zs = [p[1] for p in pts]
+                            return [(max(ys), max(zs)), (min(ys), max(zs)), (min(ys), min(zs)), (max(ys), min(zs))]
+                        sh_a, sh_b = _br(sh_a), _br(sh_b)
+                    rings = [(curr_off_a, i, sh_a, ys_a, zs_a), (curr_off_b, i + 1, sh_b, ys_b, zs_b)]
+                else:
+                    rings = [(curr_off_a, i, shape_yz, y_shift, z_shift), (curr_off_b, i + 1, shape_yz, y_shift, z_shift)]
+
+                M = len(rings[0][2])
+                for off, P_idx, sh_ring, ys_r, zs_r in rings:
+                    for y, z in sh_ring:
                         map_E.append(e_idx); map_P.append(P_idx)
-                        map_off.append(off); map_Y.append(y + y_shift); map_Z.append(z + z_shift)
+                        map_off.append(off); map_Y.append(y + ys_r); map_Z.append(z + zs_r)
                         ex_colors.append(face_color)
                         
                 start_idx = current_vert_idx
@@ -9417,6 +9743,12 @@ void main() {
         if getattr(self, 'ltha_mode', False) or self.animation_manager.is_running:
             return False
         if self.active_view_plane is not None or self._view_overrides.get('frame'):
+            return False
+        if any(
+            getattr(el.section, 'section_type', None) == 'nonprismatic'
+            or el.section.__class__.__name__ == 'NonprismaticSection'
+            for el in model.elements.values()
+        ):
             return False
         vm = getattr(self, 'vbo_manager', None)
         return bool(vm is not None and vm.is_initialized and model.elements)
@@ -9740,7 +10072,23 @@ void main() {
         center = p1 + ratio * (p2 - p1)
         v1_ax, v2_ax, v3_ax = self._get_consistent_axes(element)
         
-        shape_yz = element.section.get_shape_coords()
+        if getattr(element.section, 'section_type', None) == 'nonprismatic' or element.section.__class__.__name__ == 'NonprismaticSection':
+            from core.nonprismatic import sample_nonprismatic_profile_at
+            L_tot = float(np.linalg.norm(p2 - p1))
+            try:
+                shape_yz, (ys, zs) = sample_nonprismatic_profile_at(
+                    element.section, self.current_model.sections, L_tot,
+                    getattr(element, 'end_offset_i', 0.0), getattr(element, 'end_offset_j', 0.0),
+                    getattr(element, 'rigid_zone_factor', 0.0), ratio * L_tot,
+                    getattr(element, 'cardinal_point', 10),
+                )
+            except ValueError:
+                return
+            off_i = np.asarray(getattr(element, 'joint_offset_i', np.zeros(3)), dtype=float)
+            off_j = np.asarray(getattr(element, 'joint_offset_j', np.zeros(3)), dtype=float)
+            center = center + (1.0 - ratio) * off_i + ratio * off_j + ys * v2_ax + zs * v3_ax
+        else:
+            shape_yz = element.section.get_shape_coords()
         if not shape_yz: return
         
         corners = []

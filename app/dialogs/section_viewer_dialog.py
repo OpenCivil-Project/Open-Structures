@@ -2,7 +2,8 @@ import numpy as np
 from PyQt6.QtWidgets import QDialog, QVBoxLayout, QSlider, QLabel, QHBoxLayout
 from PyQt6.QtCore import Qt
 import pyqtgraph as pg
-from core.units import unit_registry                                  
+from core.units import unit_registry
+from core.nonprismatic import is_nonprismatic_section, sample_nonprismatic_profile_at
 
 class CrossSectionViewerDialog(QDialog):
     def __init__(self, model, main_canvas, selected_elements, parent=None):
@@ -74,7 +75,23 @@ class CrossSectionViewerDialog(QDialog):
     def draw_2d_section(self, element, local_x, ratio):
         self.plot.clear()
         
-        shape_yz = element.section.get_shape_coords()
+        if is_nonprismatic_section(element.section) and self.model is not None:
+            try:
+                shape_yz, (y_shift, z_shift) = sample_nonprismatic_profile_at(
+                    element.section,
+                    self.model.sections,
+                    element.length(),
+                    getattr(element, 'end_offset_i', 0.0),
+                    getattr(element, 'end_offset_j', 0.0),
+                    getattr(element, 'rigid_zone_factor', 0.0),
+                    local_x,
+                    getattr(element, 'cardinal_point', 10),
+                )
+            except ValueError:
+                return
+        else:
+            shape_yz = element.section.get_shape_coords()
+            y_shift, z_shift = element.get_cardinal_offsets()
         if not shape_yz: return
             
         orig_beta = getattr(element, 'beta_angle', 0.0)
@@ -84,7 +101,6 @@ class CrossSectionViewerDialog(QDialog):
         _, vy_unrot, vz_unrot = self.main_canvas._get_consistent_axes(element)
         element.beta_angle = orig_beta
         
-        y_shift, z_shift = element.get_cardinal_offsets()
         off_i = getattr(element, 'joint_offset_i', np.zeros(3))
         off_j = getattr(element, 'joint_offset_j', np.zeros(3))
         
