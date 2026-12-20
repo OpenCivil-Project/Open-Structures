@@ -5,6 +5,7 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
                              QHeaderView)
 from PyQt6.QtCore import Qt, QTimer
 from app.commands import CmdAssignFrameHinge
+from core.nonprismatic import is_nonprismatic_section
 from core.opensees_port.os_capabilities import is_opensees
 
 class AssignFrameHingeDialog(QDialog):
@@ -191,6 +192,19 @@ class AssignFrameHingeDialog(QDialog):
         mode = "replace"
         if self.rb_add.isChecked(): mode = "add"
         elif self.rb_delete.isChecked(): mode = "delete"
+
+        if mode != "delete":
+            np_ids = [
+                eid for eid in current_selection
+                if eid in self.model.elements and is_nonprismatic_section(self.model.elements[eid].section)
+            ]
+            if np_ids:
+                QMessageBox.warning(
+                    self, "Nonprismatic Element Blocked",
+                    f"Frame hinges are not supported on nonprismatic frame elements "
+                    f"(Element IDs: {', '.join(str(i) for i in np_ids)}).",
+                )
+                return
 
         cmd = CmdAssignFrameHinge(
             self.model, self.main_window, list(current_selection),

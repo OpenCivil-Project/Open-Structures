@@ -22,6 +22,12 @@ from core.units import unit_registry
 class MemberAnalyzer:
     def __init__(self, element, model, num_stations=101,
                  displacements=None, matrices_path=None):
+        from core.nonprismatic import is_nonprismatic_section
+        if is_nonprismatic_section(getattr(element, "section", None)):
+            raise ValueError(
+                "Legacy frame_results_dialog.MemberAnalyzer does not support nonprismatic frame elements; "
+                "use spy_dialogs.MemberAnalyzer instead."
+            )
         self.el = element
         self.model = model
         self.n_stations = num_stations

@@ -241,6 +241,11 @@ class StructuralModel:
         """
         if element_id not in self.elements:
             raise KeyError(f"Element {element_id} does not exist.")
+        if mode != "delete" and is_nonprismatic_section(getattr(self.elements[element_id], "section", None)):
+            raise ValueError(
+                f"Frame hinges are not supported on nonprismatic frame elements "
+                f"(Element {element_id}, section '{self.elements[element_id].section.name}')."
+            )
 
         existing_ids = [hid for hid, h in self.frame_hinges.items()
                         if h.element_id == element_id]

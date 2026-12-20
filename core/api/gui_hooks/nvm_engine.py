@@ -52,6 +52,12 @@ def compute_nvm_data(element_id, model, results: dict, matrices: dict):
     forces_base = compute_end_forces(element_id, model, results, matrices)
 
     el = model.elements[int(element_id)]
+    from core.nonprismatic import is_nonprismatic_section
+    if is_nonprismatic_section(getattr(el, "section", None)):
+        raise ValueError(
+            f"Legacy gui_hooks.nvm_engine.compute_nvm_data does not support nonprismatic "
+            f"frame element {element_id} ('{el.section.name}'); use app.dialogs.spy_dialogs.MemberAnalyzer."
+        )
     L  = el.length()
 
     t_matrix = np.array(matrices[eid]['t'])

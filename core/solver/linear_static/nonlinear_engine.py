@@ -804,6 +804,14 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
         dm = DataManager(input_json_path)
         dm.process_all(case_name=target_case_name)
 
+        np_els = [el['id'] for el in dm.elements if el.get('is_nonprismatic')]
+        if np_els:
+            raise SolverException(
+                "E209",
+                f"Nonlinear Static analysis is not supported for nonprismatic frame elements "
+                f"(Element IDs: {', '.join(str(i) for i in np_els)}).",
+            )
+
         from hinge_loader import build_hinge_elements
         dm.hinge_elements = build_hinge_elements(dm)
         if dm.hinge_elements:

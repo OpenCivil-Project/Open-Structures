@@ -255,6 +255,8 @@ class GlobalAssembler:
             el['L_clear'],
             ri=ri,
             rj=rj,
+            flex_i=el.get('flex_i', 0.0),
+            flex_j=el.get('flex_j', 0.0),
         )
 
     def _build_beam_stiffness_batched(self, rows_buf, cols_buf, data_buf):
@@ -842,6 +844,8 @@ class GlobalAssembler:
                 fef_local, F_ri, M_ri_cent, F_rj, M_rj_cent = self._get_trapezoidal_fef_and_w(
                     load, scale, R_3x3, L_clear, L_total, ri, rj, p1, p2, mat, sec,
                     is_nonprismatic=bool(el.get('is_nonprismatic')),
+                    flex_i=el.get('flex_i', 0.0),
+                    flex_j=el.get('flex_j', 0.0),
                 )
                 w_vec_local_for_offset = None                                              
             else:
@@ -861,7 +865,8 @@ class GlobalAssembler:
                 if el.get('is_nonprismatic'):
                     fef_local, F_ri, M_ri_cent, F_rj, M_rj_cent = compute_nonprismatic_varying_fef(
                         sec['segments'], self.dm.sections, self.dm.materials,
-                        L_clear, L_total, ri, rj, [0.0, L_total], [w_local, w_local]
+                        L_clear, L_total, ri, rj, [0.0, L_total], [w_local, w_local],
+                        flex_i=el.get('flex_i', 0.0), flex_j=el.get('flex_j', 0.0),
                     )
                     w_vec_local_for_offset = None
                 else:
@@ -903,12 +908,14 @@ class GlobalAssembler:
                     if l_type == 'Moment':
                         fef_local = compute_nonprismatic_point_fef(
                             sec['segments'], self.dm.sections, self.dm.materials,
-                            L_clear, a_dist, np.zeros(3), M_vec_local=P_local
+                            L_clear, a_dist, np.zeros(3), M_vec_local=P_local,
+                            flex_i=el.get('flex_i', 0.0), flex_j=el.get('flex_j', 0.0),
                         )
                     else:
                         fef_local = compute_nonprismatic_point_fef(
                             sec['segments'], self.dm.sections, self.dm.materials,
-                            L_clear, a_dist, P_local
+                            L_clear, a_dist, P_local,
+                            flex_i=el.get('flex_i', 0.0), flex_j=el.get('flex_j', 0.0),
                         )
                 elif l_type == 'Moment':
                     fef_local = get_exact_fef_via_stiffness(L_clear, a_dist, np.zeros(3), mat, sec, M_vec_local=P_local)
@@ -1031,7 +1038,7 @@ class GlobalAssembler:
         
         return w_scaled
 
-    def _get_trapezoidal_fef_and_w(self, load, scale, R_3x3, L_clear, L_total, ri, rj, p1, p2, mat, sec, is_nonprismatic=False):
+    def _get_trapezoidal_fef_and_w(self, load, scale, R_3x3, L_clear, L_total, ri, rj, p1, p2, mat, sec, is_nonprismatic=False, flex_i=0.0, flex_j=0.0):
         from element_library import get_varying_fef_via_integration
         
         mags = np.array(load.get('magnitudes', [0,0,0,0])) * scale
@@ -1066,6 +1073,7 @@ class GlobalAssembler:
         if is_nonprismatic:
             return compute_nonprismatic_varying_fef(
                 sec['segments'], self.dm.sections, self.dm.materials,
-                L_clear, L_total, ri, rj, dists, w_vectors_local
+                L_clear, L_total, ri, rj, dists, w_vectors_local,
+                flex_i=flex_i, flex_j=flex_j,
             )
         return get_varying_fef_via_integration(L_clear, L_total, ri, rj, dists, w_vectors_local, mat, sec)

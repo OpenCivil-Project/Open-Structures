@@ -525,6 +525,8 @@ class NonlinearSectionBuilder:
         sec = self.sections.get(sec_name)
         if sec is None:
             raise ConversionError("section not found")
+        if sec.get("type") == "nonprismatic":
+            raise ConversionError("nonlinear fiber sections are not supported for nonprismatic frame sections")
         r = ReinforcementData.from_dict(sec.get("reinforcement"))
         if r is None:
             raise ConversionError("no reinforcement data")

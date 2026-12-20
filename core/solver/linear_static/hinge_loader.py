@@ -121,6 +121,15 @@ def build_hinge_elements(dm, area_lookup=None):
             print(f"      [!] Warning: hinge assignment references "
                   f"element {eid_str}, not found in model -- skipping.")
             continue
+        if el.get("is_nonprismatic") or (el.get("section") or {}).get("is_nonprismatic"):
+            try:
+                from error_definitions import SolverException
+            except ImportError:
+                from core.solver.linear_static.error_definitions import SolverException
+            raise SolverException(
+                "E209",
+                f"Frame hinge '{hinge_name}' is assigned to nonprismatic element {eid_str}, which is not supported.",
+            )
 
         fs = get_fiber_section(hinge_name)
         if fs is None:

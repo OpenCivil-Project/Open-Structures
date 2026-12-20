@@ -414,8 +414,18 @@ def _write_sections(w, model, conv):
     properties (analytically correct stiffness-wise, just won't render as a
     "real" catalog shape in SAP2000's section designer).
     """
+    import warnings
+    from core.nonprismatic import is_nonprismatic_section
     w.table("FRAME SECTION PROPERTIES 01 - GENERAL")
     for sec in model.sections.values():
+        if is_nonprismatic_section(sec):
+            msg = (
+                f"SAP2000 .s2k export skipped nonprismatic section '{sec.name}': "
+                "nonprismatic export is not supported (skipped instead of writing fallback/zero General properties)."
+            )
+            warnings.warn(msg, UserWarning, stacklevel=2)
+            print(f"[S2K WARNING] {msg}")
+            continue
         cls = sec.__class__.__name__
         shape = "General"
         extra = {}

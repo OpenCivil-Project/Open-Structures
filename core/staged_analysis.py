@@ -519,6 +519,9 @@ def plan_staged_case(raw, case, backend=None):
     backend = backend or raw.get("info", {}).get("analysis_engine", "native")
     if backend not in ("native", "opensees"):
         raise ValueError(f"Unsupported staged backend {backend}")
+    np_sec_names = {s.get("name") for s in raw.get("sections", []) if s.get("type") == "nonprismatic"}
+    if np_sec_names and any(el.get("sec_name") in np_sec_names for el in raw.get("elements", [])):
+        raise ValueError("Staged Analysis does not support nonprismatic frame elements")
     model = StageModel(raw, case)
     if any(obj.get("solver_mesh") for obj in raw.get("area_elements", [])):
         raise ValueError("Staged Analysis requires explicit FEM mesh objects; clear analysis-time area mesh assignments or mesh the model before defining stages")

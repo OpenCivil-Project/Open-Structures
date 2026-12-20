@@ -194,23 +194,31 @@ class TestNonprismaticRendering(unittest.TestCase):
         el.rigid_zone_factor = 1.0
         el.cardinal_point = 8  # Top Center
 
-        # Undeformed loft: 5 intervals (ri, seg1, seg2, seg3, rj), top face flush at z=0 everywhere
-        stub = _StubCanvas()
-        fb_pos, fb_col = [], []
-        stub._loft_nonprismatic_element(
-            model, el, np_sec, True, False, {}, False, 0.0, 1.0,
-            0.5, True, np.array([0, 0, 0, 1], dtype=np.float32),
-            [], [], [], fb_pos, fb_col,
-        )
-        self.assertEqual(len(fb_pos), 0)
-        verts = np.asarray(stub.ex_vertices)
-        self.assertAlmostEqual(float(verts[:, 2].max()), 0.0, places=6)
-        self.assertAlmostEqual(float(verts[:, 2].min()), -0.90, places=6)
-        # Midspan x=4.0 vertices span [-0.70, 0.0]
-        v_mid = verts[(verts[:, 0] > 1.49) & (verts[:, 0] < 6.51)]
-        self.assertAlmostEqual(float(v_mid[:, 2].min()), -0.70, places=6)
+        # Undeformed loft: 3 clear-span intervals (seg1, seg2, seg3) on [0.5, 7.5];
+        # end-offset zones [0, 0.5) and (7.5, 8.0] disappear just like normal frames
+        # for BOTH rigid_zone_factor = 1.0 AND rigid_zone_factor = 0.0!
+        for rz_val in (1.0, 0.0):
+            el.rigid_zone_factor = rz_val
+            stub = _StubCanvas()
+            fb_pos, fb_col = [], []
+            stub._loft_nonprismatic_element(
+                model, el, np_sec, True, False, {}, False, 0.0, 1.0,
+                0.5, True, np.array([0, 0, 0, 1], dtype=np.float32),
+                [], [], [], fb_pos, fb_col,
+            )
+            self.assertEqual(len(fb_pos), 0)
+            verts = np.asarray(stub.ex_vertices)
+            self.assertAlmostEqual(float(verts[:, 0].min()), 0.5, places=6)
+            self.assertAlmostEqual(float(verts[:, 0].max()), 7.5, places=6)
+            self.assertAlmostEqual(float(verts[:, 2].max()), 0.0, places=6)
+            self.assertAlmostEqual(float(verts[:, 2].min()), -0.90, places=6)
+            # Midspan segment boundary vertices at x=1.5 and x=6.5 span [-0.70, 0.0]
+            v_mid = verts[(verts[:, 0] >= 1.49) & (verts[:, 0] <= 6.51)]
+            self.assertGreater(len(v_mid), 0)
+            self.assertAlmostEqual(float(v_mid[:, 2].min()), -0.70, places=6)
 
-        # Deflected loft
+        # Deflected loft also remains trimmed to [0.5, 7.5]
+        el.rigid_zone_factor = 1.0
         stub_def = _StubCanvas()
         disps = {str(n1.id): [0.0] * 6, str(n2.id): [0.0] * 6}
         stub_def._loft_nonprismatic_element(
@@ -220,6 +228,9 @@ class TestNonprismaticRendering(unittest.TestCase):
         )
         self.assertGreater(len(stub_def.ex_vertices), 0)
         self.assertGreater(len(stub_def.ex_faces), 0)
+        v_def = np.asarray(stub_def.ex_vertices)
+        self.assertAlmostEqual(float(v_def[:, 0].min()), 0.5, places=6)
+        self.assertAlmostEqual(float(v_def[:, 0].max()), 7.5, places=6)
 
         # Overflowing layout falls back gracefully to centerline (no crash)
         el.end_offset_i = 3.5

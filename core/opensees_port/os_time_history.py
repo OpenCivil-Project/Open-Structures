@@ -398,6 +398,16 @@ def run_opensees_time_history_chain(oc_data, output_paths_by_case, terminal_case
         written.add(cname)
 
     try:
+        np_sec_names = {s.get("name") for s in oc_data.get("sections", []) if s.get("type") == "nonprismatic"}
+        if np_sec_names and any(el.get("sec_name") in np_sec_names for el in oc_data.get("elements", [])):
+            try:
+                from error_definitions import SolverException
+            except ImportError:
+                from core.solver.linear_static.error_definitions import SolverException
+            raise SolverException(
+                "E209",
+                "OpenSees Time History analysis does not support nonprismatic frame elements.",
+            )
         if terminal_case.get("type") != "Time History" or subtype not in ("Linear", "Nonlinear"):
             raise ValueError("Expected a Linear or Nonlinear OpenSees Time History case.")
         linear = subtype == "Linear"

@@ -3556,9 +3556,12 @@ void main() {
         off_i = float(getattr(el, 'end_offset_i', 0.0) or 0.0)
         off_j = float(getattr(el, 'end_offset_j', 0.0) or 0.0)
         rz = float(getattr(el, 'rigid_zone_factor', 0.0) or 0.0)
-        ri = max(0.0, off_i * rz)
-        rj = max(0.0, off_j * rz)
-        L_clear = L_total - ri - rj
+        # Match normal prismatic frames (lines 3386-3397): trim extrusion at the
+        # geometric end-offset faces [eo_i, L_total - eo_j] so the beam disappears
+        # cleanly inside the support/end-offset zones regardless of rigid_zone_factor.
+        eo_i = max(0.0, off_i)
+        eo_j = max(0.0, off_j)
+        L_clear = L_total - eo_i - eo_j
         if L_clear <= 1e-6:
             _fallback_line()
             return
@@ -3631,22 +3634,35 @@ void main() {
                 physical_mesh_curve = hasattr(curve_data, 'rest_positions')
                 if physical_mesh_curve:
                     off_vec_i = off_vec_j = np.zeros(3)
-                K = len(curve_data)
+                K_raw = len(curve_data)
                 if contour_on:
                     s_i = self._contour_scalar(res_i) * self.anim_factor
                     s_j = self._contour_scalar(res_j) * self.anim_factor
+                # Sample deflected extrusion across the visible clear span [eo_i, L_total - eo_j]
+                s_lo = eo_i / L_total
+                s_hi = (L_total - eo_j) / L_total
+                K = 21
                 stations = []
                 path_colors = []
                 for k in range(K):
-                    pos, tan_vec, twist = curve_data[k]
-                    v1_curr = tan_vec
+                    frac = s_lo + (s_hi - s_lo) * (k / (K - 1) if K > 1 else 0.0)
+                    u_idx = frac * (K_raw - 1)
+                    i0 = min(int(math.floor(u_idx)), K_raw - 1)
+                    i1 = min(i0 + 1, K_raw - 1)
+                    alpha_i = u_idx - i0
+                    pos0, tan0, tw0 = curve_data[i0]
+                    pos1, tan1, tw1 = curve_data[i1]
+                    pos = (1.0 - alpha_i) * np.asarray(pos0, dtype=float) + alpha_i * np.asarray(pos1, dtype=float)
+                    tan_vec = (1.0 - alpha_i) * np.asarray(tan0, dtype=float) + alpha_i * np.asarray(tan1, dtype=float)
+                    t_norm = np.linalg.norm(tan_vec)
+                    v1_curr = tan_vec / t_norm if t_norm > 1e-9 else v1_orig
+                    twist = (1.0 - alpha_i) * float(tw0) + alpha_i * float(tw1)
                     c_t = np.cos(twist); s_t = np.sin(twist)
                     v2_twisted = (c_t * v2_orig) + (s_t * v3_orig)
                     v2_curr = v2_twisted - np.dot(v2_twisted, v1_curr) * v1_curr
                     n2_len = np.linalg.norm(v2_curr)
                     v2_curr = v2_curr / n2_len if n2_len > 1e-6 else v2_orig
                     v3_curr = np.cross(v1_curr, v2_curr)
-                    frac = k / (K - 1) if K > 1 else 0.0
                     sh_k, (ys_k, zs_k) = sample_nonprismatic_profile_at(
                         sec, sections_map, L_total, off_i, off_j, rz, frac * L_total, cp
                     )
@@ -3673,17 +3689,12 @@ void main() {
                     )
                 return
 
-        # Undeformed tapered extrusion: rigid zones (constant outer section) + clear-span segments
+        # Undeformed tapered extrusion: extrude ONLY the clear-span segments on
+        # [eo_i, L_total - eo_j], omitting the end-offset zones [0, eo_i] and
+        # [L_total - eo_j, L_total] so the beam disappears cleanly at the support
+        # faces just like normal prismatic frames (and ETABS 3D extruded view).
         _, v2, v3 = self._get_consistent_axes(el)
         intervals = []
-        first_sec = sections_map[resolved[0]['segment'].start_section]
-        last_sec = sections_map[resolved[-1]['segment'].end_section]
-
-        if ri > 1e-9:
-            sh0 = first_sec.get_shape_coords()
-            off0 = get_cardinal_offset_from_bbox(cp, *first_sec.get_bbox_offsets())
-            intervals.append((0.0, ri, sh0, off0, sh0, off0))
-
         for item in resolved:
             seg = item['segment']
             sec_i = sections_map[seg.start_section]
@@ -3692,12 +3703,7 @@ void main() {
             sh_b = interpolate_section_polygon(sec_i, sec_j, 1.0)
             off_a = get_cardinal_offset_from_bbox(cp, *sec_i.get_bbox_offsets())
             off_b = get_cardinal_offset_from_bbox(cp, *sec_j.get_bbox_offsets())
-            intervals.append((ri + item['x0'], ri + item['x1'], sh_a, off_a, sh_b, off_b))
-
-        if rj > 1e-9:
-            shN = last_sec.get_shape_coords()
-            offN = get_cardinal_offset_from_bbox(cp, *last_sec.get_bbox_offsets())
-            intervals.append((L_total - rj, L_total, shN, offN, shN, offN))
+            intervals.append((eo_i + item['x0'], eo_i + item['x1'], sh_a, off_a, sh_b, off_b))
 
         n_int = len(intervals)
         for idx, (x_a, x_b, sh_a, off_a, sh_b, off_b) in enumerate(intervals):

@@ -50,6 +50,15 @@ def run_buckling_analysis(input_json_path, output_json_path, results_path, matri
         dm = DataManager(input_json_path)
         dm.process_all(case_name=case_name)
 
+        np_els = [el['id'] for el in dm.elements if el.get('is_nonprismatic')]
+        if np_els:
+            return _write_error(
+                output_json_path,
+                "E209",
+                f"Buckling analysis is not supported for nonprismatic frame elements "
+                f"(Element IDs: {', '.join(str(i) for i in np_els)}).",
+            )
+
         num_restrained = sum(1 for n in dm.nodes if any(n['restraints']))
         buckling_case_def = next((c for c in dm.raw.get('load_cases', []) if c['name'] == case_name), None)
         req_modes = buckling_case_def.get("num_modes", 12) if buckling_case_def else 12

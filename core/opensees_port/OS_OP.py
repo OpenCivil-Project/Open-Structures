@@ -41,6 +41,7 @@ from core.nonprismatic import (
     compute_nonprismatic_lumped_mass,
     get_cardinal_offset_from_bbox,
     get_nonprismatic_station_properties,
+    resolve_flexible_span_segments,
     resolve_segments,
     validate_nonprismatic_segments,
 )
@@ -478,7 +479,10 @@ class OpenCivilToOpenSees:
             t_lo = ri / L_total + self._EPS_T
             t_hi = (L_total - rj) / L_total - self._EPS_T
             pts = {t for t in pts if t_lo < t < t_hi}
-            resolved = resolve_segments(g['sec_raw'].get('segments') or [], L_clear)
+            resolved = resolve_flexible_span_segments(
+                g['sec_raw'].get('segments') or [], L_clear,
+                flex_i=g.get('flex_i', 0.0), flex_j=g.get('flex_j', 0.0),
+            )
             n_per_seg = max(1, int(self.NONPRISMATIC_SUB_PER_SEG))
             for seg in resolved:
                 s_obj = seg['segment']
@@ -563,6 +567,8 @@ class OpenCivilToOpenSees:
         L_clear = L_total - (ri + rj)
         sec, mat = self._resolve_section_material(el['sec_name'])
         is_np = (sec.get('type') == 'nonprismatic')
+        eo_i = max(0.0, float(el.get('end_off_i', 0.0)))
+        eo_j = max(0.0, float(el.get('end_off_j', 0.0)))
         if is_np:
             try:
                 from error_definitions import SolverException
@@ -586,13 +592,14 @@ class OpenCivilToOpenSees:
                 if L_total < 1e-9:
                     raise SolverException("E201", f"Element ID: {eid} has zero centroidal length after cardinal offsets.")
                 L_clear = L_total - (ri + rj)
-            if L_clear <= 1e-9:
+            L_np = L_total - (eo_i + eo_j)
+            if L_clear <= 1e-9 or L_np <= 1e-9:
                 raise SolverException(
                     "E210",
-                    f"Element {eid} ('{el['sec_name']}'): rigid end offsets consume the entire member length.",
+                    f"Element {eid} ('{el['sec_name']}'): end offsets consume the entire member length.",
                 )
             try:
-                resolve_segments(sec.get('segments') or [], L_clear)
+                resolve_segments(sec.get('segments') or [], L_np)
             except ValueError as exc:
                 raise SolverException("E210", f"Element {eid} ('{el['sec_name']}'): {exc}")
         sp = self._section_props(sec, mat)
@@ -606,6 +613,8 @@ class OpenCivilToOpenSees:
             'jo_i': off_i + ri * vx, 'jo_j': off_j - rj * vx, 'props': sp,
             'loc_off_i': R @ off_i, 'loc_off_j': R @ off_j,
             'is_nonprismatic': is_np, 'sec_raw': sec,
+            'eo_i': eo_i, 'eo_j': eo_j,
+            'flex_i': max(0.0, eo_i - ri), 'flex_j': max(0.0, eo_j - rj),
         }
 
     def _stiff_ref(self, g):
@@ -779,9 +788,12 @@ class OpenCivilToOpenSees:
             self._member_beam_nodes = (bi, bj)
             if g.get('is_nonprismatic'):
                 segs = g['sec_raw'].get('segments') or []
+                flex_i = g.get('flex_i', 0.0)
+                flex_j = g.get('flex_j', 0.0)
                 m_i, m_j = compute_nonprismatic_lumped_mass(
                     segs, self._np_prismatic_props, self._np_mats_map,
                     L_clear, L_total, g['ri'], g['rj'],
+                    end_off_i=g.get('eo_i', g['ri']), end_off_j=g.get('eo_j', g['rj']),
                 )
                 self._np_lumped_mass[eid] = (m_i, m_j)
                 self.element_mass_kg[eid] = m_i + m_j
@@ -806,12 +818,14 @@ class OpenCivilToOpenSees:
                     get_nonprismatic_station_properties(
                         segs, self._np_prismatic_props, self._np_mats_map,
                         L_clear, 0.5 * (clear_bounds[i] + clear_bounds[i + 1]),
+                        flex_i=flex_i, flex_j=flex_j,
                     )
                     for i in range(n_sub)
                 ]
                 bundle_np = compute_nonprismatic_flexibility_and_stiffness(
                     segs, self._np_prismatic_props, self._np_mats_map,
                     L_clear, ri=g['ri'], rj=g['rj'],
+                    flex_i=flex_i, flex_j=flex_j,
                 )
                 k_loc_np = bundle_np['k_local']
                 f_ax_sub = sum(dx / max(p['E'] * p['A'], 1e-30) for dx, p in zip(dxs, sub_props))
@@ -838,8 +852,14 @@ class OpenCivilToOpenSees:
                     )
                     ele_tags.append(sub_tag)
 
-                p0 = get_nonprismatic_station_properties(segs, self._np_prismatic_props, self._np_mats_map, L_clear, 0.0)
-                pN = get_nonprismatic_station_properties(segs, self._np_prismatic_props, self._np_mats_map, L_clear, L_clear)
+                p0 = get_nonprismatic_station_properties(
+                    segs, self._np_prismatic_props, self._np_mats_map, L_clear, 0.0,
+                    flex_i=flex_i, flex_j=flex_j,
+                )
+                pN = get_nonprismatic_station_properties(
+                    segs, self._np_prismatic_props, self._np_mats_map, L_clear, L_clear,
+                    flex_i=flex_i, flex_j=flex_j,
+                )
                 self._np_sub_weights[eid] = {
                     'sub_w': [p['weight_per_len'] for p in sub_props],
                     'w_ri': p0['weight_per_len'],
@@ -2583,6 +2603,12 @@ def build_nonlinear_domain(oc_data, case_name, progress_callback, *, for_transie
         from error_definitions import SolverException
     except ModuleNotFoundError:
         from core.solver.linear_static.error_definitions import SolverException
+    np_sec_names = {s.get("name") for s in oc_data.get("sections", []) if s.get("type") == "nonprismatic"}
+    if np_sec_names and any(el.get("sec_name") in np_sec_names for el in oc_data.get("elements", [])):
+        raise SolverException(
+            "E209",
+            "OpenSees Nonlinear analysis does not support nonprismatic frame elements.",
+        )
     lcs = {lc['name']: lc for lc in oc_data.get('load_cases', [])}
     if case_name not in lcs:
         raise SolverException("E104", f"Case '{case_name}' not found (OpenSees engine).")

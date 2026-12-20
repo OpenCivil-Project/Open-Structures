@@ -795,6 +795,8 @@ class MemberAnalyzer:
                     pat = self.model.load_patterns[pat_name]
                     if getattr(pat, 'self_weight_multiplier', 0) > 0:
                         if is_np_sec:
+                            eo_i_np = max(0.0, float(getattr(el, 'end_offset_i', 0.0)))
+                            eo_j_np = max(0.0, float(getattr(el, 'end_offset_j', 0.0)))
                             sw_dists, sw_weights = compute_nonprismatic_self_weight_profile(
                                 el.section.segments,
                                 self.model.sections,
@@ -803,6 +805,8 @@ class MemberAnalyzer:
                                 L_full,
                                 ri,
                                 rj,
+                                end_off_i=eo_i_np,
+                                end_off_j=eo_j_np,
                             )
                             sw_vecs = [
                                 R_3x3 @ np.array([0.0, 0.0, -w * pat.self_weight_multiplier * net_scale])
@@ -994,8 +998,11 @@ class MemberAnalyzer:
                 chord_3 = w1 + (w2 - w1) * xi
                 
                 if is_np_sec and L_clear > 1e-9:
+                    eo_i_st = max(0.0, float(getattr(el, 'end_offset_i', 0.0)))
+                    eo_j_st = max(0.0, float(getattr(el, 'end_offset_j', 0.0)))
                     st_props = get_nonprismatic_station_properties(
-                        el.section.segments, self.model.sections, self.model.materials, L_clear, x_c
+                        el.section.segments, self.model.sections, self.model.materials, L_clear, x_c,
+                        flex_i=max(0.0, eo_i_st - ri), flex_j=max(0.0, eo_j_st - rj),
                     )
                     ei33_st = st_props['EI33']
                     ei22_st = st_props['EI22']

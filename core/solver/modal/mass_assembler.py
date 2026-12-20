@@ -107,8 +107,10 @@ class GlobalMassAssembler:
         for el in self.dm.elements:
             if el.get('is_nonprismatic'):
                 rz = el.get('rz_factor', 0.0)
-                ri = el.get('end_off_i', 0.0) * rz
-                rj = el.get('end_off_j', 0.0) * rz
+                eo_i = max(0.0, float(el.get('end_off_i', 0.0)))
+                eo_j = max(0.0, float(el.get('end_off_j', 0.0)))
+                ri = eo_i * rz
+                rj = eo_j * rz
                 m_i, m_j = compute_nonprismatic_lumped_mass(
                     el['section']['segments'],
                     self.dm.sections,
@@ -117,6 +119,8 @@ class GlobalMassAssembler:
                     el['L_total'],
                     ri,
                     rj,
+                    end_off_i=eo_i,
+                    end_off_j=eo_j,
                 )
                 for n_idx, m_end in ((el['node_indices'][0], m_i * scale_factor),
                                      (el['node_indices'][1], m_j * scale_factor)):
@@ -287,7 +291,8 @@ class GlobalMassAssembler:
                     if el.get('is_nonprismatic'):
                         fef_local, F_ri, M_ri_cent, F_rj, M_rj_cent = compute_nonprismatic_varying_fef(
                             sec['segments'], self.dm.sections, self.dm.materials,
-                            L_clear, L_total, ri, rj, dists, w_vectors_local
+                            L_clear, L_total, ri, rj, dists, w_vectors_local,
+                            flex_i=el.get('flex_i', 0.0), flex_j=el.get('flex_j', 0.0),
                         )
                     else:
                         fef_local, F_ri, M_ri_cent, F_rj, M_rj_cent = get_varying_fef_via_integration(
@@ -297,7 +302,8 @@ class GlobalMassAssembler:
                     if any(el['releases'][0]) or any(el['releases'][1]):
                         if el.get('is_nonprismatic'):
                             k_raw = compute_nonprismatic_local_stiffness(
-                                sec['segments'], self.dm.sections, self.dm.materials, L_clear, ri=ri, rj=rj
+                                sec['segments'], self.dm.sections, self.dm.materials, L_clear,
+                                ri=ri, rj=rj, flex_i=el.get('flex_i', 0.0), flex_j=el.get('flex_j', 0.0),
                             )
                         else:
                             k_raw = get_local_stiffness_matrix(E=mat['E'], G=mat['G'], A=sec['A'], J=sec['J'], I22=sec['I22'], I33=sec['I33'], As2=sec['As2'], As3=sec['As3'], L=L_clear, L_tor=L_total)
@@ -340,11 +346,13 @@ class GlobalMassAssembler:
                     if el.get('is_nonprismatic'):
                         fef_local, F_ri, M_ri_cent, F_rj, M_rj_cent = compute_nonprismatic_varying_fef(
                             sec['segments'], self.dm.sections, self.dm.materials,
-                            L_clear, L_total, ri, rj, [0.0, L_total], [w_local, w_local]
+                            L_clear, L_total, ri, rj, [0.0, L_total], [w_local, w_local],
+                            flex_i=el.get('flex_i', 0.0), flex_j=el.get('flex_j', 0.0),
                         )
                         if any(el['releases'][0]) or any(el['releases'][1]):
                             k_raw = compute_nonprismatic_local_stiffness(
-                                sec['segments'], self.dm.sections, self.dm.materials, L_clear, ri=ri, rj=rj
+                                sec['segments'], self.dm.sections, self.dm.materials, L_clear,
+                                ri=ri, rj=rj, flex_i=el.get('flex_i', 0.0), flex_j=el.get('flex_j', 0.0),
                             )
                             fef_local = condense_fef(k_raw, fef_local, el['releases'])
                         T_rot = np.zeros((12, 12))

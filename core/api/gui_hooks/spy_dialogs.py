@@ -156,6 +156,12 @@ class FBDViewerDialog(QDialog):
         return forces_display
 
     def _calculate_nvm_data(self):
+        from core.nonprismatic import is_nonprismatic_section
+        if is_nonprismatic_section(getattr(self.element, "section", None)):
+            raise ValueError(
+                f"Legacy gui_hooks.spy_dialogs does not support nonprismatic frame element "
+                f"{self.element_id} ('{self.element.section.name}'); use app.dialogs.spy_dialogs.MemberAnalyzer."
+            )
         L = self.beam_length
         Defl_2_Abs = np.zeros(101); Defl_3_Abs = np.zeros(101)
         stations = np.linspace(0, L, 101)

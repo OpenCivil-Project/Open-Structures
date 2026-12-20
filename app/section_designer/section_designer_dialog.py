@@ -531,6 +531,12 @@ class SectionDesignerDialog(QDialog):
     """
 
     def __init__(self, model, section_data=None, parent=None):
+        from core.nonprismatic import is_nonprismatic_section
+        if section_data is not None and is_nonprismatic_section(section_data):
+            raise ValueError(
+                "Section Designer does not support nonprismatic frame sections; "
+                "edit it via the Nonprismatic Section dialog instead."
+            )
         super().__init__(parent)
         apply_dialog_style(self)
         self.setWindowTitle("Section Designer")

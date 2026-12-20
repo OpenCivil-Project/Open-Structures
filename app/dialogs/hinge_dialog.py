@@ -35,6 +35,7 @@ from PyQt6.QtGui import QKeySequence
 from PyQt6.QtWidgets import QApplication
 from core.opensees_port.os_capabilities import is_opensees
 from app.ui.theme import COLORS, section_map_palette, on_theme_changed, off_theme_changed
+from core.nonprismatic import is_nonprismatic_section
 from core.properties import (
     HingeProperty, compute_rebar_positions, RectangularSection, OctagonalSection, TeeSection,
     is_confined_concrete, ensure_unconfined_twin
@@ -589,6 +590,8 @@ class HingePropertyDialog(QDialog):
         self.section_combo = QComboBox()
         self.section_combo.addItem("(none)")
         for sec_name in sorted(model.sections.keys()):
+            if is_nonprismatic_section(model.sections[sec_name]):
+                continue
             self.section_combo.addItem(sec_name)
         self.section_combo.currentTextChanged.connect(self._on_section_changed)
         preview_layout.addWidget(self.section_combo)
@@ -632,6 +635,14 @@ class HingePropertyDialog(QDialog):
 
     def _on_section_changed(self, name):
         section = self.model.sections.get(name)
+        if is_nonprismatic_section(section):
+            self.preview_widget.set_section(None)
+            self.default_radio.setEnabled(False)
+            self.calculate_btn.setEnabled(False)
+            self.cover_combo.setEnabled(False)
+            self.default_unavailable_note.setText("Fiber hinges are not supported for nonprismatic frame sections.")
+            self.default_unavailable_note.setVisible(True)
+            return
         self.preview_widget.set_section(section)
         unavailable = isinstance(section, (OctagonalSection, TeeSection))
         self.default_radio.setEnabled(not unavailable)
@@ -694,6 +705,13 @@ class HingePropertyDialog(QDialog):
                 "Pick a section in the preview panel first -- the fiber\n"
                 "mesh is generated from that section's own shape and\n"
                 "reinforcement."
+            )
+            return
+
+        if is_nonprismatic_section(section):
+            QMessageBox.warning(
+                self, "Unsupported Section",
+                "Fiber hinges are not supported for nonprismatic frame sections.",
             )
             return
 

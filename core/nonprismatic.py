@@ -349,31 +349,37 @@ def sample_nonprismatic_profile_at(
     x_total: float,
     cardinal_point: int = 10,
 ) -> tuple[list[tuple[float, float]], tuple[float, float]]:
-    """Sample (coords_yz, (y_shift, z_shift)) at axial coordinate `x_total` in [0, L_total]."""
+    """Sample (coords_yz, (y_shift, z_shift)) at axial coordinate `x_total` in [0, L_total].
+
+    Segments lay out over the geometric clear span [eo_i, L_total - eo_j] between the
+    end-offset faces (independent of `rz_factor`, matching ETABS and OpenCivil's frame
+    end-offset convention); inside [0, eo_i] and [L_total - eo_j, L_total] the profile
+    is constant equal to the outer start/end section.
+    """
     if not getattr(np_sec, "segments", None):
         return [], (0.0, 0.0)
-    ri = max(0.0, float(end_off_i) * float(rz_factor))
-    rj = max(0.0, float(end_off_j) * float(rz_factor))
-    if ri + rj >= L_total and L_total > 1e-9:
-        scale = (L_total / (ri + rj)) * 0.99
-        ri *= scale
-        rj *= scale
-    L_clear = max(L_total - ri - rj, 1e-9)
+    eo_i = max(0.0, float(end_off_i))
+    eo_j = max(0.0, float(end_off_j))
+    if eo_i + eo_j >= L_total and L_total > 1e-9:
+        scale = (L_total / (eo_i + eo_j)) * 0.99
+        eo_i *= scale
+        eo_j *= scale
+    L_np = max(L_total - eo_i - eo_j, 1e-9)
 
     first_sec = sections_map.get(np_sec.segments[0].start_section)
     last_sec = sections_map.get(np_sec.segments[-1].end_section)
     if first_sec is None or last_sec is None:
         return [], (0.0, 0.0)
 
-    if x_total <= ri + 1e-12:
+    if x_total <= eo_i + 1e-12:
         bbox = first_sec.get_bbox_offsets()
         return first_sec.get_shape_coords(), get_cardinal_offset_from_bbox(cardinal_point, *bbox)
-    if x_total >= L_total - rj - 1e-12:
+    if x_total >= L_total - eo_j - 1e-12:
         bbox = last_sec.get_bbox_offsets()
         return last_sec.get_shape_coords(), get_cardinal_offset_from_bbox(cardinal_point, *bbox)
 
-    x_clear = min(max(0.0, x_total - ri), L_clear)
-    resolved = resolve_segments(np_sec.segments, L_clear)
+    x_clear = min(max(0.0, x_total - eo_i), L_np)
+    resolved = resolve_segments(np_sec.segments, L_np)
     for item in resolved:
         if x_clear <= item["x1"] + 1e-12 or item is resolved[-1]:
             seg = item["segment"]
@@ -488,15 +494,86 @@ def _equilibrium_matrix(L: float) -> np.ndarray:
     return B
 
 
+def resolve_flexible_span_segments(
+    segments,
+    L_clear: float,
+    flex_i: float = 0.0,
+    flex_j: float = 0.0,
+) -> list[dict]:
+    """Resolve segments over the clear span between end-offset faces inside [0, L_clear].
+
+    When `rigid_zone_factor < 1.0`, the flexible end-offset stubs `flex_i = end_off_i - ri`
+    and `flex_j = end_off_j - rj` carry constant outer start/end sections on `[0, flex_i]`
+    and `[L_clear - flex_j, L_clear]`, while the nonprismatic segments themselves span
+    `L_np = L_clear - flex_i - flex_j` (= `L_total - end_off_i - end_off_j`).
+    """
+    L_clear = float(L_clear)
+    flex_i = max(0.0, float(flex_i))
+    flex_j = max(0.0, float(flex_j))
+    L_np = L_clear - flex_i - flex_j
+    if L_np <= 1e-12:
+        raise ValueError(
+            f"End offsets leave no positive clear span ({L_np:.6g} m) for nonprismatic segments."
+        )
+    resolved_np = resolve_segments(segments, L_np)
+    if flex_i <= 1e-12 and flex_j <= 1e-12:
+        return resolved_np
+
+    out = []
+    if flex_i > 1e-12:
+        s0 = _seg_field(resolved_np[0]["segment"], "start_section", "")
+        out.append({
+            "index": -1,
+            "segment": {
+                "start_section": s0,
+                "end_section": s0,
+                "length": flex_i,
+                "length_type": "Absolute",
+                "ei33_variation": "Linear",
+                "ei22_variation": "Linear",
+            },
+            "x0": 0.0,
+            "x1": flex_i,
+            "length": flex_i,
+        })
+    for item in resolved_np:
+        out.append({
+            "index": item["index"],
+            "segment": item["segment"],
+            "x0": flex_i + item["x0"],
+            "x1": flex_i + item["x1"],
+            "length": item["length"],
+        })
+    if flex_j > 1e-12:
+        sN = _seg_field(resolved_np[-1]["segment"], "end_section", "")
+        out.append({
+            "index": len(resolved_np),
+            "segment": {
+                "start_section": sN,
+                "end_section": sN,
+                "length": flex_j,
+                "length_type": "Absolute",
+                "ei33_variation": "Linear",
+                "ei22_variation": "Linear",
+            },
+            "x0": L_clear - flex_j,
+            "x1": L_clear,
+            "length": flex_j,
+        })
+    return out
+
+
 def get_nonprismatic_station_properties(
     segments,
     sections_map: dict,
     materials_map: dict,
     L_clear: float,
     x_clear: float,
+    flex_i: float = 0.0,
+    flex_j: float = 0.0,
 ) -> dict:
-    """Evaluate interpolated section & material properties at clear-span coordinate x_clear in [0, L_clear]."""
-    resolved = resolve_segments(segments, L_clear)
+    """Evaluate interpolated section & material properties at flexible-span coordinate x_clear in [0, L_clear]."""
+    resolved = resolve_flexible_span_segments(segments, L_clear, flex_i=flex_i, flex_j=flex_j)
     x_clear = min(max(0.0, float(x_clear)), float(L_clear))
     for item in resolved:
         if x_clear <= item["x1"] + 1e-12 or item is resolved[-1]:
@@ -519,10 +596,15 @@ def compute_nonprismatic_flexibility_and_stiffness(
     ri: float = 0.0,
     rj: float = 0.0,
     n_gp: int = 12,
+    flex_i: float = 0.0,
+    flex_j: float = 0.0,
 ) -> dict:
     """Build exact 12x12 local Timoshenko stiffness by Gauss-Legendre flexibility integration.
 
-    Segments are laid out over `L_clear` (NONPRISMATIC_LAYOUT_DOMAIN = 'clear_span').
+    Segments are laid out over the geometric clear span between end-offset faces
+    (`NONPRISMATIC_LAYOUT_DOMAIN = 'clear_span'`), with optional flexible end-offset
+    stubs `flex_i = end_off_i - ri` and `flex_j = end_off_j - rj` carrying constant
+    outer end sections when `rigid_zone_factor < 1.0`.
     Axial and torsional flexibilities include the rigid end zones (`ri`, `rj`) using
     the constant outer end sections to remain consistent with `L_tor = L_total` in
     `element_library.get_local_stiffness_matrix`.
@@ -531,7 +613,7 @@ def compute_nonprismatic_flexibility_and_stiffness(
     if L_clear <= 1e-12:
         raise ValueError("Clear span must be positive for nonprismatic stiffness.")
 
-    resolved = resolve_segments(segments, L_clear)
+    resolved = resolve_flexible_span_segments(segments, L_clear, flex_i=flex_i, flex_j=flex_j)
     pts, wts = _get_gauss_rule(n_gp)
 
     f_ax_clear = 0.0
@@ -653,10 +735,13 @@ def compute_nonprismatic_local_stiffness(
     ri: float = 0.0,
     rj: float = 0.0,
     n_gp: int = 12,
+    flex_i: float = 0.0,
+    flex_j: float = 0.0,
 ) -> np.ndarray:
     """Return the 12x12 Timoshenko local stiffness matrix for a nonprismatic element."""
     return compute_nonprismatic_flexibility_and_stiffness(
-        segments, sections_map, materials_map, L_clear, ri=ri, rj=rj, n_gp=n_gp
+        segments, sections_map, materials_map, L_clear,
+        ri=ri, rj=rj, n_gp=n_gp, flex_i=flex_i, flex_j=flex_j,
     )["k_local"]
 
 
@@ -678,8 +763,10 @@ def compute_nonprismatic_point_fef(
     P_vec_local,
     M_vec_local=None,
     n_gp: int = 12,
+    flex_i: float = 0.0,
+    flex_j: float = 0.0,
 ) -> np.ndarray:
-    """Compute exact fixed-end forces on clear span [0, L_clear] for a point force/moment at x = a."""
+    """Compute exact fixed-end forces on flexible span [0, L_clear] for a point force/moment at x = a."""
     L_clear = float(L_clear)
     if L_clear <= 1e-12:
         return np.zeros(12, dtype=float)
@@ -702,7 +789,8 @@ def compute_nonprismatic_point_fef(
         return fef
 
     bundle = compute_nonprismatic_flexibility_and_stiffness(
-        segments, sections_map, materials_map, L_clear, ri=0.0, rj=0.0, n_gp=n_gp
+        segments, sections_map, materials_map, L_clear,
+        ri=0.0, rj=0.0, n_gp=n_gp, flex_i=flex_i, flex_j=flex_j,
     )
     resolved = bundle["resolved"]
     pts, wts = _get_gauss_rule(n_gp)
@@ -795,6 +883,8 @@ def compute_nonprismatic_varying_fef(
     distances,
     w_vectors_local,
     n_gp: int = 12,
+    flex_i: float = 0.0,
+    flex_j: float = 0.0,
 ):
     """Compute FEF + rigid-zone end forces for piecewise-linear distributed loads.
 
@@ -856,7 +946,8 @@ def compute_nonprismatic_varying_fef(
         return fef_local, F_ri, M_ri_cent, F_rj, M_rj_cent
 
     bundle = compute_nonprismatic_flexibility_and_stiffness(
-        segments, sections_map, materials_map, L_clear, ri=0.0, rj=0.0, n_gp=n_gp
+        segments, sections_map, materials_map, L_clear,
+        ri=0.0, rj=0.0, n_gp=n_gp, flex_i=flex_i, flex_j=flex_j,
     )
     resolved = bundle["resolved"]
     pts, wts = _get_gauss_rule(n_gp)
@@ -975,26 +1066,28 @@ def compute_nonprismatic_self_weight_profile(
     L_total: float,
     ri: float,
     rj: float,
+    end_off_i: float | None = None,
+    end_off_j: float | None = None,
 ) -> tuple[list[float], list[float]]:
     """Return (distances, w_per_len_N_per_m) over [0, L_total] for self-weight.
 
-    Rigid zones [0, ri] and [L_total - rj, L_total] carry the constant outer end sections;
-    segments along [ri, L_total - rj] vary linearly between each segment's end weights.
+    End-offset zones [0, eo_i] and [L_total - eo_j, L_total] carry constant outer end
+    sections; segments along [eo_i, L_total - eo_j] vary linearly between segment end weights.
     Repeated distance entries represent step jumps between adjacent segments.
     """
-    L_clear = float(L_clear)
     L_total = float(L_total)
-    ri = max(0.0, float(ri))
-    rj = max(0.0, float(rj))
-    resolved = resolve_segments(segments, L_clear)
+    eo_i = max(0.0, float(ri if end_off_i is None else end_off_i))
+    eo_j = max(0.0, float(rj if end_off_j is None else end_off_j))
+    L_np = L_total - eo_i - eo_j if (end_off_i is not None or end_off_j is not None) else float(L_clear)
+    resolved = resolve_segments(segments, L_np)
 
     distances = []
     weights = []
 
     p0, m0, _, _ = _resolve_seg_end_dicts(resolved[0]["segment"], sections_map, materials_map)
     w_outer_i = interpolate_section_properties(p0, m0, p0, m0, 0.0)["weight_per_len"]
-    if ri > 1e-12:
-        distances.extend([0.0, ri])
+    if eo_i > 1e-12:
+        distances.extend([0.0, eo_i])
         weights.extend([w_outer_i, w_outer_i])
 
     for item in resolved:
@@ -1002,13 +1095,13 @@ def compute_nonprismatic_self_weight_profile(
         pi, mi, pj, mj = _resolve_seg_end_dicts(seg, sections_map, materials_map)
         w_i = interpolate_section_properties(pi, mi, pj, mj, 0.0)["weight_per_len"]
         w_j = interpolate_section_properties(pi, mi, pj, mj, 1.0)["weight_per_len"]
-        distances.extend([ri + item["x0"], ri + item["x1"]])
+        distances.extend([eo_i + item["x0"], eo_i + item["x1"]])
         weights.extend([w_i, w_j])
 
     _, _, p1, m1 = _resolve_seg_end_dicts(resolved[-1]["segment"], sections_map, materials_map)
     w_outer_j = interpolate_section_properties(p1, m1, p1, m1, 1.0)["weight_per_len"]
-    if rj > 1e-12:
-        distances.extend([L_total - rj, L_total])
+    if eo_j > 1e-12:
+        distances.extend([L_total - eo_j, L_total])
         weights.extend([w_outer_j, w_outer_j])
 
     return distances, weights
@@ -1022,31 +1115,33 @@ def compute_nonprismatic_lumped_mass(
     L_total: float,
     ri: float,
     rj: float,
+    end_off_i: float | None = None,
+    end_off_j: float | None = None,
 ) -> tuple[float, float]:
     """Return (m_i, m_j) in kg by static-moment lumping of varying mass/length over [0, L_total]."""
-    L_clear = float(L_clear)
     L_total = float(L_total)
-    ri = max(0.0, float(ri))
-    rj = max(0.0, float(rj))
-    resolved = resolve_segments(segments, L_clear)
+    eo_i = max(0.0, float(ri if end_off_i is None else end_off_i))
+    eo_j = max(0.0, float(rj if end_off_j is None else end_off_j))
+    L_np = L_total - eo_i - eo_j if (end_off_i is not None or end_off_j is not None) else float(L_clear)
+    resolved = resolve_segments(segments, L_np)
 
     intervals = []
     p0, m0, _, _ = _resolve_seg_end_dicts(resolved[0]["segment"], sections_map, materials_map)
     mu_outer_i = interpolate_section_properties(p0, m0, p0, m0, 0.0)["mass_per_len"]
-    if ri > 1e-12:
-        intervals.append((0.0, ri, mu_outer_i, mu_outer_i))
+    if eo_i > 1e-12:
+        intervals.append((0.0, eo_i, mu_outer_i, mu_outer_i))
 
     for item in resolved:
         seg = item["segment"]
         pi, mi, pj, mj = _resolve_seg_end_dicts(seg, sections_map, materials_map)
         mu_i = interpolate_section_properties(pi, mi, pj, mj, 0.0)["mass_per_len"]
         mu_j = interpolate_section_properties(pi, mi, pj, mj, 1.0)["mass_per_len"]
-        intervals.append((ri + item["x0"], ri + item["x1"], mu_i, mu_j))
+        intervals.append((eo_i + item["x0"], eo_i + item["x1"], mu_i, mu_j))
 
     _, _, p1, m1 = _resolve_seg_end_dicts(resolved[-1]["segment"], sections_map, materials_map)
     mu_outer_j = interpolate_section_properties(p1, m1, p1, m1, 1.0)["mass_per_len"]
-    if rj > 1e-12:
-        intervals.append((L_total - rj, L_total, mu_outer_j, mu_outer_j))
+    if eo_j > 1e-12:
+        intervals.append((L_total - eo_j, L_total, mu_outer_j, mu_outer_j))
 
     m_tot = 0.0
     moment_about_i = 0.0

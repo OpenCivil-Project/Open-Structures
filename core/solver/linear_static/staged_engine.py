@@ -25,6 +25,9 @@ from solver_kernel import LinearSolver, build_imposed_displacements
 
 def validate_native_stage(raw, stage, transition=None, has_prior_nonlinear=False):
     """Fail before running combinations the native formulations cannot represent."""
+    np_sec_names = {s['name'] for s in raw.get('sections', []) if s.get('type') == 'nonprismatic'}
+    if np_sec_names and any(el.get('sec_name') in np_sec_names for el in raw.get('elements', [])):
+        raise ValueError('Native staged analysis does not support nonprismatic frame elements')
     if raw.get('tendons'):
         raise ValueError('Native staged analysis cannot run tendons: the native tendon load generator is disabled')
     if any(load.get('_is_tendon_auto') for load in raw.get('loads', [])):

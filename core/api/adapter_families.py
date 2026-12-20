@@ -16,6 +16,8 @@ from typing import get_args, get_origin, get_type_hints
 import numpy as np
 
 from core.mesh import Node, FrameElement
+from core.nonprismatic import is_nonprismatic_section
+from core.integrity_checks import check_section_material_change_allowed, nonprismatic_referencing_section
 from . import adapter_cases
 from core.model import LoadPattern
 from core.properties import (
@@ -191,6 +193,8 @@ class FamilyRegistry:
                 return set()
             return {field.name for field in fields(obj)} - {"name", "derived_from", "mat_type"}
         if family == "sections":
+            if is_nonprismatic_section(obj):
+                return set()
             constructor = inspect.signature(type(obj)).parameters
             result = set(constructor) - {"name", "props", "props_dict", "color"}
             result.update({"modifiers", "reinforcement", "color"})
@@ -327,6 +331,12 @@ class FamilyRegistry:
                 model.materials[name] = previous
             self.rebind_materials(model)
         elif family == "sections":
+            if is_nonprismatic_section(obj):
+                raise ValueError("Nonprismatic sections must be edited via the Nonprismatic Section workflow")
+            if "material" in changed:
+                ok_mat, msg_mat = check_section_material_change_allowed(model, obj.name, obj.material.name)
+                if not ok_mat:
+                    raise ValueError(msg_mat)
             self._validate_section(obj, model)
             geometry_fields = set(inspect.signature(type(obj)).parameters) - {
                 "name", "material", "props", "props_dict", "color"}
@@ -346,6 +356,10 @@ class FamilyRegistry:
             for frame in model.elements.values():
                 if frame.section.name == obj.name:
                     frame.section = obj
+            for np_name in nonprismatic_referencing_section(model, obj.name):
+                np_sec = model.sections.get(np_name)
+                if np_sec is not None and hasattr(np_sec, "sync_summary"):
+                    np_sec.sync_summary(model.sections)
         elif family == "nodes":
             for axis in ("x", "y", "z"):
                 _number(getattr(obj, axis), axis)

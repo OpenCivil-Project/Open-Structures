@@ -58,6 +58,13 @@ class SolidMesher:
         """
         raw_elements  = self.dm.raw.get('elements', [])
         raw_sections  = {s['name']: s for s in self.dm.raw.get('sections', [])}
+        for el in raw_elements:
+            sec = raw_sections.get(el.get('sec_name'))
+            if sec and sec.get('type') == 'nonprismatic':
+                raise ValueError(
+                    f"Solid meshing does not support nonprismatic frame section '{sec.get('name')}' "
+                    f"(Element {el.get('id')})."
+                )
         raw_nodes_map = {n['id']: n for n in self.dm.raw['nodes']}
 
         print(f"SolidMesher: Building geometry in Gmsh (mesh_size={self.mesh_size})...")

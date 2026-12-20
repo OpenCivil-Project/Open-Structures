@@ -66,6 +66,9 @@ def _prepare(data, case_name):
             _fail(f"OpenSees Buckling supports elastic frames; {name} are not converted.", "E305")
     if not data.get("elements"):
         _fail("OpenSees Buckling requires frame elements.", "E301")
+    np_sec_names = {s.get("name") for s in data.get("sections", []) if s.get("type") == "nonprismatic"}
+    if np_sec_names and any(el.get("sec_name") in np_sec_names for el in data.get("elements", [])):
+        _fail("OpenSees Buckling does not support nonprismatic frame elements.", "E209")
     patterns = {p["name"]: p for p in data.get("load_patterns", [])}
     loads = {}
     for entry in case.get("loads", []):

@@ -44,6 +44,9 @@ def _has_fibers(raw):
 
 def validate_opensees_stage(raw, stage, transition, has_prior_nonlinear=False):
     """Reject combinations that this backend cannot preserve before execution."""
+    np_sec_names = {s.get("name") for s in raw.get("sections", []) if s.get("type") == "nonprismatic"}
+    if np_sec_names and any(el.get("sec_name") in np_sec_names for el in raw.get("elements", [])):
+        raise ValueError("OpenSees staged analysis does not support nonprismatic frame elements")
     for family in ("area_elements", "slabs", "cables", "tendons"):
         if raw.get(family):
             raise ValueError(f"OpenSees staged analysis: {family} are not converted by the static backend")

@@ -168,7 +168,11 @@ class TestNonprismaticNativeSolver(unittest.TestCase):
             sec_ref = secs["S"]
             mat_ref = self.mats_map["C30"]
 
-            for ri, rj in ((0.0, 0.0), (0.4, 0.6)):
+            for ri, rj, flex_i, flex_j in (
+                (0.0, 0.0, 0.0, 0.0),
+                (0.4, 0.6, 0.0, 0.0),
+                (0.2, 0.3, 0.2, 0.3),  # partial rz_factor = 0.5 with eo_i=0.4, eo_j=0.6
+            ):
                 L_clear = L_total - ri - rj
                 for segs in (
                     [NonprismaticSegment("S", "S", 1.0, "Proportional", "Linear", "Linear")],
@@ -184,7 +188,7 @@ class TestNonprismaticNativeSolver(unittest.TestCase):
                         L_clear, L_tor=L_total,
                     )
                     k_np = compute_nonprismatic_local_stiffness(
-                        segs, secs, self.mats_map, L_clear, ri=ri, rj=rj
+                        segs, secs, self.mats_map, L_clear, ri=ri, rj=rj, flex_i=flex_i, flex_j=flex_j
                     )
                     np.testing.assert_allclose(k_np, k_ref, rtol=1e-12, atol=1e-12)
 
@@ -193,7 +197,10 @@ class TestNonprismaticNativeSolver(unittest.TestCase):
                     P_loc = np.array([15000.0, -22000.0, -35000.0])
                     M_loc = np.array([4500.0, -8200.0, 6100.0])
                     fef_p_ref = get_exact_fef_via_stiffness(L_clear, a, P_loc, mat_ref, sec_ref, M_vec_local=M_loc)
-                    fef_p_np = compute_nonprismatic_point_fef(segs, secs, self.mats_map, L_clear, a, P_loc, M_vec_local=M_loc)
+                    fef_p_np = compute_nonprismatic_point_fef(
+                        segs, secs, self.mats_map, L_clear, a, P_loc, M_vec_local=M_loc,
+                        flex_i=flex_i, flex_j=flex_j,
+                    )
                     np.testing.assert_allclose(fef_p_np, fef_p_ref, rtol=1e-12, atol=1e-12)
 
                     # Uniform distributed load FEF regression
@@ -206,7 +213,7 @@ class TestNonprismaticNativeSolver(unittest.TestCase):
                     ])
                     fef_u_np, _, _, _, _ = compute_nonprismatic_varying_fef(
                         segs, secs, self.mats_map, L_clear, L_total, ri, rj,
-                        [0.0, L_total], [w_loc, w_loc],
+                        [0.0, L_total], [w_loc, w_loc], flex_i=flex_i, flex_j=flex_j,
                     )
                     np.testing.assert_allclose(fef_u_np, fef_u_ref, rtol=1e-12, atol=1e-12)
 
@@ -225,7 +232,8 @@ class TestNonprismaticNativeSolver(unittest.TestCase):
                         L_clear, L_total, ri, rj, dists, w_vecs, mat_ref, sec_ref
                     )
                     fef_t_np, Fri_np, Mri_np, Frj_np, Mrj_np = compute_nonprismatic_varying_fef(
-                        segs, secs, self.mats_map, L_clear, L_total, ri, rj, dists, w_vecs
+                        segs, secs, self.mats_map, L_clear, L_total, ri, rj, dists, w_vecs,
+                        flex_i=flex_i, flex_j=flex_j,
                     )
                     # Exact match (1e-12) against full-precision Timoshenko analytical integration
                     np.testing.assert_allclose(fef_t_np, fef_t_exact, rtol=1e-12, atol=1e-12)
@@ -361,7 +369,35 @@ class TestNonprismaticNativeSolver(unittest.TestCase):
             self.assertAlmostEqual(ma.V3[0], -ma.end_forces[2], places=4)
             self.assertAlmostEqual(ma.V3[-1], ma.end_forces[8], places=4)
 
-            # Overflow error: rigid zones leave L_clear = 1.5 m < 2.0 m absolute haunches
+            # Also verify partial (rz=0.5) and zero (rz=0.0) rigid_zone_factor preserve exact
+            # geometric clear-span self-weight and produce matching Native vs OpenSees results
+            from core.opensees_port.OS_OP import run_opensees_linear_static
+            end_m_by_rz = {}
+            for rz_val in (0.0, 0.5, 1.0):
+                el.rigid_zone_factor = rz_val
+                mf_rz = os.path.join(tmp, f"haunch_rz_{int(rz_val*10)}.mf")
+                nat_rz = os.path.join(tmp, f"haunch_rz_{int(rz_val*10)}_nat.json")
+                os_rz = os.path.join(tmp, f"haunch_rz_{int(rz_val*10)}_os.json")
+                model.save_to_file(mf_rz)
+                self.assertTrue(run_linear_static_analysis(mf_rz, nat_rz, "DEAD"))
+                with open(mf_rz, "r", encoding="utf-8") as f:
+                    raw_rz = json.load(f)
+                self.assertTrue(run_opensees_linear_static(raw_rz, os_rz, "DEAD"))
+                with open(nat_rz, "r", encoding="utf-8") as f:
+                    rn = json.load(f)
+                with open(os_rz, "r", encoding="utf-8") as f:
+                    ro = json.load(f)
+                self.assertAlmostEqual(rn["base_reaction"]["Fz"], expected_W, places=6)
+                self.assertAlmostEqual(ro["base_reaction"]["Fz"], expected_W, places=4)
+                m_nat = abs(rn["reactions"]["1"][4])
+                m_os = abs(ro["reactions"]["1"][4])
+                self.assertLess(abs(m_os - m_nat) / m_nat, 5e-3)
+                end_m_by_rz[rz_val] = m_nat
+            self.assertLess(end_m_by_rz[0.0], end_m_by_rz[0.5])
+            self.assertLess(end_m_by_rz[0.5], end_m_by_rz[1.0])
+
+            # Overflow error: end offsets leave L_np = 1.5 m < 2.0 m absolute haunches
+            el.rigid_zone_factor = 1.0
             el.end_offset_i = 3.5
             el.end_offset_j = 3.0
             mf_bad = os.path.join(tmp, "haunch_overflow.mf")

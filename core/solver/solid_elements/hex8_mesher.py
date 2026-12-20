@@ -21,6 +21,10 @@ def _prism(dm, frame, mesh_size):
     sections = {section['name']: section for section in dm.raw.get('sections', [])}
     nodes = {node['id']: node for node in dm.raw['nodes']}
     section = sections[frame['sec_name']]
+    if section.get('type') == 'nonprismatic':
+        raise ValueError(
+            f"Structured Hex8 solid meshing does not support nonprismatic frame section '{section.get('name')}'."
+        )
     if section.get('type', 'rectangular') != 'rectangular':
         raise ValueError('Structured Hex8 requires rectangular frame sections')
     width, height = _positive(section['b'], 'Hex8 width'), _positive(section['h'], 'Hex8 height')

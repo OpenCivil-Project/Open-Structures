@@ -61,8 +61,10 @@ class DataManager:
         for el in self.elements:
             if el.get('is_nonprismatic'):
                 rz = el.get('rz_factor', 0.0)
-                ri = el.get('end_off_i', 0.0) * rz
-                rj = el.get('end_off_j', 0.0) * rz
+                eo_i = max(0.0, float(el.get('end_off_i', 0.0)))
+                eo_j = max(0.0, float(el.get('end_off_j', 0.0)))
+                ri = eo_i * rz
+                rj = eo_j * rz
                 dists, weights = compute_nonprismatic_self_weight_profile(
                     el['section']['segments'],
                     self.sections,
@@ -71,6 +73,8 @@ class DataManager:
                     el['L_total'],
                     ri,
                     rj,
+                    end_off_i=eo_i,
+                    end_off_j=eo_j,
                 )
                 if not any(w > 1e-9 for w in weights):
                     continue
@@ -410,13 +414,16 @@ class DataManager:
                     el_rec['L_total'] = L_total
                     el_rec['L_clear'] = L_clear
                     el_rec['offsets'] = [off_i.tolist(), off_j.tolist()]
-                if L_clear <= 1e-9:
+                eo_i = max(0.0, float(end_off_i))
+                eo_j = max(0.0, float(end_off_j))
+                L_np = L_total - (eo_i + eo_j)
+                if L_clear <= 1e-9 or L_np <= 1e-9:
                     raise SolverException(
                         "E210",
-                        f"Element {el_data['id']} ('{el_data['sec_name']}'): rigid end offsets consume the entire member length.",
+                        f"Element {el_data['id']} ('{el_data['sec_name']}'): end offsets consume the entire member length.",
                     )
                 try:
-                    resolve_segments(sec_dict['segments'], L_clear)
+                    resolve_segments(sec_dict['segments'], L_np)
                 except ValueError as exc:
                     raise SolverException(
                         "E210",
@@ -424,6 +431,8 @@ class DataManager:
                     )
                 el_rec['is_nonprismatic'] = True
                 el_rec['cardinal'] = cp
+                el_rec['flex_i'] = max(0.0, eo_i - rigid_i)
+                el_rec['flex_j'] = max(0.0, eo_j - rigid_j)
             self.elements.append(el_rec)
 
     def _prepare_load_case(self, case_name):
