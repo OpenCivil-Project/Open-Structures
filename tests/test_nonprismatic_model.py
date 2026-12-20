@@ -14,7 +14,7 @@ from core.integrity_checks import (
     check_section_material_change_allowed,
     check_section_rename_allowed,
 )
-from core.model import StructuralModel
+from core.model import StructuralModel, LoadCase
 from core.nonprismatic import (
     NONPRISMATIC_LAYOUT_DOMAIN,
     get_cardinal_offset_from_bbox,
@@ -240,7 +240,7 @@ class TestNonprismaticModelPhase1(unittest.TestCase):
         self.assertIs(el.section, np_sec)
         self.assertEqual(el.cardinal_point, 8)
 
-    def test_phase1_solver_guards_block_cleanly(self):
+    def test_phase2_solver_validation_and_nonlinear_guard(self):
         model, mat, _, s_big, s_mid, _ = _make_base_model()
         np_sec = NonprismaticSection(
             "NP1",
@@ -251,23 +251,57 @@ class TestNonprismaticModelPhase1(unittest.TestCase):
         model.add_section(np_sec)
         n1 = model.add_node(0, 0, 0)
         n2 = model.add_node(5, 0, 0)
+        n1.restraints = [True] * 6
         model.add_element(n1, n2, np_sec)
+        lc_nl = LoadCase("PUSH", "Nonlinear Static")
+        lc_nl.loads = [("DEAD", 1.0)]
+        model.load_cases["PUSH"] = lc_nl
 
         with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "guarded.mf")
+            path = os.path.join(tmp, "valid_np.mf")
             model.save_to_file(path)
 
+            # Native DataManager and OpenSees accept Linear Static on valid nonprismatic
             dm = DataManager(path)
-            with self.assertRaises(Exception) as ctx:
-                dm.process_all("DEAD")
-            self.assertEqual(getattr(ctx.exception, "error_code", None), "E209")
+            dm.process_all("DEAD")
+            self.assertEqual(len(dm.elements), 1)
+            self.assertTrue(dm.elements[0].get("is_nonprismatic"))
 
             with open(path, "r", encoding="utf-8") as f:
                 raw = json.load(f)
             conv = OpenCivilToOpenSees(raw)
+            conv.build_model("DEAD")
+            self.assertEqual(conv.unsupported, [])
+
+            # OpenSees blocks Nonlinear Static on nonprismatic with E209
+            conv_nl = OpenCivilToOpenSees(raw)
             with self.assertRaises(Exception) as ctx_os:
-                conv.build_model("DEAD")
+                conv_nl.build_model("PUSH")
             self.assertEqual(getattr(ctx_os.exception, "error_code", None), "E209")
+
+            # Segment overflow blocks both native and OpenSees with E210
+            np_bad = NonprismaticSection(
+                "NP_OVER",
+                mat,
+                [NonprismaticSegment("B_80x90", "B_80x70", 10.0, "Absolute")],
+                sections_map=model.sections,
+            )
+            model.add_section(np_bad)
+            next(iter(model.elements.values())).section = np_bad
+            bad_path = os.path.join(tmp, "over_np.mf")
+            model.save_to_file(bad_path)
+
+            dm_bad = DataManager(bad_path)
+            with self.assertRaises(Exception) as ctx_bad:
+                dm_bad.process_all("DEAD")
+            self.assertEqual(getattr(ctx_bad.exception, "error_code", None), "E210")
+
+            with open(bad_path, "r", encoding="utf-8") as f:
+                raw_bad = json.load(f)
+            conv_bad = OpenCivilToOpenSees(raw_bad)
+            with self.assertRaises(Exception) as ctx_os_bad:
+                conv_bad.build_model("DEAD")
+            self.assertEqual(getattr(ctx_os_bad.exception, "error_code", None), "E210")
 
     def test_dialogs_smoke_offscreen(self):
         model, mat, _, s_big, s_mid, _ = _make_base_model()

@@ -1,5 +1,10 @@
 import numpy as np
 from scipy.sparse import coo_matrix, csc_matrix
+from core.nonprismatic import (
+    compute_nonprismatic_local_stiffness,
+    compute_nonprismatic_lumped_mass,
+    compute_nonprismatic_varying_fef,
+)
 
 class GlobalMassAssembler:
     def __init__(self, data_manager):
@@ -100,6 +105,27 @@ class GlobalMassAssembler:
         d_app = self.M_data.append
         
         for el in self.dm.elements:
+            if el.get('is_nonprismatic'):
+                rz = el.get('rz_factor', 0.0)
+                ri = el.get('end_off_i', 0.0) * rz
+                rj = el.get('end_off_j', 0.0) * rz
+                m_i, m_j = compute_nonprismatic_lumped_mass(
+                    el['section']['segments'],
+                    self.dm.sections,
+                    self.dm.materials,
+                    el['L_clear'],
+                    el['L_total'],
+                    ri,
+                    rj,
+                )
+                for n_idx, m_end in ((el['node_indices'][0], m_i * scale_factor),
+                                     (el['node_indices'][1], m_j * scale_factor)):
+                    start_dof = n_idx * 6
+                    r_app(start_dof + 0); c_app(start_dof + 0); d_app(m_end)
+                    r_app(start_dof + 1); c_app(start_dof + 1); d_app(m_end)
+                    r_app(start_dof + 2); c_app(start_dof + 2); d_app(m_end)
+                continue
+
             A_gross = el['section'].get('A_gross', el['section']['A'])
             rho = el['material']['rho'] 
             L = el['L_total']
@@ -208,13 +234,25 @@ class GlobalMassAssembler:
 
                 L_clear = el['L_clear']
                 L_total = el['L_total']
-                ri = el.get('end_off_i', 0.0)
-                rj = el.get('end_off_j', 0.0)
+                if el.get('is_nonprismatic'):
+                    rz = el.get('rz_factor', 0.0)
+                    ri = el.get('end_off_i', 0.0) * rz
+                    rj = el.get('end_off_j', 0.0) * rz
+                else:
+                    ri = el.get('end_off_i', 0.0)
+                    rj = el.get('end_off_j', 0.0)
 
                 mat, sec = el['material'], el['section']
 
                 from element_library import get_rotation_matrix, get_varying_fef_via_integration, get_eccentricity_matrix, condense_fef, get_local_stiffness_matrix
-                R_3x3 = get_rotation_matrix(p1, p2, el['beta'])
+                if el.get('is_nonprismatic'):
+                    R_3x3 = get_rotation_matrix(
+                        p1 + np.array(el['offsets'][0]),
+                        p2 + np.array(el['offsets'][1]),
+                        el['beta'],
+                    )
+                else:
+                    R_3x3 = get_rotation_matrix(p1, p2, el['beta'])
 
                 proj_factor = 1.0
                 coord_sys = str(load.get('coord', 'Global')).upper()
@@ -246,12 +284,23 @@ class GlobalMassAssembler:
                         vec_local *= proj_factor
                         w_vectors_local.append(vec_local)
                     
-                    fef_local, F_ri, M_ri_cent, F_rj, M_rj_cent = get_varying_fef_via_integration(
-                        L_clear, L_total, ri, rj, dists, w_vectors_local, mat, sec
-                    )
+                    if el.get('is_nonprismatic'):
+                        fef_local, F_ri, M_ri_cent, F_rj, M_rj_cent = compute_nonprismatic_varying_fef(
+                            sec['segments'], self.dm.sections, self.dm.materials,
+                            L_clear, L_total, ri, rj, dists, w_vectors_local
+                        )
+                    else:
+                        fef_local, F_ri, M_ri_cent, F_rj, M_rj_cent = get_varying_fef_via_integration(
+                            L_clear, L_total, ri, rj, dists, w_vectors_local, mat, sec
+                        )
                     
                     if any(el['releases'][0]) or any(el['releases'][1]):
-                        k_raw = get_local_stiffness_matrix(E=mat['E'], G=mat['G'], A=sec['A'], J=sec['J'], I22=sec['I22'], I33=sec['I33'], As2=sec['As2'], As3=sec['As3'], L=L_clear, L_tor=L_total)
+                        if el.get('is_nonprismatic'):
+                            k_raw = compute_nonprismatic_local_stiffness(
+                                sec['segments'], self.dm.sections, self.dm.materials, L_clear, ri=ri, rj=rj
+                            )
+                        else:
+                            k_raw = get_local_stiffness_matrix(E=mat['E'], G=mat['G'], A=sec['A'], J=sec['J'], I22=sec['I22'], I33=sec['I33'], As2=sec['As2'], As3=sec['As3'], L=L_clear, L_tor=L_total)
                         fef_local = condense_fef(k_raw, fef_local, el['releases'])
 
                     T_rot = np.zeros((12, 12))
@@ -288,47 +337,76 @@ class GlobalMassAssembler:
                     else: w_local = w_defined
                     w_local *= proj_factor
                     
-                    wx, wy, wz = w_local
-                    fef_local = np.zeros(12)
-                    fef_local[0] = -wx * L_clear / 2;    fef_local[6] = -wx * L_clear / 2
-                    fef_local[1] = -wy * L_clear / 2;    fef_local[7] = -wy * L_clear / 2
-                    fef_local[5] = -wy * L_clear**2/12;  fef_local[11]=  wy * L_clear**2/12
-                    fef_local[2] = -wz * L_clear / 2;    fef_local[8] = -wz * L_clear / 2
-                    fef_local[4] =  wz * L_clear**2/12;  fef_local[10]= -wz * L_clear**2/12
+                    if el.get('is_nonprismatic'):
+                        fef_local, F_ri, M_ri_cent, F_rj, M_rj_cent = compute_nonprismatic_varying_fef(
+                            sec['segments'], self.dm.sections, self.dm.materials,
+                            L_clear, L_total, ri, rj, [0.0, L_total], [w_local, w_local]
+                        )
+                        if any(el['releases'][0]) or any(el['releases'][1]):
+                            k_raw = compute_nonprismatic_local_stiffness(
+                                sec['segments'], self.dm.sections, self.dm.materials, L_clear, ri=ri, rj=rj
+                            )
+                            fef_local = condense_fef(k_raw, fef_local, el['releases'])
+                        T_rot = np.zeros((12, 12))
+                        for i in range(4): T_rot[i*3:(i+1)*3, i*3:(i+1)*3] = R_3x3
+                        loc_off_insertion_i = R_3x3 @ np.array(el['offsets'][0])
+                        loc_off_insertion_j = R_3x3 @ np.array(el['offsets'][1])
+                        loc_off_total_i = loc_off_insertion_i.copy(); loc_off_total_i[0] += ri
+                        loc_off_total_j = loc_off_insertion_j.copy(); loc_off_total_j[0] -= rj
+                        T_ecc = get_eccentricity_matrix(loc_off_total_i, loc_off_total_j)
+                        T_total = T_ecc @ T_rot
+                        fef_global = T_total.T @ fef_local
+                        if ri > 0:
+                            M_rigid_i = M_ri_cent + np.cross(loc_off_insertion_i, F_ri)
+                            fef_global[0:3] -= R_3x3.T @ F_ri
+                            fef_global[3:6] -= R_3x3.T @ M_rigid_i
+                        if rj > 0:
+                            M_rigid_j = M_rj_cent + np.cross(loc_off_insertion_j, F_rj)
+                            fef_global[6:9] -= R_3x3.T @ F_rj
+                            fef_global[9:12] -= R_3x3.T @ M_rigid_j
+                        equiv_nodal_force = -fef_global
+                    else:
+                        wx, wy, wz = w_local
+                        fef_local = np.zeros(12)
+                        fef_local[0] = -wx * L_clear / 2;    fef_local[6] = -wx * L_clear / 2
+                        fef_local[1] = -wy * L_clear / 2;    fef_local[7] = -wy * L_clear / 2
+                        fef_local[5] = -wy * L_clear**2/12;  fef_local[11]=  wy * L_clear**2/12
+                        fef_local[2] = -wz * L_clear / 2;    fef_local[8] = -wz * L_clear / 2
+                        fef_local[4] =  wz * L_clear**2/12;  fef_local[10]= -wz * L_clear**2/12
 
-                    if any(el['releases'][0]) or any(el['releases'][1]):
-                        k_raw = get_local_stiffness_matrix(E=mat['E'], G=mat['G'], A=sec['A'], J=sec['J'], I22=sec['I22'], I33=sec['I33'], As2=sec['As2'], As3=sec['As3'], L=L_clear, L_tor=L_total)
-                        fef_local = condense_fef(k_raw, fef_local, el['releases'])
+                        if any(el['releases'][0]) or any(el['releases'][1]):
+                            k_raw = get_local_stiffness_matrix(E=mat['E'], G=mat['G'], A=sec['A'], J=sec['J'], I22=sec['I22'], I33=sec['I33'], As2=sec['As2'], As3=sec['As3'], L=L_clear, L_tor=L_total)
+                            fef_local = condense_fef(k_raw, fef_local, el['releases'])
 
-                    T_rot = np.zeros((12, 12))
-                    for i in range(4): T_rot[i*3:(i+1)*3, i*3:(i+1)*3] = R_3x3
-                    
-                    loc_off_total_i = R_3x3 @ np.array(el['offsets'][0])
-                    loc_off_total_j = R_3x3 @ np.array(el['offsets'][1])
-                    loc_off_insertion_i = loc_off_total_i.copy()
-                    loc_off_insertion_j = loc_off_total_j.copy()
-                    loc_off_total_i[0] += ri
-                    loc_off_total_j[0] -= rj
+                        T_rot = np.zeros((12, 12))
+                        for i in range(4): T_rot[i*3:(i+1)*3, i*3:(i+1)*3] = R_3x3
+                        
+                        loc_off_total_i = R_3x3 @ np.array(el['offsets'][0])
+                        loc_off_total_j = R_3x3 @ np.array(el['offsets'][1])
+                        loc_off_insertion_i = loc_off_total_i.copy()
+                        loc_off_insertion_j = loc_off_total_j.copy()
+                        loc_off_total_i[0] += ri
+                        loc_off_total_j[0] -= rj
 
-                    T_ecc = get_eccentricity_matrix(loc_off_total_i, loc_off_total_j)
-                    T_total = T_ecc @ T_rot
+                        T_ecc = get_eccentricity_matrix(loc_off_total_i, loc_off_total_j)
+                        T_total = T_ecc @ T_rot
 
-                    fef_global = T_total.T @ fef_local
+                        fef_global = T_total.T @ fef_local
 
-                    if ri > 0:
-                        F_rigid_i = np.array([wx, wy, wz]) * ri
-                        centroid_i = np.array([ri/2.0, 0, 0]) + loc_off_insertion_i
-                        M_rigid_i = np.cross(centroid_i, F_rigid_i)
-                        fef_global[0:3] -= R_3x3.T @ F_rigid_i
-                        fef_global[3:6] -= R_3x3.T @ M_rigid_i
-                    if rj > 0:
-                        F_rigid_j = np.array([wx, wy, wz]) * rj
-                        centroid_j = np.array([-rj/2.0, 0, 0]) + loc_off_insertion_j
-                        M_rigid_j = np.cross(centroid_j, F_rigid_j)
-                        fef_global[6:9] -= R_3x3.T @ F_rigid_j
-                        fef_global[9:12] -= R_3x3.T @ M_rigid_j
+                        if ri > 0:
+                            F_rigid_i = np.array([wx, wy, wz]) * ri
+                            centroid_i = np.array([ri/2.0, 0, 0]) + loc_off_insertion_i
+                            M_rigid_i = np.cross(centroid_i, F_rigid_i)
+                            fef_global[0:3] -= R_3x3.T @ F_rigid_i
+                            fef_global[3:6] -= R_3x3.T @ M_rigid_i
+                        if rj > 0:
+                            F_rigid_j = np.array([wx, wy, wz]) * rj
+                            centroid_j = np.array([-rj/2.0, 0, 0]) + loc_off_insertion_j
+                            M_rigid_j = np.cross(centroid_j, F_rigid_j)
+                            fef_global[6:9] -= R_3x3.T @ F_rigid_j
+                            fef_global[9:12] -= R_3x3.T @ M_rigid_j
 
-                    equiv_nodal_force = -fef_global
+                        equiv_nodal_force = -fef_global
                 
                 dof_i = idx_i * 6
                 dof_j = idx_j * 6

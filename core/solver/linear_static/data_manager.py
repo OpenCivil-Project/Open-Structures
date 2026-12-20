@@ -2,6 +2,13 @@ import json
 import numpy as np
 from error_definitions import SolverException
 import math
+from element_library import get_rotation_matrix
+from core.nonprismatic import (
+    compute_nonprismatic_self_weight_profile,
+    get_cardinal_offset_from_bbox,
+    resolve_segments,
+    validate_nonprismatic_segments,
+)
 
 class DataManager:
     def __init__(self, json_path):
@@ -52,7 +59,44 @@ class DataManager:
         count += generate_shell_self_weight_loads(self, target_patterns)
         
         for el in self.elements:
-                                                        
+            if el.get('is_nonprismatic'):
+                rz = el.get('rz_factor', 0.0)
+                ri = el.get('end_off_i', 0.0) * rz
+                rj = el.get('end_off_j', 0.0) * rz
+                dists, weights = compute_nonprismatic_self_weight_profile(
+                    el['section']['segments'],
+                    self.sections,
+                    self.materials,
+                    el['L_clear'],
+                    el['L_total'],
+                    ri,
+                    rj,
+                )
+                if not any(w > 1e-9 for w in weights):
+                    continue
+                for pat in target_patterns:
+                    mult = pat['sw_mult']
+                    new_load = {
+                        'type': 'member_dist',
+                        'pattern': pat['name'],
+                        'element_id': el['id'],
+                        'wx': 0.0,
+                        'wy': 0.0,
+                        'wz': 0.0,
+                        'distances': dists,
+                        'magnitudes': [-1.0 * w * mult for w in weights],
+                        'is_relative': False,
+                        'load_direction': 'Gravity',
+                        'coord': 'Global',
+                        'projected': False,
+                        '_is_sw': True,
+                    }
+                    if 'loads' not in self.raw:
+                        self.raw['loads'] = []
+                    self.raw['loads'].append(new_load)
+                    count += 1
+                continue
+
             A_gross = el['section'].get('A_gross', el['section']['A'])
             gamma = el['material']['rho']                                  
             weight_mod = el['section'].get('weight_mod', 1.0)
@@ -211,7 +255,11 @@ class DataManager:
                 'rho': mat['rho']
             }
             
+        pending_np = []
         for sec in self.raw['sections']:
+            if sec.get('type') == 'nonprismatic':
+                pending_np.append(sec)
+                continue
             p = sec['properties']
             mods = sec.get('modifiers', {})                                       
             
@@ -227,6 +275,41 @@ class DataManager:
                 'theta_p': p.get('theta_p', 0.0),
                 'mass_mod': mods.get('Mass', 1.0),
                 'weight_mod': mods.get('Weight', 1.0)
+            }
+
+        for sec in pending_np:
+            segs = sec.get('segments', [])
+            try:
+                shared_mat = validate_nonprismatic_segments(segs, self.sections, self_name=sec['name'])
+            except ValueError as exc:
+                raise SolverException("E210", f"Section '{sec['name']}': {exc}")
+            for seg in segs:
+                for ref_name in (seg.get('start_section'), seg.get('end_section')):
+                    ref_s = self.sections.get(ref_name)
+                    if ref_s and abs(ref_s.get('theta_p', 0.0)) > 1e-12:
+                        raise SolverException(
+                            "E209",
+                            f"Nonprismatic section '{sec['name']}' references '{ref_name}' with rotated principal axes (theta_p != 0), which is not supported.",
+                        )
+            first_ref = self.sections[segs[0]['start_section']]
+            self.sections[sec['name']] = {
+                'is_nonprismatic': True,
+                'type': 'nonprismatic',
+                'name': sec['name'],
+                'mat_name': shared_mat,
+                'segments': segs,
+                'bbox_start': list(sec.get('bbox_start') or (0.0, 0.0, 0.0, 0.0)),
+                'bbox_end': list(sec.get('bbox_end') or (0.0, 0.0, 0.0, 0.0)),
+                'A_gross': first_ref['A_gross'],
+                'A': first_ref['A'],
+                'J': first_ref['J'],
+                'I33': first_ref['I33'],
+                'I22': first_ref['I22'],
+                'As2': first_ref['As2'],
+                'As3': first_ref['As3'],
+                'theta_p': 0.0,
+                'mass_mod': first_ref['mass_mod'],
+                'weight_mod': first_ref['weight_mod'],
             }
                                                                                 
         for lp in self.raw.get('link_properties', []):
@@ -251,15 +334,7 @@ class DataManager:
 
     def _parse_elements(self):
         coords_by_idx = self._coords_by_idx()
-        raw_sections_by_name = {s['name']: s for s in self.raw.get('sections', [])}
         for el_data in self.raw['elements']:
-            raw_sec = raw_sections_by_name.get(el_data.get('sec_name'))
-            if raw_sec and raw_sec.get('type') == 'nonprismatic':
-                raise SolverException(
-                    "E209",
-                    f"Element {el_data['id']} uses nonprismatic section '{el_data['sec_name']}'. "
-                    "Nonprismatic solver support is not enabled yet (Phase 1 guard)."
-                )
                               
             idx_i = self.node_id_to_idx[el_data['n1_id']]
             idx_j = self.node_id_to_idx[el_data['n2_id']]
@@ -289,23 +364,67 @@ class DataManager:
             L_clear = L_total - (rigid_i + rigid_j)
             
             try:
-                self.elements.append({
-                    'id': el_data['id'],
-                    'node_indices': [idx_i, idx_j],
-                    'section': self.sections[el_data['sec_name']],
-                    'material': self.materials[self.sections[el_data['sec_name']]['mat_name']],
-                    'L_total': L_total,
-                    'L_clear': L_clear,
-                    'end_off_i': end_off_i, 
-                    'end_off_j': end_off_j,
-                    'rz_factor': rz_factor,                       
-                    'beta': el_data['beta'],
-                    'releases': [el_data['rel_i'], el_data['rel_j']],
-                    'offsets': [el_data['off_i'], el_data['off_j']]
-                })
+                sec_dict = self.sections[el_data['sec_name']]
+                mat_dict = self.materials[sec_dict['mat_name']]
             except KeyError as e:
-                                                   
                 raise SolverException("E103", f"Element {el_data['id']} references missing section: {e}")
+
+            el_rec = {
+                'id': el_data['id'],
+                'node_indices': [idx_i, idx_j],
+                'section': sec_dict,
+                'material': mat_dict,
+                'L_total': L_total,
+                'L_clear': L_clear,
+                'end_off_i': end_off_i,
+                'end_off_j': end_off_j,
+                'rz_factor': rz_factor,
+                'beta': el_data['beta'],
+                'releases': [el_data['rel_i'], el_data['rel_j']],
+                'offsets': [el_data['off_i'], el_data['off_j']]
+            }
+            if sec_dict.get('is_nonprismatic'):
+                cp = int(el_data.get('cardinal', 10))
+                if cp not in (10, 11):
+                    # Convert per-end cardinal point offsets into global joint offsets along the
+                    # nominal element axes so the centroidal axis p1_adj -> p2_adj preserves
+                    # exact rigid-body equilibrium even when start/end depths differ.
+                    R_nom = get_rotation_matrix(p1_adj, p2_adj, el_data['beta'])
+                    cy_i, cz_i = get_cardinal_offset_from_bbox(
+                        cp, *(sec_dict.get('bbox_start') or (0.0, 0.0, 0.0, 0.0))
+                    )
+                    cy_j, cz_j = get_cardinal_offset_from_bbox(
+                        cp, *(sec_dict.get('bbox_end') or (0.0, 0.0, 0.0, 0.0))
+                    )
+                    off_i = np.asarray(off_i, dtype=float) + cy_i * R_nom[1] + cz_i * R_nom[2]
+                    off_j = np.asarray(off_j, dtype=float) + cy_j * R_nom[1] + cz_j * R_nom[2]
+                    p1_adj = p1 + off_i
+                    p2_adj = p2 + off_j
+                    L_total = float(np.linalg.norm(p2_adj - p1_adj))
+                    if L_total < 1e-9:
+                        raise SolverException(
+                            "E201",
+                            f"Element ID: {el_data['id']} has zero centroidal length after cardinal offsets.",
+                        )
+                    L_clear = L_total - (rigid_i + rigid_j)
+                    el_rec['L_total'] = L_total
+                    el_rec['L_clear'] = L_clear
+                    el_rec['offsets'] = [off_i.tolist(), off_j.tolist()]
+                if L_clear <= 1e-9:
+                    raise SolverException(
+                        "E210",
+                        f"Element {el_data['id']} ('{el_data['sec_name']}'): rigid end offsets consume the entire member length.",
+                    )
+                try:
+                    resolve_segments(sec_dict['segments'], L_clear)
+                except ValueError as exc:
+                    raise SolverException(
+                        "E210",
+                        f"Element {el_data['id']} ('{el_data['sec_name']}'): {exc}",
+                    )
+                el_rec['is_nonprismatic'] = True
+                el_rec['cardinal'] = cp
+            self.elements.append(el_rec)
 
     def _prepare_load_case(self, case_name):
                                 

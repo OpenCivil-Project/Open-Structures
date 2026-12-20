@@ -624,8 +624,33 @@ class MemberAnalyzer:
         n2_str = str(el.node_j.id)
 
         L_full = el.length()
-        ri = getattr(el, 'end_offset_i', 0.0)
-        rj = getattr(el, 'end_offset_j', 0.0)
+        from core.nonprismatic import (
+            compute_nonprismatic_self_weight_profile,
+            get_cardinal_offset_from_bbox,
+            get_nonprismatic_station_properties,
+            is_nonprismatic_section,
+        )
+        is_np_sec = is_nonprismatic_section(getattr(el, 'section', None))
+        if is_np_sec:
+            p1_np = np.array([el.node_i.x, el.node_i.y, el.node_i.z], dtype=float)
+            p2_np = np.array([el.node_j.x, el.node_j.y, el.node_j.z], dtype=float)
+            off_i_np = np.asarray(getattr(el, 'joint_offset_i', [0.0, 0.0, 0.0]), dtype=float)
+            off_j_np = np.asarray(getattr(el, 'joint_offset_j', [0.0, 0.0, 0.0]), dtype=float)
+            cp_np = int(getattr(el, 'cardinal_point', 10))
+            if cp_np not in (10, 11):
+                from core.solver.linear_static.element_library import get_rotation_matrix
+                R_nom = get_rotation_matrix(p1_np + off_i_np, p2_np + off_j_np, getattr(el, 'beta_angle', 0.0))
+                cy_i, cz_i = get_cardinal_offset_from_bbox(cp_np, *el.section.get_bbox_offsets("start"))
+                cy_j, cz_j = get_cardinal_offset_from_bbox(cp_np, *el.section.get_bbox_offsets("end"))
+                off_i_np = off_i_np + cy_i * R_nom[1] + cz_i * R_nom[2]
+                off_j_np = off_j_np + cy_j * R_nom[1] + cz_j * R_nom[2]
+            L_full = float(np.linalg.norm((p2_np + off_j_np) - (p1_np + off_i_np)))
+            rz_f = getattr(el, 'rigid_zone_factor', 0.0)
+            ri = getattr(el, 'end_offset_i', 0.0) * rz_f
+            rj = getattr(el, 'end_offset_j', 0.0) * rz_f
+        else:
+            ri = getattr(el, 'end_offset_i', 0.0)
+            rj = getattr(el, 'end_offset_j', 0.0)
         L_clear = L_full - ri - rj
         self.L_clear = L_clear
         self.stations = (np.linspace(ri, L_full - rj, self.n_stations) if stations is None else
@@ -769,15 +794,32 @@ class MemberAnalyzer:
                 if pat_name in getattr(self.model, 'load_patterns', {}):
                     pat = self.model.load_patterns[pat_name]
                     if getattr(pat, 'self_weight_multiplier', 0) > 0:
-                        area = getattr(el.section, 'A', 0)
-                        density = getattr(el.section.material, 'density', 0)
-                        w_sw_mag = area * density * pat.self_weight_multiplier * net_scale
-                        w_sw_local = R_3x3 @ np.array([0.0, 0.0, -w_sw_mag])
-                        if np.any(np.abs(w_sw_local) > 1e-9):
-                            line_loads.append({
-                                'dists': [0.0, L_full],
-                                'vecs': [w_sw_local.copy(), w_sw_local.copy()]
-                            })
+                        if is_np_sec:
+                            sw_dists, sw_weights = compute_nonprismatic_self_weight_profile(
+                                el.section.segments,
+                                self.model.sections,
+                                self.model.materials,
+                                L_clear,
+                                L_full,
+                                ri,
+                                rj,
+                            )
+                            sw_vecs = [
+                                R_3x3 @ np.array([0.0, 0.0, -w * pat.self_weight_multiplier * net_scale])
+                                for w in sw_weights
+                            ]
+                            if any(np.any(np.abs(v) > 1e-9) for v in sw_vecs):
+                                line_loads.append({'dists': sw_dists, 'vecs': sw_vecs})
+                        else:
+                            area = getattr(el.section, 'A', 0)
+                            density = getattr(el.section.material, 'density', 0)
+                            w_sw_mag = area * density * pat.self_weight_multiplier * net_scale
+                            w_sw_local = R_3x3 @ np.array([0.0, 0.0, -w_sw_mag])
+                            if np.any(np.abs(w_sw_local) > 1e-9):
+                                line_loads.append({
+                                    'dists': [0.0, L_full],
+                                    'vecs': [w_sw_local.copy(), w_sw_local.copy()]
+                                })
 
             member_loads = (getattr(self.model, 'loads', []) if self._analysis_context is None else
                             self._analysis_context.loads_by_element.get(int(el.id), ()))
@@ -951,8 +993,17 @@ class MemberAnalyzer:
                 chord_2 = v1 + (v2 - v1) * xi
                 chord_3 = w1 + (w2 - w1) * xi
                 
-                defl_bubble_2 = (w_loc_avg[1] * (x_c**2) * ((L_clear - x_c)**2)) / (24 * E * I33) if I33 > 0 else 0
-                defl_bubble_3 = (w_loc_avg[2] * (x_c**2) * ((L_clear - x_c)**2)) / (24 * E * I22) if I22 > 0 else 0
+                if is_np_sec and L_clear > 1e-9:
+                    st_props = get_nonprismatic_station_properties(
+                        el.section.segments, self.model.sections, self.model.materials, L_clear, x_c
+                    )
+                    ei33_st = st_props['EI33']
+                    ei22_st = st_props['EI22']
+                else:
+                    ei33_st = E * I33
+                    ei22_st = E * I22
+                defl_bubble_2 = (w_loc_avg[1] * (x_c**2) * ((L_clear - x_c)**2)) / (24 * ei33_st) if ei33_st > 0 else 0
+                defl_bubble_3 = (w_loc_avg[2] * (x_c**2) * ((L_clear - x_c)**2)) / (24 * ei22_st) if ei22_st > 0 else 0
                 
                 self.Defl_2_Rel[i] = (defl_2_abs - chord_2) + defl_bubble_2
                 self.Defl_3_Rel[i] = (defl_3_abs - chord_3) + defl_bubble_3

@@ -6,6 +6,11 @@ from error_definitions import SolverException
 from element_library import get_local_stiffness_matrix, get_link_stiffness_matrix, get_rotation_matrix, get_eccentricity_matrix, get_exact_fef_via_stiffness, condense_fef
 from element_library import get_local_stiffness_matrix_batch, get_rotation_matrix_batch, get_eccentricity_matrix_batch
 from core.solver.modal.mass_assembler import GlobalMassAssembler
+from core.nonprismatic import (
+    compute_nonprismatic_local_stiffness,
+    compute_nonprismatic_point_fef,
+    compute_nonprismatic_varying_fef,
+)
 
 class GlobalAssembler:
     def __init__(self, data_manager,export_path=None, exact_releases=False):
@@ -239,6 +244,19 @@ class GlobalAssembler:
                 'weak_rot_axis': None if rot_axis is None else [float(v) for v in rot_axis],
                 'weak_trans_dir': [float(v) for v in trans_dir]}
 
+    def _nonprismatic_local_stiffness(self, el):
+        rz = el.get('rz_factor', 0.0)
+        ri = el.get('end_off_i', 0.0) * rz
+        rj = el.get('end_off_j', 0.0) * rz
+        return compute_nonprismatic_local_stiffness(
+            el['section']['segments'],
+            self.dm.sections,
+            self.dm.materials,
+            el['L_clear'],
+            ri=ri,
+            rj=rj,
+        )
+
     def _build_beam_stiffness_batched(self, rows_buf, cols_buf, data_buf):
         """
         Vectorized replacement for the old per-element Python loop that used
@@ -302,6 +320,10 @@ class GlobalAssembler:
             L=L, L_tor=L_total
         )
 
+        for n, el in enumerate(elements):
+            if el.get('is_nonprismatic'):
+                k_local[n] = self._nonprismatic_local_stiffness(el)
+
         p1_adj = p1 + off_i
         p2_adj = p2 + off_j
         R_3x3 = get_rotation_matrix_batch(p1_adj, p2_adj, beta_eff)            
@@ -363,11 +385,14 @@ class GlobalAssembler:
             L = el['L_clear'] 
             L_total = el['L_total']
             
-            k_local = get_local_stiffness_matrix(
-                E=mat['E'], G=mat['G'], A=sec['A'], J=sec['J'],
-                I22=sec['I22'], I33=sec['I33'],
-                As2=sec['As2'], As3=sec['As3'], L=L, L_tor=L_total
-            )
+            if el.get('is_nonprismatic'):
+                k_local = self._nonprismatic_local_stiffness(el)
+            else:
+                k_local = get_local_stiffness_matrix(
+                    E=mat['E'], G=mat['G'], A=sec['A'], J=sec['J'],
+                    I22=sec['I22'], I33=sec['I33'],
+                    As2=sec['As2'], As3=sec['As3'], L=L, L_tor=L_total
+                )
 
             if any(el['releases'][0]) or any(el['releases'][1]):
                 k_local = self._condense_matrix(k_local, el['releases'])
@@ -789,12 +814,15 @@ class GlobalAssembler:
 
         mat = el['material']
         sec = el['section']
-        k_raw = get_local_stiffness_matrix(
-            E=mat['E'], G=mat['G'], A=sec['A'], J=sec['J'],
-            I22=sec['I22'], I33=sec['I33'],
-            As2=sec['As2'], As3=sec['As3'],
-            L=L_clear, L_tor=L_total
-        )
+        if el.get('is_nonprismatic'):
+            k_raw = self._nonprismatic_local_stiffness(el)
+        else:
+            k_raw = get_local_stiffness_matrix(
+                E=mat['E'], G=mat['G'], A=sec['A'], J=sec['J'],
+                I22=sec['I22'], I33=sec['I33'],
+                As2=sec['As2'], As3=sec['As3'],
+                L=L_clear, L_tor=L_total
+            )
 
         fef_local = np.zeros(12)
 
@@ -812,7 +840,8 @@ class GlobalAssembler:
             
             if any(abs(m) > 1e-9 for m in mags):
                 fef_local, F_ri, M_ri_cent, F_rj, M_rj_cent = self._get_trapezoidal_fef_and_w(
-                    load, scale, R_3x3, L_clear, L_total, ri, rj, p1, p2, mat, sec
+                    load, scale, R_3x3, L_clear, L_total, ri, rj, p1, p2, mat, sec,
+                    is_nonprismatic=bool(el.get('is_nonprismatic')),
                 )
                 w_vec_local_for_offset = None                                              
             else:
@@ -829,14 +858,21 @@ class GlobalAssembler:
                         w_local, p1, p2, L_total, load.get('coord', 'Global')
                     )
                 
-                wx, wy, wz = w_local
-                w_vec_local_for_offset = w_local                               
+                if el.get('is_nonprismatic'):
+                    fef_local, F_ri, M_ri_cent, F_rj, M_rj_cent = compute_nonprismatic_varying_fef(
+                        sec['segments'], self.dm.sections, self.dm.materials,
+                        L_clear, L_total, ri, rj, [0.0, L_total], [w_local, w_local]
+                    )
+                    w_vec_local_for_offset = None
+                else:
+                    wx, wy, wz = w_local
+                    w_vec_local_for_offset = w_local                               
 
-                fef_local[0] = -wx * L_clear / 2;    fef_local[6] = -wx * L_clear / 2
-                fef_local[1] = -wy * L_clear / 2;    fef_local[7] = -wy * L_clear / 2
-                fef_local[5] = -wy * L_clear**2/12;  fef_local[11]=  wy * L_clear**2/12
-                fef_local[2] = -wz * L_clear / 2;    fef_local[8] = -wz * L_clear / 2
-                fef_local[4] =  wz * L_clear**2/12;  fef_local[10]= -wz * L_clear**2/12
+                    fef_local[0] = -wx * L_clear / 2;    fef_local[6] = -wx * L_clear / 2
+                    fef_local[1] = -wy * L_clear / 2;    fef_local[7] = -wy * L_clear / 2
+                    fef_local[5] = -wy * L_clear**2/12;  fef_local[11]=  wy * L_clear**2/12
+                    fef_local[2] = -wz * L_clear / 2;    fef_local[8] = -wz * L_clear / 2
+                    fef_local[4] =  wz * L_clear**2/12;  fef_local[10]= -wz * L_clear**2/12
 
         elif load['type'] == 'member_point':
             P_val = load['force'] * scale
@@ -863,7 +899,18 @@ class GlobalAssembler:
                 a_dist = dist_raw - ri 
                 
                 l_type = load.get('l_type', 'Force')
-                if l_type == 'Moment':
+                if el.get('is_nonprismatic'):
+                    if l_type == 'Moment':
+                        fef_local = compute_nonprismatic_point_fef(
+                            sec['segments'], self.dm.sections, self.dm.materials,
+                            L_clear, a_dist, np.zeros(3), M_vec_local=P_local
+                        )
+                    else:
+                        fef_local = compute_nonprismatic_point_fef(
+                            sec['segments'], self.dm.sections, self.dm.materials,
+                            L_clear, a_dist, P_local
+                        )
+                elif l_type == 'Moment':
                     fef_local = get_exact_fef_via_stiffness(L_clear, a_dist, np.zeros(3), mat, sec, M_vec_local=P_local)
                 else:
                     fef_local = get_exact_fef_via_stiffness(L_clear, a_dist, P_local, mat, sec)
@@ -984,7 +1031,7 @@ class GlobalAssembler:
         
         return w_scaled
 
-    def _get_trapezoidal_fef_and_w(self, load, scale, R_3x3, L_clear, L_total, ri, rj, p1, p2, mat, sec):
+    def _get_trapezoidal_fef_and_w(self, load, scale, R_3x3, L_clear, L_total, ri, rj, p1, p2, mat, sec, is_nonprismatic=False):
         from element_library import get_varying_fef_via_integration
         
         mags = np.array(load.get('magnitudes', [0,0,0,0])) * scale
@@ -1015,5 +1062,10 @@ class GlobalAssembler:
                 vec_local = self._apply_projection_factor(vec_local, p1, p2, L_total, "Global")
                 
             w_vectors_local.append(vec_local)
-            
+
+        if is_nonprismatic:
+            return compute_nonprismatic_varying_fef(
+                sec['segments'], self.dm.sections, self.dm.materials,
+                L_clear, L_total, ri, rj, dists, w_vectors_local
+            )
         return get_varying_fef_via_integration(L_clear, L_total, ri, rj, dists, w_vectors_local, mat, sec)

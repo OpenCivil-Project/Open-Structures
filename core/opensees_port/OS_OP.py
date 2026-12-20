@@ -36,6 +36,14 @@ import json
 from core.opensees_port.os_integration import MechanismError, canonical, emit as emit_fiber, signed_hinge_option
 from core.opensees_port.os_bond import assigned_ends, connection_settings
 from core.opensees_port.os_equilibrium import StaticBalance
+from core.nonprismatic import (
+    compute_nonprismatic_flexibility_and_stiffness,
+    compute_nonprismatic_lumped_mass,
+    get_cardinal_offset_from_bbox,
+    get_nonprismatic_station_properties,
+    resolve_segments,
+    validate_nonprismatic_segments,
+)
 import time
 import numpy as np
 import openseespy.opensees as ops
@@ -137,21 +145,78 @@ class OpenCivilToOpenSees:
         self._nl_builder = None
         self.nl_elements = []
         self._primary_alg = 'Newton'
+        self._np_prismatic_props = {}
+        self._np_mats_map = {}
+        self._np_sub_weights = {}
+        self._np_lumped_mass = {}
+
+    def _prepare_nonprismatic_sections(self):
+        """Two-pass section prep mirroring DataManager._parse_properties for nonprismatic frames."""
+        try:
+            from error_definitions import SolverException
+        except ImportError:
+            from core.solver.linear_static.error_definitions import SolverException
+
+        mats_map = {}
+        for mname, m in self.materials.items():
+            E = m['E']
+            G = m['G'] if m.get('G') else E / (2.0 * (1.0 + m['nu']))
+            mats_map[mname] = {'E': E, 'G': G, 'rho': m['rho']}
+
+        prismatic_props = {}
+        pending_np = []
+        for sname, sec in self.sections.items():
+            if sec.get('type') == 'nonprismatic':
+                pending_np.append((sname, sec))
+                continue
+            mat = self.materials[sec['mat_name']]
+            prismatic_props[sname] = self._section_props(sec, mat)
+            prismatic_props[sname]['mat_name'] = sec['mat_name']
+
+        for sname, sec in pending_np:
+            segs = sec.get('segments') or []
+            try:
+                validate_nonprismatic_segments(segs, prismatic_props, self_name=sname)
+            except ValueError as exc:
+                raise SolverException("E210", f"Section '{sname}': {exc}")
+            for seg in segs:
+                for ref_name in (seg.get('start_section'), seg.get('end_section')):
+                    ref_p = prismatic_props.get(ref_name)
+                    if ref_p and abs(ref_p.get('theta_p', 0.0)) > 1e-12:
+                        raise SolverException(
+                            "E209",
+                            f"Nonprismatic section '{sname}' references '{ref_name}' with rotated principal axes (theta_p != 0), which is not supported.",
+                        )
+
+        self._np_prismatic_props = prismatic_props
+        self._np_mats_map = mats_map
 
     def build_model(self, case_name=None):
         """Build geometry and constraints for the requested case and its prerequisite loads."""
+        lc_req = self.load_cases.get(case_name) if case_name is not None else None
+        ctype_req = lc_req.get("type") if lc_req else None
+        has_np_el = False
         for eid, el in self.elements.items():
             sec = self.sections.get(el.get("sec_name"))
             if sec and sec.get("type") == "nonprismatic":
-                try:
-                    from error_definitions import SolverException
-                except ImportError:
-                    from core.solver.linear_static.error_definitions import SolverException
-                raise SolverException(
-                    "E209",
-                    f"Element {eid} uses nonprismatic section '{el.get('sec_name')}'. "
-                    "OpenSees nonprismatic solver support is not enabled yet (Phase 1 guard)."
-                )
+                has_np_el = True
+                if (
+                    self._nl_builder is not None
+                    or self._transf_kind != "Linear"
+                    or (ctype_req is not None and ctype_req not in ("Linear Static", "Modal"))
+                ):
+                    try:
+                        from error_definitions import SolverException
+                    except ImportError:
+                        from core.solver.linear_static.error_definitions import SolverException
+                    raise SolverException(
+                        "E209",
+                        f"Element {eid} uses nonprismatic section '{el.get('sec_name')}': "
+                        f"OpenSees supports nonprismatic frames only in elastic Linear Static and Modal analyses "
+                        f"(got case type '{ctype_req or 'Nonlinear'}', transf '{self._transf_kind}').",
+                    )
+        if has_np_el:
+            self._prepare_nonprismatic_sections()
         if case_name is not None:
             from core.opensees_port.os_case_scope import case_patterns
             self.case_name = case_name
@@ -342,11 +407,18 @@ class OpenCivilToOpenSees:
 
     def _resolve_section_material(self, sec_name):
         sec = self.sections[sec_name]
-        mat = self.materials[sec['mat_name']]
+        mat_name = sec.get('mat_name')
+        if not mat_name and sec.get('type') == 'nonprismatic':
+            segs = sec.get('segments') or []
+            if segs:
+                ref = self.sections.get(segs[0].get('start_section')) or {}
+                mat_name = ref.get('mat_name')
+        mat = self.materials[mat_name]
         return sec, mat
 
-    TRAPEZOID_SLICES_PER_SEGMENT = 8                                                        
-    _EPS_T = 1e-6                                                          
+    TRAPEZOID_SLICES_PER_SEGMENT = 8
+    NONPRISMATIC_SUB_PER_SEG = 16
+    _EPS_T = 1e-6
 
     def _point_load_t(self, load, L_total):
         is_rel = load.get('is_rel', True)
@@ -397,6 +469,28 @@ class OpenCivilToOpenSees:
                     for sp in np.linspace(a, b, self.TRAPEZOID_SLICES_PER_SEGMENT + 1):
                         if self._EPS_T < sp < 1.0 - self._EPS_T:
                             pts.add(round(float(sp), 9))
+
+        g = self.elem_geom.get(eid)
+        if g and g.get('is_nonprismatic') and L_total > 1e-9:
+            ri = g['ri']
+            rj = g['rj']
+            L_clear = g['L_clear']
+            t_lo = ri / L_total + self._EPS_T
+            t_hi = (L_total - rj) / L_total - self._EPS_T
+            pts = {t for t in pts if t_lo < t < t_hi}
+            resolved = resolve_segments(g['sec_raw'].get('segments') or [], L_clear)
+            n_per_seg = max(1, int(self.NONPRISMATIC_SUB_PER_SEG))
+            for seg in resolved:
+                s_obj = seg['segment']
+                s_i = s_obj.get('start_section') if isinstance(s_obj, dict) else getattr(s_obj, 'start_section', None)
+                s_j = s_obj.get('end_section') if isinstance(s_obj, dict) else getattr(s_obj, 'end_section', None)
+                n_div = 1 if s_i == s_j else n_per_seg
+                xs = np.linspace(seg['x0'], seg['x1'], n_div + 1)
+                for x_c in xs:
+                    if 1e-9 < x_c < L_clear - 1e-9:
+                        t_val = round(float((ri + x_c) / L_total), 9)
+                        if t_lo < t_val < t_hi:
+                            pts.add(t_val)
         return sorted(pts)
 
     def _find_chain_node_at(self, chain, t, tol=1e-6):
@@ -407,6 +501,31 @@ class OpenCivilToOpenSees:
 
     def _section_props(self, sec, mat):
         """Section properties with modifiers applied, exactly as native data_manager._parse_properties."""
+        if sec.get('type') == 'nonprismatic':
+            segs = sec.get('segments') or []
+            refs = []
+            for seg in segs:
+                for rn in (seg.get('start_section'), seg.get('end_section')):
+                    rsec = self.sections.get(rn)
+                    if rsec and rsec.get('type') != 'nonprismatic':
+                        rmat = self.materials[rsec['mat_name']]
+                        refs.append(self._section_props(rsec, rmat))
+            if refs:
+                first = refs[0]
+                return {
+                    'E': first['E'], 'G': first['G'],
+                    'A_gross': max(r['A_gross'] for r in refs),
+                    'A': max(r['A'] for r in refs),
+                    'J': max(r['J'] for r in refs),
+                    'I33': max(r['I33'] for r in refs),
+                    'I22': max(r['I22'] for r in refs),
+                    'As2': max(r['As2'] for r in refs),
+                    'As3': max(r['As3'] for r in refs),
+                    'theta_p': 0.0,
+                    'mass_mod': first['mass_mod'],
+                    'weight_mod': first['weight_mod'],
+                    'rho': first['rho'],
+                }
         p = sec['properties']
         m = sec.get('modifiers') or {}
         E = mat['E']
@@ -443,6 +562,39 @@ class OpenCivilToOpenSees:
         rj = el.get('end_off_j', 0.0) * rz
         L_clear = L_total - (ri + rj)
         sec, mat = self._resolve_section_material(el['sec_name'])
+        is_np = (sec.get('type') == 'nonprismatic')
+        if is_np:
+            try:
+                from error_definitions import SolverException
+            except ImportError:
+                from core.solver.linear_static.error_definitions import SolverException
+            if L_total < 1e-9:
+                raise SolverException("E201", f"Element ID: {eid} connects coincident nodes.")
+            cp = int(el.get('cardinal', 10))
+            if cp not in (10, 11):
+                R_nom = np.array(element_local_axes(p1a, p2a, el.get('beta', 0.0)))
+                cy_i, cz_i = get_cardinal_offset_from_bbox(
+                    cp, *(sec.get('bbox_start') or (0.0, 0.0, 0.0, 0.0))
+                )
+                cy_j, cz_j = get_cardinal_offset_from_bbox(
+                    cp, *(sec.get('bbox_end') or (0.0, 0.0, 0.0, 0.0))
+                )
+                off_i = off_i + cy_i * R_nom[1] + cz_i * R_nom[2]
+                off_j = off_j + cy_j * R_nom[1] + cz_j * R_nom[2]
+                p1a, p2a = p1 + off_i, p2 + off_j
+                L_total = float(np.linalg.norm(p2a - p1a))
+                if L_total < 1e-9:
+                    raise SolverException("E201", f"Element ID: {eid} has zero centroidal length after cardinal offsets.")
+                L_clear = L_total - (ri + rj)
+            if L_clear <= 1e-9:
+                raise SolverException(
+                    "E210",
+                    f"Element {eid} ('{el['sec_name']}'): rigid end offsets consume the entire member length.",
+                )
+            try:
+                resolve_segments(sec.get('segments') or [], L_clear)
+            except ValueError as exc:
+                raise SolverException("E210", f"Element {eid} ('{el['sec_name']}'): {exc}")
         sp = self._section_props(sec, mat)
         beta_eff = el.get('beta', 0.0) - float(np.degrees(sp['theta_p']))
         ax = element_local_axes(p1a, p2a, beta_eff)
@@ -453,6 +605,7 @@ class OpenCivilToOpenSees:
             'L_total': L_total, 'L_clear': L_clear, 'ri': ri, 'rj': rj, 'R': R, 'axes': ax,
             'jo_i': off_i + ri * vx, 'jo_j': off_j - rj * vx, 'props': sp,
             'loc_off_i': R @ off_i, 'loc_off_j': R @ off_j,
+            'is_nonprismatic': is_np, 'sec_raw': sec,
         }
 
     def _stiff_ref(self, g):
@@ -624,6 +777,79 @@ class OpenCivilToOpenSees:
 
             self._member_id = eid
             self._member_beam_nodes = (bi, bj)
+            if g.get('is_nonprismatic'):
+                segs = g['sec_raw'].get('segments') or []
+                m_i, m_j = compute_nonprismatic_lumped_mass(
+                    segs, self._np_prismatic_props, self._np_mats_map,
+                    L_clear, L_total, g['ri'], g['rj'],
+                )
+                self._np_lumped_mass[eid] = (m_i, m_j)
+                self.element_mass_kg[eid] = m_i + m_j
+
+                boundaries = [0.0] + split_ts + [1.0]
+                node_chain = [n1]
+                for t in split_ts:
+                    new_node_tag = self._next_free_node_tag
+                    self._next_free_node_tag += 1
+                    pos = p1a + t * (p2a - p1a)
+                    ops.node(new_node_tag, *pos.tolist())
+                    if not all(self.active_dofs):
+                        ops.fix(new_node_tag, *[0 if a else 1 for a in self.active_dofs])
+                    node_chain.append(new_node_tag)
+                node_chain.append(n2)
+                beam_nodes = [bi] + node_chain[1:-1] + [bj]
+
+                clear_bounds = [0.0] + [t * L_total - g['ri'] for t in split_ts] + [L_clear]
+                n_sub = len(clear_bounds) - 1
+                dxs = [clear_bounds[i + 1] - clear_bounds[i] for i in range(n_sub)]
+                sub_props = [
+                    get_nonprismatic_station_properties(
+                        segs, self._np_prismatic_props, self._np_mats_map,
+                        L_clear, 0.5 * (clear_bounds[i] + clear_bounds[i + 1]),
+                    )
+                    for i in range(n_sub)
+                ]
+                bundle_np = compute_nonprismatic_flexibility_and_stiffness(
+                    segs, self._np_prismatic_props, self._np_mats_map,
+                    L_clear, ri=g['ri'], rj=g['rj'],
+                )
+                k_loc_np = bundle_np['k_local']
+                f_ax_sub = sum(dx / max(p['E'] * p['A'], 1e-30) for dx, p in zip(dxs, sub_props))
+                f_tor_sub = sum(dx / max(p['G'] * p['J'], 1e-30) for dx, p in zip(dxs, sub_props))
+                scale_ax_np = (f_ax_sub * float(k_loc_np[0, 0])) if k_loc_np[0, 0] > 0 else 1.0
+                scale_tor_np = (f_tor_sub * float(k_loc_np[3, 3])) if k_loc_np[3, 3] > 0 else 1.0
+
+                ele_tags = []
+                for i in range(n_sub):
+                    p = sub_props[i]
+                    transf_tag = make_transf()
+                    sub_tag = eid if (n_sub == 1 and not split_ts) else self._next_free_ele_tag
+                    if sub_tag != eid:
+                        self._next_free_ele_tag += 1
+                    A_sub = p['A'] * scale_ax_np
+                    J_sub = p['J'] * scale_tor_np
+                    A_ref_sub = max(p['A'], 1e-30)
+                    As2_sub = p['As2'] if p['As2'] > 0 else A_ref_sub * 1e8
+                    As3_sub = p['As3'] if p['As3'] > 0 else A_ref_sub * 1e8
+                    self._emit_beam(
+                        sub_tag, beam_nodes[i], beam_nodes[i + 1],
+                        p['E'], p['G'], A_sub, J_sub, p['I33'], p['I22'],
+                        As3_sub, As2_sub, transf_tag, el['sec_name'],
+                    )
+                    ele_tags.append(sub_tag)
+
+                p0 = get_nonprismatic_station_properties(segs, self._np_prismatic_props, self._np_mats_map, L_clear, 0.0)
+                pN = get_nonprismatic_station_properties(segs, self._np_prismatic_props, self._np_mats_map, L_clear, L_clear)
+                self._np_sub_weights[eid] = {
+                    'sub_w': [p['weight_per_len'] for p in sub_props],
+                    'w_ri': p0['weight_per_len'],
+                    'w_rj': pN['weight_per_len'],
+                }
+                self.split_info[eid] = {
+                    'node_chain': node_chain, 'ele_tags': ele_tags, 'boundaries': boundaries,
+                }
+                continue
+
             if not split_ts:
                 transf_tag = make_transf()
                 self._emit_beam(eid, bi, bj, E, G, A, J, I33, I22, As3, As2, transf_tag, el['sec_name'])
@@ -667,9 +893,22 @@ class OpenCivilToOpenSees:
             if (sections_by_name.get(el.get("sec_name")) or {}).get("type") == "nonprismatic"
         ]
         if np_els:
-            self.unsupported.append(
-                f"{len(np_els)} frame element(s) use nonprismatic sections (not supported in this Phase 1 guard)"
-            )
+            target_case = getattr(self, "case_name", None)
+            lcs_to_check = [
+                lc for lc in self.d.get("load_cases", [])
+                if target_case is None or lc.get("name") == target_case
+            ]
+            bad_cases = [
+                f"{lc.get('name')} ({lc.get('type')})"
+                for lc in lcs_to_check
+                if lc.get("type") not in ("Linear Static", "Modal")
+            ]
+            if getattr(self, "_nl_builder", None) is not None or bad_cases:
+                detail = ", ".join(bad_cases) if bad_cases else "Nonlinear"
+                self.unsupported.append(
+                    f"{len(np_els)} frame element(s) use nonprismatic sections "
+                    f"(OpenSees supports Linear Static and Modal only; unsupported case(s): {detail})"
+                )
         for load in self.d.get('loads', []):
             if scope is not None and load.get("pattern") not in scope:
                 continue
@@ -722,6 +961,29 @@ class OpenCivilToOpenSees:
             return
         for eid in self.elements:
             if eid not in self.elem_geom or eid not in self.split_info:
+                continue
+            if eid in self._np_sub_weights:
+                info = self._np_sub_weights[eid]
+                g = self.elem_geom[eid]
+                el = self.elements[eid]
+                R = g['R']
+                ele_tags = self.split_info[eid]['ele_tags']
+                for tag, w_base in zip(ele_tags, info['sub_w']):
+                    w_len = w_base * sw_mult * scale
+                    if abs(w_len) <= 1e-9:
+                        continue
+                    w = R @ np.array([0.0, 0.0, -w_len])
+                    ops.eleLoad('-ele', tag, '-type', '-beamUniform', float(-w[2]), float(w[1]), float(w[0]))
+                if g['ri'] > 0 and abs(info['w_ri'] * sw_mult * scale) > 1e-9:
+                    w = R @ np.array([0.0, 0.0, -info['w_ri'] * sw_mult * scale])
+                    F = w * g['ri']
+                    M = np.cross(np.array([g['ri'] / 2.0, 0.0, 0.0]) + g['loc_off_i'], F)
+                    ops.load(el['n1_id'], *(R.T @ F).tolist(), *(R.T @ M).tolist())
+                if g['rj'] > 0 and abs(info['w_rj'] * sw_mult * scale) > 1e-9:
+                    w = R @ np.array([0.0, 0.0, -info['w_rj'] * sw_mult * scale])
+                    F = w * g['rj']
+                    M = np.cross(np.array([-g['rj'] / 2.0, 0.0, 0.0]) + g['loc_off_j'], F)
+                    ops.load(el['n2_id'], *(R.T @ F).tolist(), *(R.T @ M).tolist())
                 continue
             w_len = self.element_weight_per_len.get(eid, 0.0) * sw_mult * scale
             if abs(w_len) <= 1e-9:
@@ -1074,7 +1336,13 @@ class OpenCivilToOpenSees:
             for nid in chain['node_chain']:
                 node_mass.setdefault(nid, np.zeros(6, dtype=float))
 
-        def _lump_chain_mass(eid, total_mass):
+        def _lump_chain_mass(eid, total_mass, factor=1.0):
+            if eid in self._np_lumped_mass:
+                m_i, m_j = self._np_lumped_mass[eid]
+                el = self.elements[eid]
+                node_mass[el['n1_id']][:3] += m_i * factor
+                node_mass[el['n2_id']][:3] += m_j * factor
+                return
             chain = self.split_info[eid]
             node_chain = chain['node_chain']
             boundaries = chain['boundaries']
@@ -1086,7 +1354,7 @@ class OpenCivilToOpenSees:
 
         if ms_def.get('include_self_mass', True):
             for eid in self.elements:
-                _lump_chain_mass(eid, self.element_mass_kg[eid])
+                _lump_chain_mass(eid, self.element_mass_kg[eid], factor=1.0)
 
         if ms_def.get('include_patterns', False):
             for pat_name, mult in ms_def.get('load_patterns', []):
@@ -1097,7 +1365,7 @@ class OpenCivilToOpenSees:
                 if sw_mult == 0.0:
                     continue                                              
                 for eid in self.elements:
-                    _lump_chain_mass(eid, self.element_mass_kg[eid] * sw_mult * mult)
+                    _lump_chain_mass(eid, self.element_mass_kg[eid] * sw_mult * mult, factor=sw_mult * mult)
 
         if ms_def.get('include_nodal_mass', True):
             for nid, n in self.nodes.items():
