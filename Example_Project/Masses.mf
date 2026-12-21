@@ -11,31 +11,41 @@
             true
         ],
         "analysis_engine": "opensees",
-        "last_run_case": "CASE3",
+        "last_run_case": "MODAL",
         "show_analysis_log": true
     },
     "graphics": {
-        "anim_speed": 1.0,
-        "antialias": true,
-        "area_load_arrow_spacing": 90.0,
-        "area_load_display_mode": "smart",
         "background_color": [
             1.0,
             1.0,
             1.0,
             1.0
         ],
-        "deflection_scale": 3902.3,
+        "antialias": false,
+        "node_size": 6,
+        "node_color": [
+            1.0,
+            1.0,
+            0.0,
+            1.0
+        ],
+        "line_width": 2.0,
+        "extrude_opacity": 0.3,
+        "show_edges": true,
+        "edge_width": 1.5,
+        "edge_opacity": 0.0,
         "edge_color": [
             0.0,
             0.0,
             0.0,
             1.0
         ],
-        "edge_opacity": 0.0,
-        "edge_width": 1.5,
-        "extrude_opacity": 0.14,
+        "slab_opacity": 0.4,
+        "area_load_display_mode": "smart",
         "frame_load_display_mode": "smart",
+        "load_text_scale": 1.0,
+        "area_load_arrow_spacing": 90.0,
+        "ui_theme": "Light",
         "hinge_color": [
             0.0,
             0.46666666865348816,
@@ -43,33 +53,7 @@
             1.0
         ],
         "hinge_shape": "Square",
-        "light_ambient": 0.85,
-        "light_azimuth": 214.0,
-        "light_diffuse": 0.69,
-        "light_elevation": 70.0,
-        "light_fresnel_intensity": 1.0,
-        "light_fresnel_power": 7.0,
-        "light_shininess": 100.0,
-        "light_specular": 0.88,
-        "lighting_enabled": true,
-        "line_width": 2.0,
-        "load_text_scale": 1.0,
-        "load_type_filter": "both",
-        "node_color": [
-            1.0,
-            1.0,
-            0.0,
-            1.0
-        ],
-        "node_size": 6,
-        "opensees_section_case": "CASE3",
-        "shadow_active": true,
-        "shadow_color": [
-            0.7,
-            0.7,
-            0.7,
-            0.5
-        ],
+        "shell_show_edges": true,
         "shell_edge_color": [
             0.0,
             0.0,
@@ -77,20 +61,24 @@
             1.0
         ],
         "shell_edge_width": 1.1,
-        "shell_show_edges": true,
-        "show_constraints": true,
-        "show_edges": true,
-        "show_ghost_structure": true,
-        "show_grid": true,
-        "show_hinges": true,
-        "show_joints": true,
-        "show_loads": true,
-        "show_local_axes": false,
-        "show_opensees_sections": false,
-        "show_releases": true,
-        "show_slabs": true,
-        "show_supports": true,
-        "slab_opacity": 0.4,
+        "lighting_enabled": true,
+        "light_azimuth": 214.0,
+        "light_elevation": 70.0,
+        "light_ambient": 0.85,
+        "light_diffuse": 0.69,
+        "light_specular": 0.88,
+        "light_shininess": 100.0,
+        "light_fresnel_intensity": 1.0,
+        "light_fresnel_power": 7.0,
+        "anim_speed": 1.0,
+        "deflection_scale": 3902.3,
+        "shadow_active": true,
+        "shadow_color": [
+            0.7,
+            0.7,
+            0.7,
+            0.5
+        ],
         "snap_joints": true,
         "snap_midpoints": true,
         "snap_radius": 25,
@@ -392,7 +380,19 @@
                 "use_case_controls": true
             }
         },
-        "ui_theme": "Light",
+        "load_type_filter": "both",
+        "opensees_section_case": "CASE3",
+        "show_constraints": true,
+        "show_ghost_structure": true,
+        "show_grid": true,
+        "show_hinges": true,
+        "show_joints": true,
+        "show_loads": true,
+        "show_local_axes": false,
+        "show_opensees_sections": false,
+        "show_releases": true,
+        "show_slabs": true,
+        "show_supports": true,
         "view_extruded": true,
         "visible_load_patterns": [
             "DEAD",
@@ -1837,6 +1837,135 @@
                 "bottom_bar_size": "",
                 "bottom_bar_count": 0
             }
+        },
+        {
+            "name": "b30x60_Copy",
+            "mat_name": "c30",
+            "color": [
+                0.7490196228027344,
+                0.6666666865348816,
+                0.1921568661928177,
+                1.0
+            ],
+            "modifiers": {
+                "A": 1.0,
+                "As2": 1.0,
+                "As3": 1.0,
+                "I2": 1.0,
+                "I3": 1.0,
+                "J": 1.0,
+                "Mass": 1.0,
+                "Weight": 1.0
+            },
+            "properties": {
+                "A": 0.27,
+                "J": 0.006400749999999999,
+                "I33": 0.002025,
+                "I22": 0.018225,
+                "As2": 0.22500000000000003,
+                "As3": 0.22500000000000003,
+                "theta_p": 0.0
+            },
+            "type": "rectangular",
+            "b": 0.3,
+            "h": 0.9,
+            "reinforcement": {
+                "long_bar_material": "Mat1",
+                "tie_bar_material": "Mat1",
+                "design_type": "column",
+                "config": "rectangular",
+                "confinement_type": "ties",
+                "clear_cover": 0.04,
+                "num_bars_3dir": 3,
+                "num_bars_2dir": 3,
+                "num_bars_circ": 0,
+                "long_bar_size": "#9",
+                "tie_bar_size": "#4",
+                "tie_spacing": 0.15,
+                "num_ties_3dir": 3,
+                "num_ties_2dir": 3,
+                "tie_layout": "rect",
+                "rho_s_scale": 1.0,
+                "tie_paths": [],
+                "tie_supported_x": [],
+                "tie_supported_y": [],
+                "cover_top": 0.0,
+                "cover_bottom": 0.0,
+                "cover_side": 0.0,
+                "top_bar_size": "",
+                "top_bar_count": 0,
+                "bottom_bar_size": "",
+                "bottom_bar_count": 0
+            }
+        },
+        {
+            "name": "NPSEC1",
+            "mat_name": "c30",
+            "color": [
+                0.18,
+                0.56,
+                0.84,
+                1.0
+            ],
+            "modifiers": {
+                "A": 1.0,
+                "As2": 1.0,
+                "As3": 1.0,
+                "J": 1.0,
+                "I2": 1.0,
+                "I3": 1.0,
+                "Mass": 1.0,
+                "Weight": 1.0
+            },
+            "properties": {
+                "A": 0.27,
+                "J": 0.006400749999999999,
+                "I33": 0.002025,
+                "I22": 0.018225,
+                "As2": 0.22500000000000003,
+                "As3": 0.22500000000000003,
+                "theta_p": 0.0
+            },
+            "type": "nonprismatic",
+            "notes": "",
+            "segments": [
+                {
+                    "start_section": "b30x60_Copy",
+                    "end_section": "b30x60",
+                    "length": 1.0,
+                    "length_type": "Absolute",
+                    "ei33_variation": "Cubic",
+                    "ei22_variation": "Linear"
+                },
+                {
+                    "start_section": "b30x60",
+                    "end_section": "b30x60",
+                    "length": 1.0,
+                    "length_type": "Proportional",
+                    "ei33_variation": "Linear",
+                    "ei22_variation": "Linear"
+                },
+                {
+                    "start_section": "b30x60",
+                    "end_section": "b30x60_Copy",
+                    "length": 1.0,
+                    "length_type": "Absolute",
+                    "ei33_variation": "Cubic",
+                    "ei22_variation": "Linear"
+                }
+            ],
+            "bbox_start": [
+                0.15,
+                0.15,
+                0.45,
+                0.45
+            ],
+            "bbox_end": [
+                0.15,
+                0.15,
+                0.45,
+                0.45
+            ]
         }
     ],
     "hinge_properties": [],
@@ -1883,6 +2012,66 @@
                 0.0,
                 0.0
             ]
+        },
+        {
+            "id": 3,
+            "x": 6.0,
+            "y": 0.0,
+            "z": 0.0,
+            "restraints": [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 4,
+            "x": 6.0,
+            "y": 0.0,
+            "z": 3.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 5,
+            "x": 12.0,
+            "y": 0.0,
+            "z": 0.0,
+            "restraints": [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ],
+            "diaphragm": null
+        },
+        {
+            "id": 6,
+            "x": 12.0,
+            "y": 0.0,
+            "z": 3.0,
+            "restraints": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "diaphragm": null
         }
     ],
     "elements": [
@@ -1922,6 +2111,117 @@
             "end_off_i": 0.0,
             "end_off_j": 0.0,
             "rz_factor": 0.0
+        },
+        {
+            "id": 2,
+            "n1_id": 3,
+            "n2_id": 4,
+            "sec_name": "C",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 3,
+            "n1_id": 5,
+            "n2_id": 6,
+            "sec_name": "C",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 10,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.0,
+            "end_off_j": 0.0,
+            "rz_factor": 0.0
+        },
+        {
+            "id": 4,
+            "n1_id": 4,
+            "n2_id": 6,
+            "sec_name": "b30x60",
+            "beta": 0.0,
+            "rel_i": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "rel_j": [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ],
+            "cardinal": 8,
+            "off_i": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "off_j": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "end_off_i": 0.3,
+            "end_off_j": 0.3,
+            "rz_factor": 0.1
         }
     ],
     "slabs": [],

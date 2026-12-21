@@ -48,6 +48,8 @@ class MassSource:
         self.include_self_mass = True                                           
         self.include_patterns = True                              
         self.include_nodal_mass = True
+        # False = lumped (nodal) frame mass, True = consistent (distributed) frame mass.
+        self.consistent_mass = False
         self.load_patterns = []                                                         
 
 class LoadPattern:
@@ -1065,6 +1067,7 @@ class StructuralModel:
                     "include_self_mass": ms.include_self_mass,
                     "include_patterns": ms.include_patterns,
                     "include_nodal_mass": bool(getattr(ms, "include_nodal_mass", True)),
+                    "consistent_mass": bool(getattr(ms, "consistent_mass", False)),
                     "load_patterns": ms.load_patterns                       
                 }
                 data["mass_sources"].append(ms_data)
@@ -1676,6 +1679,7 @@ class StructuralModel:
                 new_ms.include_self_mass = ms_data["include_self_mass"]
                 new_ms.include_patterns = ms_data["include_patterns"]
                 new_ms.include_nodal_mass = bool(ms_data.get("include_nodal_mass", True))
+                new_ms.consistent_mass = bool(ms_data.get("consistent_mass", False))
                                                                              
                 new_ms.load_patterns = [tuple(x) for x in ms_data["load_patterns"]]
 

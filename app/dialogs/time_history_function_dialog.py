@@ -141,7 +141,7 @@ class TimeHistoryFunctionDialog(QDialog):
         left.addStretch()
 
         self.plot = FunctionPlot(self)
-        self.plot.set_cursor_labels("t", "s", "a", "m/s²")
+        self.plot.set_cursor_labels("t", "s", "a", "")
         body.addWidget(self.plot, stretch=1)
         # Keep the public attributes used by existing callers and probes.
         self.figure = self.plot.figure
@@ -184,7 +184,7 @@ class TimeHistoryFunctionDialog(QDialog):
         i = int(np.clip(np.searchsorted(self._t, ev.xdata), 0, len(self._t) - 1))
         if i > 0 and abs(self._t[i - 1] - ev.xdata) < abs(self._t[i] - ev.xdata):
             i -= 1
-        self.lbl_cursor.setText(f"t = {self._t[i]:.3f} s    a = {self._a[i]:.5g} m/s²")
+        self.lbl_cursor.setText(f"t = {self._t[i]:.3f} s    a = {self._a[i]:.5g}")
 
     def done(self, r):
         off_theme_changed(self._on_theme_changed)
@@ -202,7 +202,7 @@ class TimeHistoryFunctionDialog(QDialog):
         self.input_path.setToolTip(self.input_path.text())
 
     def _draw_empty(self, message="No acceleration data loaded"):
-        self.plot.empty("Time (s)", "Acceleration (m/s²)", message)
+        self.plot.empty("Time (s)", "Acceleration", message)
         self._update_plot_title()
         self._t = np.array([])
         self._a = np.array([])
@@ -210,7 +210,7 @@ class TimeHistoryFunctionDialog(QDialog):
     def _browse_file(self):
         path, _ = QFileDialog.getOpenFileName(
             self, "Select Accelerogram File", "",
-            "CSV / Text Files (*.csv *.txt *.dat);;All Files (*)"
+            "Accelerogram Files (*.csv *.txt *.dat *.inp);;All Files (*)"
         )
         if not path:
             return
@@ -234,8 +234,12 @@ class TimeHistoryFunctionDialog(QDialog):
             with open(path, 'r') as f:
                 sample = f.read(2048)
                 f.seek(0)
-                delimiter = '\t' if '\t' in sample else ','
-                reader = csv.reader(f, delimiter=delimiter)
+                if '\t' in sample:
+                    reader = csv.reader(f, delimiter='\t')
+                elif ',' in sample:
+                    reader = csv.reader(f, delimiter=',')
+                else:
+                    reader = (line.split() for line in f)
 
                 for row_i, row in enumerate(reader):
                     if row_i < header_skip:
@@ -318,7 +322,7 @@ class TimeHistoryFunctionDialog(QDialog):
             self._draw_empty()
             return
 
-        self.plot.prepare("Time (s)", "Acceleration (m/s²)")
+        self.plot.prepare("Time (s)", "Acceleration")
         t = np.arange(len(a)) * dt
         subtitle = "Acceleration record"
         if start is not None or end is not None:
@@ -332,7 +336,7 @@ class TimeHistoryFunctionDialog(QDialog):
             t, a,
             title=self.input_name.text().strip() or "Time history",
             subtitle=subtitle,
-            stats=f"{len(a)} points    Duration: {t[-1]:.2f} s    PGA: {pga:.4f} m/s²",
+            stats=f"{len(a)} points    Duration: {t[-1]:.2f} s    PGA: {pga:.4f}",
             linewidth=1.0,
             zero_line=True,
         )

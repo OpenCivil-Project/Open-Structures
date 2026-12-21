@@ -66,7 +66,7 @@ class GlobalAssembler:
                 ms_name = self.dm.raw["mass_sources"][0]["name"]
                 
             M_full = mass_asm.build_mass_matrix(ms_name)
-            M_diag = M_full.diagonal()
+            M_diag = mass_asm.effective_diagonal()
             
             assembled_mass = {}
             for node in self.dm.nodes:

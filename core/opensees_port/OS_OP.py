@@ -107,7 +107,7 @@ def load_factor_step_count(targets, steps_per_unit):
     return n
 
 class OpenCivilToOpenSees:
-    def __init__(self, oc_data):
+    def __init__(self, oc_data, consistent_mass=None, elem_mass_per_len=None):
         self.d = oc_data
         self.materials = {m['name']: m for m in self.d['materials']}
         self.sections = {s['name']: s for s in self.d['sections']}
@@ -115,6 +115,11 @@ class OpenCivilToOpenSees:
         self.elements = {e['id']: e for e in self.d['elements']}
         self.load_patterns = {lp['name']: lp for lp in self.d['load_patterns']}
         self.load_cases = {lc['name']: lc for lc in self.d['load_cases']}
+
+        self._consistent_mass_override = consistent_mass
+        self._elem_dist_mass_override = elem_mass_per_len
+        self._use_consistent_mass = False
+        self._elem_dist_mass_per_len = {}
 
         self._transf_tag_counter = 1
         self._next_free_node_tag = (max(self.nodes) + 1) if self.nodes else 1
@@ -230,8 +235,141 @@ class OpenCivilToOpenSees:
         self._collect_imposed()
         self._build_nodes()
         self._build_diaphragms()
+        self._prepare_consistent_element_mass()
         self._build_elements()
         self._check_unsupported_data()
+
+    def _find_mass_source_def(self, mass_source_name):
+        req = (mass_source_name or "Default").strip() or "Default"
+        sources = self.d.get('mass_sources', [])
+        if isinstance(sources, list):
+            for ms in sources:
+                if ms.get('name') == req:
+                    return ms
+            if req in ('Default', 'MSSSRC1') and sources:
+                return sources[0]
+        elif isinstance(sources, dict):
+            if req in sources:
+                return sources[req]
+            if req in ('Default', 'MSSSRC1') and sources:
+                return next(iter(sources.values()))
+        return None
+
+    def _prepare_consistent_element_mass(self):
+        """Resolve whether frame elements carry distributed consistent mass (-mass/-cMass)
+        and populate self._elem_dist_mass_per_len[eid] (kg/m) before _build_elements()."""
+        self._use_consistent_mass = False
+        self._elem_dist_mass_per_len = {}
+        if self._nl_builder is not None:
+            return
+
+        lc = self.load_cases.get(self.case_name) if self.case_name else None
+        ms_def = None
+        if lc and lc.get('type') in ('Modal', 'Time History'):
+            ms_def = self._find_mass_source_def(lc.get('mass_source', 'Default'))
+
+        if self._consistent_mass_override is not None:
+            self._use_consistent_mass = bool(self._consistent_mass_override)
+        elif ms_def is not None:
+            self._use_consistent_mass = bool(ms_def.get('consistent_mass', False))
+
+        if not self._use_consistent_mass:
+            return
+
+        if self._elem_dist_mass_override is not None:
+            self._elem_dist_mass_per_len = {
+                int(k): float(v) for k, v in self._elem_dist_mass_override.items()
+            }
+            return
+
+        if ms_def is None:
+            ms_def = {'include_self_mass': True, 'include_patterns': False, 'include_nodal_mass': True}
+
+        active_patterns = {}
+        if ms_def.get('include_patterns', False):
+            for item in ms_def.get('load_patterns', []):
+                if isinstance(item, (list, tuple)) and len(item) >= 2:
+                    active_patterns[item[0]] = float(item[1])
+                elif isinstance(item, dict) and 'name' in item:
+                    active_patterns[item['name']] = float(item.get('scale', 1.0))
+
+        for eid in self.elements:
+            g = self._element_geometry(eid)
+            if g.get('is_nonprismatic'):
+                continue
+            sp = g['props']
+            m_len = 0.0
+            if ms_def.get('include_self_mass', True):
+                m_len += sp['A_gross'] * sp['rho'] / G_ACCEL * sp['mass_mod']
+            for pat_name, mult in active_patterns.items():
+                lp = self.load_patterns.get(pat_name)
+                if not lp:
+                    continue
+                sw_mult = float(lp.get('sw_mult', 0.0))
+                if sw_mult != 0.0:
+                    m_len += sp['A_gross'] * sp['rho'] / G_ACCEL * sp['weight_mod'] * sw_mult * mult
+            if m_len > 0.0:
+                self._elem_dist_mass_per_len[eid] = m_len
+
+        if active_patterns:
+            for load in self.d.get('loads', []):
+                if load.get('type') != 'member_dist' or load.get('_is_sw', False):
+                    continue
+                if str(load.get('load_type', 'Force')) == 'Moment':
+                    continue
+                pat = load.get('pattern')
+                if pat not in active_patterns:
+                    continue
+                eid = load.get('element_id')
+                if eid not in self.elements:
+                    continue
+                g = self._element_geometry(eid)
+                if g.get('is_nonprismatic'):
+                    continue
+                mult = active_patterns[pat]
+                L_total = g['L_total']
+                el = self.elements[eid]
+                ni, nj = self.nodes[el['n1_id']], self.nodes[el['n2_id']]
+                p1 = np.array([ni['x'], ni['y'], ni['z']], dtype=float)
+                p2 = np.array([nj['x'], nj['y'], nj['z']], dtype=float)
+                R_3x3 = np.array(element_local_axes(p1, p2, el.get('beta', 0.0)))
+                coord_sys = str(load.get('coord', 'Global')).upper()
+                proj_factor = 1.0
+                if load.get('projected', False) and coord_sys == 'GLOBAL' and L_total > 1e-9:
+                    proj_factor = float(np.hypot(p2[0] - p1[0], p2[1] - p1[1])) / L_total
+
+                mags = np.array(load.get('magnitudes', [0, 0, 0, 0]), dtype=float) * mult
+                dm_len = 0.0
+                if any(abs(m) > 1e-9 for m in mags):
+                    dists = np.array(load.get('distances', [0, 0.25, 0.75, 1.0]), dtype=float)
+                    if load.get('is_relative', True):
+                        dists = dists * L_total
+                    tol = 1e-9 * max(L_total, 1.0)
+                    if len(dists) == len(mags) and len(dists) >= 2 and dists[0] <= tol and dists[-1] >= L_total - tol:
+                        dir_str = str(load.get('load_direction', 'Gravity')).upper()
+                        gz = []
+                        for m in mags:
+                            vec = np.zeros(3)
+                            if "GRAVITY" in dir_str: vec[2] = m
+                            elif "X" in dir_str or "1" in dir_str: vec[0] = m
+                            elif "Y" in dir_str or "2" in dir_str: vec[1] = m
+                            elif "Z" in dir_str or "3" in dir_str: vec[2] = m
+                            vec_g = vec if coord_sys == 'GLOBAL' else R_3x3.T @ vec
+                            gz.append(vec_g[2] * proj_factor)
+                        gz = np.array(gz)
+                        if np.allclose(gz, gz[0], rtol=1e-7, atol=1e-9):
+                            dm_len = -float(gz[0]) / G_ACCEL
+                else:
+                    w_def = np.array([load.get('wx', 0.0), load.get('wy', 0.0), load.get('wz', 0.0)], dtype=float) * mult
+                    w_glob = (w_def if coord_sys == 'GLOBAL' else R_3x3.T @ w_def) * proj_factor
+                    dm_len = -float(w_glob[2]) / G_ACCEL
+
+                if abs(dm_len) > 1e-12:
+                    self._elem_dist_mass_per_len[eid] = self._elem_dist_mass_per_len.get(eid, 0.0) + dm_len
+
+        self._elem_dist_mass_per_len = {
+            eid: val for eid, val in self._elem_dist_mass_per_len.items() if val > 1e-12
+        }
 
     def _collect_imposed(self):
         self.imposed = {}
@@ -1374,6 +1512,8 @@ class OpenCivilToOpenSees:
 
         if ms_def.get('include_self_mass', True):
             for eid in self.elements:
+                if self._use_consistent_mass and eid in self._elem_dist_mass_per_len:
+                    continue
                 _lump_chain_mass(eid, self.element_mass_kg[eid], factor=1.0)
 
         if ms_def.get('include_patterns', False):
@@ -1385,7 +1525,20 @@ class OpenCivilToOpenSees:
                 if sw_mult == 0.0:
                     continue                                              
                 for eid in self.elements:
+                    if self._use_consistent_mass and eid in self._elem_dist_mass_per_len:
+                        continue
                     _lump_chain_mass(eid, self.element_mass_kg[eid] * sw_mult * mult, factor=sw_mult * mult)
+
+        if self._use_consistent_mass:
+            for eid, m_len in self._elem_dist_mass_per_len.items():
+                g = self.elem_geom.get(eid)
+                if not g or m_len <= 0.0:
+                    continue
+                el = self.elements[eid]
+                if g.get('ri', 0.0) > 0.0:
+                    node_mass[el['n1_id']][:3] += m_len * g['ri']
+                if g.get('rj', 0.0) > 0.0:
+                    node_mass[el['n2_id']][:3] += m_len * g['rj']
 
         if ms_def.get('include_nodal_mass', True):
             for nid, n in self.nodes.items():
@@ -1394,6 +1547,12 @@ class OpenCivilToOpenSees:
                     node_mass[nid] += np.asarray(raw_mass, dtype=float)
 
         nonzero = [float(v) for m6 in node_mass.values() for v in m6 if v > 1e-10]
+        if not nonzero and self._use_consistent_mass and self._elem_dist_mass_per_len:
+            nonzero = [
+                float(m_len * self.elem_geom[eid]['L_clear'])
+                for eid, m_len in self._elem_dist_mass_per_len.items()
+                if eid in self.elem_geom and m_len > 1e-10 and self.elem_geom[eid]['L_clear'] > 1e-9
+            ]
         reg_mass = (min(nonzero) * 1e-6) if nonzero else 1e-6
         for nid, m6 in node_mass.items():
             ops.mass(nid, *[float(v) if v > 0.0 else reg_mass for v in m6])
@@ -1623,7 +1782,21 @@ class OpenCivilToOpenSees:
             from core.opensees_port.os_th_input import geometric_elastic_beam
             geometric_elastic_beam(self, tag, ni, nj, transf_tag, E, A, I22, I33, G, J, As3, As2)
             return
-        ops.element('ElasticTimoshenkoBeam',tag,ni,nj,E,G,A,J,I33,I22,As3,As2,transf_tag)
+        m_len = (
+            float(self._elem_dist_mass_per_len.get(self._member_id, 0.0))
+            if getattr(self, '_use_consistent_mass', False) else 0.0
+        )
+        if m_len > 0.0:
+            g_cur = self.elem_geom.get(self._member_id) or {}
+            sp_cur = g_cur.get('props') or {}
+            if sp_cur.get('As2', 1.0) <= 0.0 and sp_cur.get('As3', 1.0) <= 0.0:
+                ops.element('elasticBeamColumn', tag, ni, nj, A, E, G, J, I33, I22, transf_tag,
+                            '-mass', m_len, '-cMass')
+            else:
+                ops.element('ElasticTimoshenkoBeam', tag, ni, nj, E, G, A, J, I33, I22,
+                            As3, As2, transf_tag, '-mass', m_len, '-cMass')
+        else:
+            ops.element('ElasticTimoshenkoBeam', tag, ni, nj, E, G, A, J, I33, I22, As3, As2, transf_tag)
 
     def _cantilever_end(self, el, selection):
         from core.opensees_port.os_integration import cantilever_end
@@ -2247,7 +2420,8 @@ class OpenCivilToOpenSees:
 
         return results
 
-def opensees_modal_backend(oc_data, node_index, M_diag, is_free, num_modes, case_name, progress_callback=None):
+def opensees_modal_backend(oc_data, node_index, M_diag, is_free, num_modes, case_name, progress_callback=None,
+                           *, consistent_mass=False, elem_mass_per_len=None, M_full=None):
     """Eigen / static back end for modal_engine.run_modal_analysis when the Analysis Engine is OpenSees.
 
     modal_engine keeps doing what is not "solving" (mass assembly from the Mass Source, mode
@@ -2260,7 +2434,9 @@ def opensees_modal_backend(oc_data, node_index, M_diag, is_free, num_modes, case
         static (missing-mass) -> static solves with loads M*r_d
 
     node_index : {node_id: native node idx}  (6 DOF per node, native ordering)
-    M_diag     : native diagonal mass vector (len = 6 * n_nodes), WITHOUT the regularisation
+    M_diag     : native diagonal mass vector (len = 6 * n_nodes), WITHOUT the regularisation.
+                 When consistent_mass=True, pass only the nodal-lumped portion (non-frame masses)
+                 so beam consistent mass attached via -mass/-cMass is not double-counted.
     Returns dict(vals, phi, kphi, static_x/y/z, warnings, total_dofs); phi / kphi are
     (total_dofs, n_modes) arrays in native DOF ordering (unnormalised).
     """
@@ -2268,7 +2444,11 @@ def opensees_modal_backend(oc_data, node_index, M_diag, is_free, num_modes, case
     if progress_callback is None:
         def progress_callback(msg, pct):
             pass
-    conv = OpenCivilToOpenSees(oc_data)
+    conv = OpenCivilToOpenSees(
+        oc_data,
+        consistent_mass=bool(consistent_mass),
+        elem_mass_per_len=elem_mass_per_len,
+    )
     conv.build_model(case_name)
     progress_callback("OpenSees model built for modal analysis...", 36)
 
@@ -2276,7 +2456,8 @@ def opensees_modal_backend(oc_data, node_index, M_diag, is_free, num_modes, case
     M_diag = np.asarray(M_diag, dtype=float)
     active = conv.active_dofs
 
-    pos = M_diag[np.asarray(is_free, dtype=bool) & (M_diag > 1e-10)]
+    ref_diag = np.asarray(M_full.diagonal(), dtype=float) if M_full is not None else M_diag
+    pos = ref_diag[np.asarray(is_free, dtype=bool) & (ref_diag > 1e-10)]
     reg = float(pos.min()) * 1e-6 if pos.size else 1e-6
     mass6 = {}
     for tag in ops.getNodeTags():
@@ -2355,11 +2536,22 @@ def opensees_modal_backend(oc_data, node_index, M_diag, is_free, num_modes, case
     warnings = []
     support_nodes = [nid for nid, n in conv.nodes.items()
                      if any(n.get('restraints', [False] * 6)) and nid in node_index]
+    use_m_full = bool(consistent_mass) and (M_full is not None)
     for i in range(nm):
         progress_callback(f"Mode {i + 1}: support reactions...", 60 + int(8 * (i + 1) / nm))
         if vals[i] <= mech_floor:
             continue
-        loads = {t: vals[i] * mass6[t] * phi_tag[i][t] for t in tags}
+        if use_m_full:
+            f_full = vals[i] * np.asarray(M_full @ phi[:, i]).ravel()
+            loads = {}
+            for t in tags:
+                if t in conv.nodes and t in node_index:
+                    idx = node_index[t]
+                    loads[t] = f_full[idx * 6: idx * 6 + 6]
+                else:
+                    loads[t] = vals[i] * mass6[t] * phi_tag[i][t]
+        else:
+            loads = {t: vals[i] * mass6[t] * phi_tag[i][t] for t in tags}
         ok = static_solve(loads)
         if ok != 0:
             warnings.append(f"mode {i + 1}: reaction solve failed (status {ok})")
@@ -2373,22 +2565,46 @@ def opensees_modal_backend(oc_data, node_index, M_diag, is_free, num_modes, case
 
     static = {}
     for d, name in enumerate(('x', 'y', 'z')):
-        loads = {}
-        for t in tags:
-            f = np.zeros(6)
-            f[d] = mass6[t][d]
-            loads[t] = f
+        if use_m_full:
+            r_d = np.zeros(total)
+            r_d[d::6] = 1.0
+            f_full = np.asarray(M_full @ r_d).ravel()
+            loads = {}
+            for t in tags:
+                if t in conv.nodes and t in node_index:
+                    idx = node_index[t]
+                    loads[t] = f_full[idx * 6: idx * 6 + 6]
+                else:
+                    f = np.zeros(6)
+                    f[d] = mass6[t][d]
+                    loads[t] = f
+        else:
+            loads = {}
+            for t in tags:
+                f = np.zeros(6)
+                f[d] = mass6[t][d]
+                loads[t] = f
         ok = static_solve(loads)
         if ok != 0:
             warnings.append(f"static participation {name.upper()}: solve failed (status {ok})")
             static[name] = None
             drop_pattern()
             continue
-        num = den = 0.0
-        for t in tags:
-            u = np.array([float(v) for v in ops.nodeDisp(t)])
-            num += mass6[t][d] * u[d]
-            den += float(np.dot(mass6[t] * u, u))
+        if use_m_full:
+            u_full = np.zeros(total)
+            for nid in conv.nodes:
+                idx = node_index.get(nid)
+                if idx is not None:
+                    u_full[idx * 6: idx * 6 + 6] = [float(v) for v in ops.nodeDisp(nid)]
+            Mu = np.asarray(M_full @ u_full).ravel()
+            num = float(np.dot(r_d, Mu))
+            den = float(np.dot(u_full, Mu))
+        else:
+            num = den = 0.0
+            for t in tags:
+                u = np.array([float(v) for v in ops.nodeDisp(t)])
+                num += mass6[t][d] * u[d]
+                den += float(np.dot(mass6[t] * u, u))
         static[name] = (num * num / den) if den > 0 else 0.0
         drop_pattern()
 

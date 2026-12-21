@@ -190,9 +190,17 @@ class SupportCard(QFrame):
         p.drawLine(cx, node_y + r, cx, node_y + 25)
 
 class RestraintDialog(QDialog):
+    PRESETS: dict[str, tuple[bool, bool, bool, bool, bool, bool]] = {
+        "fixed":  (True,  True,  True,  True,  True,  True),
+        "pinned": (True,  True,  True,  False, False, False),
+        "roller": (False, False, True,  False, False, False),
+        "free":   (False, False, False, False, False, False),
+    }
+
     def __init__(self, main_window):
         super().__init__(main_window)
         self.main_window = main_window
+        self._updating_checks = False
 
         self.setWindowTitle("Assign Joint Restraints")
         self.setFixedSize(400, 340)
@@ -236,9 +244,10 @@ class RestraintDialog(QDialog):
         dof_layout.addWidget(self.cb_ry, 1, 1)
         dof_layout.addWidget(self.cb_rz, 2, 1)
 
-        for cb in (self.cb_tx, self.cb_ty, self.cb_tz,
-                   self.cb_rx, self.cb_ry, self.cb_rz):
-            cb.stateChanged.connect(self._deselect_cards)
+        self._boxes = (self.cb_tx, self.cb_ty, self.cb_tz,
+                       self.cb_rx, self.cb_ry, self.cb_rz)
+        for cb in self._boxes:
+            cb.stateChanged.connect(self._on_checkbox_changed)
 
         root.addWidget(dof_group)
 
@@ -267,32 +276,24 @@ class RestraintDialog(QDialog):
         for card in self._cards.values():
             card.set_selected(False)
 
+    def _on_checkbox_changed(self):
+        if self._updating_checks:
+            return
+        current = tuple(cb.isChecked() for cb in self._boxes)
+        for key, card in self._cards.items():
+            card.set_selected(current == self.PRESETS[key])
+
     def _apply_fast(self, r_type: str):
-        """Set checkboxes according to support type without triggering card deselect."""
-                                                                   
-        boxes = (self.cb_tx, self.cb_ty, self.cb_tz,
-                 self.cb_rx, self.cb_ry, self.cb_rz)
-        for cb in boxes:
-            cb.blockSignals(True)
-
-        self.cb_tx.setChecked(False); self.cb_ty.setChecked(False)
-        self.cb_tz.setChecked(False); self.cb_rx.setChecked(False)
-        self.cb_ry.setChecked(False); self.cb_rz.setChecked(False)
-
-        if r_type == "fixed":
-            for cb in boxes:
-                cb.setChecked(True)
-        elif r_type == "pinned":
-            self.cb_tx.setChecked(True)
-            self.cb_ty.setChecked(True)
-            self.cb_tz.setChecked(True)
-        elif r_type == "roller":
-            self.cb_tz.setChecked(True)
-        elif r_type == "free":
-            pass
-
-        for cb in boxes:
-            cb.blockSignals(False)
+        """Set checkboxes according to support type without blocking toggle animations."""
+        target = self.PRESETS.get(r_type)
+        if target is None:
+            return
+        self._updating_checks = True
+        try:
+            for cb, checked in zip(self._boxes, target):
+                cb.setChecked(checked)
+        finally:
+            self._updating_checks = False
 
     def apply_changes(self):
         selected_nodes = self.main_window.selected_node_ids

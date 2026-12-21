@@ -264,6 +264,7 @@ class GridEditorDialog(QDialog):
         left_panel.addWidget(self.table_x['group'])
         left_panel.addWidget(self.table_y['group'])
         left_panel.addWidget(self.table_z['group'])
+        left_panel.addStretch()
         
         right_panel = QVBoxLayout()
         
@@ -659,10 +660,20 @@ class GridEditorDialog(QDialog):
         btn_layout.addWidget(btn_bub)                                 
         btn_layout.addStretch()
         
-        layout.addWidget(table)
+        layout.addWidget(table, 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(btn_layout)
         gb.setLayout(layout)
         return {'group': gb, 'table': table}
+
+    _TABLE_MIN_H = 150      # about the height of the 4 buttons on the right
+    _TABLE_MAX_ROWS = 7     # rows shown before the table scrolls
+
+    def _fit_table_height(self, table):
+        hdr = table.horizontalHeader().sizeHint().height()
+        n = min(table.rowCount(), self._TABLE_MAX_ROWS)
+        rows_h = sum(table.rowHeight(r) for r in range(n))
+        h = hdr + rows_h + 2 * table.frameWidth() + 2
+        table.setFixedHeight(max(self._TABLE_MIN_H, h))
 
     def update_table_header(self, table, val_title):
         """Updates the 2nd column header dynamically."""
@@ -727,6 +738,7 @@ class GridEditorDialog(QDialog):
             table.setCellWidget(i, 4, combo)
             
         table.blockSignals(False)
+        self._fit_table_height(table)
 
     def save_tables_to_data(self):
         self.x_data = self.read_table(self.table_x['table'], self.x_data)

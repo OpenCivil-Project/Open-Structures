@@ -86,6 +86,109 @@ def get_local_stiffness_matrix(E, G, A, J, I22, I33, As2, As3, L, L_tor=None):
     
     return k
 
+def _planar_timoshenko_mass(m_trans, rho_rot, I_bend, phi, L):
+    """4x4 consistent mass of a Timoshenko beam in one bending plane.
+
+    DOF order [v_i, theta_i, v_j, theta_j] with theta = +dv/dx (Euler-Bernoulli limit).
+    Translational part uses the shear-corrected Hermitian shape functions (Archer 1965 /
+    Przemieniecki 1968, eq. 11.55); rotary part (rho*I) eq. 11.57. phi = 12EI/(kGAL^2).
+    For phi = 0 and rho_rot = 0 this is exactly the classic (mL/420)[156, 22L, 54, -13L, ...].
+    """
+    P = 1.0 + phi
+    c_t = m_trans * L / (420.0 * P * P)
+    m11 = (156.0 + 294.0 * phi + 140.0 * phi ** 2) * c_t
+    m12 = (22.0 + 38.5 * phi + 17.5 * phi ** 2) * L * c_t
+    m13 = (54.0 + 126.0 * phi + 70.0 * phi ** 2) * c_t
+    m14 = (-13.0 - 31.5 * phi - 17.5 * phi ** 2) * L * c_t
+    m22 = (4.0 + 7.0 * phi + 3.5 * phi ** 2) * L * L * c_t
+    m23 = (13.0 + 31.5 * phi + 17.5 * phi ** 2) * L * c_t
+    m24 = (-3.0 - 7.0 * phi - 3.5 * phi ** 2) * L * L * c_t
+    Mp = np.array([
+        [m11, m12, m13, m14],
+        [m12, m22, m23, m24],
+        [m13, m23, m11, -m12],
+        [m14, m24, -m12, m22],
+    ])
+    if rho_rot > 0.0 and I_bend > 0.0:
+        c_r = rho_rot * I_bend / (30.0 * L * P * P)
+        r11 = 36.0 * c_r
+        r12 = (3.0 - 15.0 * phi) * L * c_r
+        r22 = (4.0 + 5.0 * phi + 10.0 * phi ** 2) * L * L * c_r
+        r24 = (-1.0 - 5.0 * phi + 5.0 * phi ** 2) * L * L * c_r
+        Mp = Mp + np.array([
+            [r11, r12, -r11, r12],
+            [r12, r22, -r12, r24],
+            [-r11, -r12, r11, -r12],
+            [r12, r24, -r12, r22],
+        ])
+    return Mp
+
+
+def get_local_consistent_mass_matrix(m_trans, rho_rot, E, G, I22, I33, As2, As3, L, L_tor=None):
+    """
+    12x12 consistent (distributed) mass matrix of the 3D Timoshenko frame element, in the same
+    local DOF order and sign convention as get_local_stiffness_matrix():
+    [u1, u2, u3, r1, r2, r3] at node i, then node j.
+
+    m_trans : translational mass per unit length (kg/m) -- self mass + converted uniform load w/g
+    rho_rot : mass density (kg/m^3) used for rotary/torsional inertia; self mass only (0 = none)
+    E, G, I22, I33, As2, As3, L : same values as the stiffness matrix (L = clear length), so
+              the shear parameter phi = 12EI/(G As L^2) is identical to the stiffness one.
+    L_tor   : accepted for signature symmetry with the stiffness matrix (unused; the mass is
+              distributed over the flexible length L).
+    """
+    M = np.zeros((12, 12))
+    if L is None or L <= 1e-12:
+        return M
+    m_trans = float(m_trans)
+    rho_rot = max(float(rho_rot or 0.0), 0.0)
+
+    phi_y = (12.0 * E * I33) / (G * As2 * L ** 2) if (G > 0 and As2 > 0) else 0.0
+    phi_z = (12.0 * E * I22) / (G * As3 * L ** 2) if (G > 0 and As3 > 0) else 0.0
+
+    ma = m_trans * L / 6.0
+    M[0, 0] = M[6, 6] = 2.0 * ma
+    M[0, 6] = M[6, 0] = ma
+
+    if rho_rot > 0.0:
+        mt = rho_rot * (I22 + I33) * L / 6.0
+        M[3, 3] = M[9, 9] = 2.0 * mt
+        M[3, 9] = M[9, 3] = mt
+
+    # Bending in the local 1-2 plane: u2 with r3 = +du2/dx1.
+    ix_y = [1, 5, 7, 11]
+    M[np.ix_(ix_y, ix_y)] = _planar_timoshenko_mass(m_trans, rho_rot, I33, phi_y, L)
+
+    # Bending in the local 1-3 plane: u3 with r2 = -du3/dx1 (see the k[2,4] = -k2 sign above).
+    ix_z = [2, 4, 8, 10]
+    D = np.diag([1.0, -1.0, 1.0, -1.0])
+    M[np.ix_(ix_z, ix_z)] = D @ _planar_timoshenko_mass(m_trans, rho_rot, I22, phi_z, L) @ D
+    return M
+
+
+def condense_mass_matrix(k_local, m_local, releases):
+    """Guyan-condense the element mass consistently with released end DOFs.
+
+    The released DOFs follow the retained ones through the static recovery
+    u_c = -K_cc^+ K_ck u_k, so the condensed mass is G^T M G. Rows/columns of the released
+    DOFs are returned as zero, matching the condensed stiffness layout.
+    """
+    rel_vec = list(releases[0]) + list(releases[1])
+    idx_c = [i for i, r in enumerate(rel_vec) if r]
+    if not idx_c:
+        return m_local
+    idx_k = [i for i, r in enumerate(rel_vec) if not r]
+    K_cc = k_local[np.ix_(idx_c, idx_c)]
+    K_ck = k_local[np.ix_(idx_c, idx_k)]
+    R = -np.linalg.pinv(K_cc, hermitian=True) @ K_ck
+    Gm = np.zeros((12, len(idx_k)))
+    Gm[idx_k, :] = np.eye(len(idx_k))
+    Gm[idx_c, :] = R
+    m_out = np.zeros((12, 12))
+    m_out[np.ix_(idx_k, idx_k)] = Gm.T @ m_local @ Gm
+    return 0.5 * (m_out + m_out.T)
+
+
 def get_rotation_matrix(p1, p2, beta_deg):
     V_x = p2 - p1
     L = np.linalg.norm(V_x)

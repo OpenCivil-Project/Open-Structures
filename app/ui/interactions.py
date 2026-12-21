@@ -272,6 +272,11 @@ class _ToggleSquashOverlay(QWidget):
             self._hovered = hovered
             self.update()
 
+    def sync_to_state(self, state: Qt.CheckState) -> None:
+        self._prog_anim.stop()
+        self._progress = self._target_progress(state)
+        self.update()
+
     def animate_to_state(self, state: Qt.CheckState) -> None:
         target = self._target_progress(state)
         cb = _live_parent(self, QCheckBox)
@@ -381,6 +386,8 @@ class _ToggleSquashOverlay(QWidget):
 class _ToggleSquashController(QObject):
     def __init__(self, checkbox: QCheckBox):
         super().__init__(checkbox)
+        self._last_state = checkbox.checkState()
+        self._sync_pending = False
         self._overlay = _ToggleSquashOverlay(checkbox)
         checkbox.installEventFilter(self)
         checkbox.stateChanged.connect(self._on_state_changed)
@@ -388,7 +395,21 @@ class _ToggleSquashController(QObject):
     def _on_state_changed(self, state: int) -> None:
         if sip.isdeleted(self._overlay):
             return
-        self._overlay.animate_to_state(Qt.CheckState(state))
+        cur = Qt.CheckState(state)
+        self._last_state = cur
+        self._overlay.animate_to_state(cur)
+
+    def _flush_blocked_state(self) -> None:
+        self._sync_pending = False
+        if sip.isdeleted(self) or sip.isdeleted(self._overlay):
+            return
+        cb = _live_parent(self, QCheckBox)
+        if cb is None:
+            return
+        cur = cb.checkState()
+        if cur != self._last_state:
+            self._last_state = cur
+            self._overlay.animate_to_state(cur)
 
     def eventFilter(self, obj, event):
         cb = _live_parent(self, QCheckBox)
@@ -405,6 +426,15 @@ class _ToggleSquashController(QObject):
         ):
             self._overlay.sync_geometry()
             self._overlay.raise_()
+            if t == QEvent.Type.Show:
+                cur = cb.checkState()
+                if cur != self._last_state:
+                    self._last_state = cur
+                    self._overlay.sync_to_state(cur)
+        elif t == QEvent.Type.Paint:
+            if cb.checkState() != self._last_state and not self._sync_pending:
+                self._sync_pending = True
+                QTimer.singleShot(0, self._flush_blocked_state)
         elif t == QEvent.Type.Hide:
             self._overlay.stop_animations()
         elif t == QEvent.Type.Enter:

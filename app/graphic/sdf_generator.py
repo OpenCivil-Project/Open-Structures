@@ -11,7 +11,7 @@ def generate_sdf_atlas(font_name="consola.ttf", out_prefix="font_atlas"):
     """
     print(f">> Starting SDF Generation for {font_name}...")
     
-    chars = " 0123456789.-+eEKNm,ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    chars = " 0123456789.-+eEKNm,ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz/:"
     chars = "".join(dict.fromkeys(chars))              
     
     cols = 8

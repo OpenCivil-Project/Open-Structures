@@ -59,7 +59,8 @@ def add_general_section(name, mat_name, A, J, I33, I22, Asy, Asz):
     model.add_section(sec)
     print(f" -> API: Added General Section '{name}'")
 
-def add_mass_source(name="Default", include_self_mass=True, patterns=None):
+def add_mass_source(name="Default", include_self_mass=True, patterns=None,
+                    include_nodal_mass=True, consistent_mass=False):
     """
     Defines a Mass Source and sets it as active for modal analysis.
     Mirrors the GUI 'Mass Source Data' dialog.
@@ -72,6 +73,9 @@ def add_mass_source(name="Default", include_self_mass=True, patterns=None):
                                 e.g. {"DEAD": 1.0, "LIVE": 0.25}
                                 ⚠ WARNING: if a pattern has sw_mult > 0 AND
                                 include_self_mass=True, self-weight is double counted!
+    include_nodal_mass: bool  — include directly assigned joint masses (default True)
+    consistent_mass   : bool  — False = lumped frame mass (default),
+                                True = consistent (distributed) Timoshenko frame mass
 
     Examples
     --------
@@ -91,6 +95,8 @@ def add_mass_source(name="Default", include_self_mass=True, patterns=None):
 
     ms = MassSource(name)
     ms.include_self_mass = include_self_mass
+    ms.include_nodal_mass = bool(include_nodal_mass)
+    ms.consistent_mass = bool(consistent_mass)
     ms.load_patterns = []
 
     if patterns:

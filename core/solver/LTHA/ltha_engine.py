@@ -431,8 +431,12 @@ def _read_values_from_file(file_path, header_skip, accel_col):
         with open(file_path, 'r') as f:
             sample = f.read(2048)
             f.seek(0)
-            delimiter = '\t' if '\t' in sample else ','
-            reader = csv.reader(f, delimiter=delimiter)
+            if '\t' in sample:
+                reader = csv.reader(f, delimiter='\t')
+            elif ',' in sample:
+                reader = csv.reader(f, delimiter=',')
+            else:
+                reader = (line.split() for line in f)
             for row_i, row in enumerate(reader):
                 if row_i < header_skip:
                     continue

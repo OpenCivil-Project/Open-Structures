@@ -294,8 +294,17 @@ def run_modal_analysis(input_json_path, output_json_path, target_case_name="MODA
                 req_modes = safe_num_modes
             print("[4/6] Solving Eigenvalues (OpenSees)...")
             node_index = {n['id']: n['idx'] for n in dm.nodes}
-            os_res = opensees_modal_backend(dm.raw, node_index, M_full.diagonal(), is_free, req_modes,
-                                            target_case_name, progress_callback)
+            os_nodal_diag = (
+                mass_assembler.nodal_only_mass_diag
+                if mass_assembler.is_consistent else M_full.diagonal()
+            )
+            os_res = opensees_modal_backend(
+                dm.raw, node_index, os_nodal_diag, is_free, req_modes,
+                target_case_name, progress_callback,
+                consistent_mass=mass_assembler.is_consistent,
+                elem_mass_per_len=mass_assembler.element_dist_mass_per_len,
+                M_full=M_full,
+            )
             for w in os_res.get("unsupported", []):
                 print(f"      [OpenSees conversion] {w}")
             for w in os_res.get("warnings", []):
@@ -423,7 +432,7 @@ def run_modal_analysis(input_json_path, output_json_path, target_case_name="MODA
 
     print("      Extracting Assembled Joint Masses...")
     assembled_mass = {}
-    M_diag = M_full.diagonal()                                        
+    M_diag = mass_assembler.effective_diagonal()
     
     for node in dm.nodes:
         nid = str(node['id'])
@@ -433,15 +442,18 @@ def run_modal_analysis(input_json_path, output_json_path, target_case_name="MODA
         
     results["assembled_mass"] = assembled_mass
 
-    diag_M = M_full.diagonal()
-    
-    mask_x = np.zeros(dm.total_dofs, dtype=bool); mask_x[0::6] = True
-    mask_y = np.zeros(dm.total_dofs, dtype=bool); mask_y[1::6] = True
-    mask_z = np.zeros(dm.total_dofs, dtype=bool); mask_z[2::6] = True
-    
-    total_mass_x = np.sum(diag_M[mask_x & is_free])
-    total_mass_y = np.sum(diag_M[mask_y & is_free])
-    total_mass_z = np.sum(diag_M[mask_z & is_free])                                      
+    r_x = np.zeros(dm.total_dofs); r_x[0::6] = 1.0
+    r_y = np.zeros(dm.total_dofs); r_y[1::6] = 1.0
+    r_z = np.zeros(dm.total_dofs); r_z[2::6] = 1.0
+
+    r_x_free = r_x[is_free]
+    r_y_free = r_y[is_free]
+    r_z_free = r_z[is_free]
+
+    M_free_raw = M_full.tocsc()[is_free, :][:, is_free]
+    total_mass_x = float(r_x_free @ (M_free_raw @ r_x_free))
+    total_mass_y = float(r_y_free @ (M_free_raw @ r_y_free))
+    total_mass_z = float(r_z_free @ (M_free_raw @ r_z_free))
 
     print(f"DEBUG: total_mass_x = {total_mass_x:.6f} kg")
     print(f"DEBUG: total_mass_x in kN-s²/m = {total_mass_x / 1000:.6f}")
@@ -455,15 +467,7 @@ def run_modal_analysis(input_json_path, output_json_path, target_case_name="MODA
     
     sum_ratio_x = 0.0
     sum_ratio_y = 0.0
-    sum_ratio_z = 0.0                                 
-
-    r_x = np.zeros(dm.total_dofs); r_x[0::6] = 1.0
-    r_y = np.zeros(dm.total_dofs); r_y[1::6] = 1.0
-    r_z = np.zeros(dm.total_dofs); r_z[2::6] = 1.0                               
-    
-    r_x_free = r_x[is_free]
-    r_y_free = r_y[is_free]
-    r_z_free = r_z[is_free]                                
+    sum_ratio_z = 0.0
 
     for i in range(len(vals)):
         w2 = vals[i]
@@ -732,11 +736,16 @@ def compute_rotational_participation(dm, M_full, M_free, is_free, vecs, vals):
     """
     total_dofs = dm.total_dofs
 
-    M_diag_full = M_full.diagonal()
+    r_cx = np.zeros(total_dofs); r_cx[0::6] = 1.0
+    r_cy = np.zeros(total_dofs); r_cy[1::6] = 1.0
+    r_cz = np.zeros(total_dofs); r_cz[2::6] = 1.0
+    mx_nodal = np.asarray(M_full @ r_cx).ravel()
+    my_nodal = np.asarray(M_full @ r_cy).ravel()
+    mz_nodal = np.asarray(M_full @ r_cz).ravel()
     x_cm, y_cm, z_cm, total_m = 0.0, 0.0, 0.0, 0.0
     for node in dm.nodes:
         idx = node['idx'] * 6
-        m_avg = (M_diag_full[idx] + M_diag_full[idx+1] + M_diag_full[idx+2]) / 3.0
+        m_avg = (mx_nodal[idx] + my_nodal[idx + 1] + mz_nodal[idx + 2]) / 3.0
         x, y, z = node['coords']
         x_cm += m_avg * x
         y_cm += m_avg * y

@@ -94,16 +94,21 @@ class TimeHistoryManagerDialog(QDialog):
         self.btn_del = QPushButton("Delete")
         self.btn_del.setObjectName("danger")
         self.btn_del.clicked.connect(self.delete_function)
+        self.btn_spectrum = QPushButton("Response Spectrum...")
+        self.btn_spectrum.setObjectName("secondary")
+        self.btn_spectrum.setToolTip("Compute elastic response spectrum Sa(T) from the selected ground motion.")
+        self.btn_spectrum.clicked.connect(self.open_response_spectrum)
         actions.addWidget(self.btn_add)
         actions.addWidget(self.btn_mod)
         actions.addWidget(self.btn_del)
+        actions.addWidget(self.btn_spectrum)
         actions.addStretch()
         layout.addLayout(actions)
 
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels([
             "Function", "Acceleration record", "Time step (s)", "Duration (s)",
-            "PGA (m/s²)",
+            "PGA",
         ])
         self.table.horizontalHeaderItem(1).setToolTip(
             "Each preview is fitted to its record's peak acceleration."
@@ -162,9 +167,21 @@ class TimeHistoryManagerDialog(QDialog):
         selected = self.selected_names()
         self.btn_mod.setEnabled(len(selected) == 1)
         self.btn_del.setEnabled(bool(selected))
+        self.btn_spectrum.setEnabled(bool(self._draft_functions))
         count = len(self._draft_functions)
         self.lbl_status.setText(f"{count} function{'s' if count != 1 else ''}"
                                 + (f" · {len(selected)} selected" if selected else ""))
+
+    def open_response_spectrum(self):
+        from app.dialogs.ground_motion_spectrum_dialog import GroundMotionSpectrumDialog
+        selected = self.selected_names()
+        initial = selected[0] if selected else None
+        dlg = GroundMotionSpectrumDialog(
+            self.model, self,
+            initial_function=initial,
+            th_functions=self._draft_functions,
+        )
+        dlg.exec()
 
     def refresh_list(self, select_names=None):
         """Rebuild cached previews and retain selection after edits/deletions."""

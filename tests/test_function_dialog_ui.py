@@ -63,7 +63,8 @@ class FunctionDialogUiTests(unittest.TestCase):
             self.assertIn("t =", dialog.lbl_cursor.text())
             self.assertIn(" s", dialog.lbl_cursor.text())
             self.assertIn("a =", dialog.lbl_cursor.text())
-            self.assertIn("m/s²", dialog.lbl_cursor.text())
+            self.assertNotIn("m/s²", dialog.lbl_cursor.text())
+            self.assertEqual(dialog.ax.get_ylabel(), "Acceleration")
             dialog._on_ok()
         self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
         self.assertEqual(dialog.get_data(), {**original, "trim_start_s": None, "trim_end_s": None})
@@ -103,7 +104,7 @@ class FunctionDialogUiTests(unittest.TestCase):
             np.testing.assert_array_equal(dialog.ax.lines[0].get_ydata(), full[3:8])
             np.testing.assert_allclose(dialog.ax.lines[0].get_xdata(), [0., .1, .2, .3, .4])
             self.assertEqual(dialog.plot.subtitle.text(), "Acceleration record (trimmed 0.30 s – 0.70 s)")
-            self.assertEqual(dialog.lbl_stats.text(), "5 points    Duration: 0.40 s    PGA: 7.0000 m/s²")
+            self.assertEqual(dialog.lbl_stats.text(), "5 points    Duration: 0.40 s    PGA: 7.0000")
 
             dialog.input_dt.setText("0.2")
             np.testing.assert_array_equal(dialog.ax.lines[0].get_ydata(), full[2:4])
@@ -169,7 +170,7 @@ class FunctionDialogUiTests(unittest.TestCase):
         dialog.input_trim_start.setText("118.75")
         dialog.input_trim_end.setText("121.25")
         self.assertEqual(dialog.get_data()["values"], values[23_750:24_251].tolist())
-        self.assertEqual(dialog.lbl_stats.text(), "501 points    Duration: 2.50 s    PGA: 2.2500 m/s²")
+        self.assertEqual(dialog.lbl_stats.text(), "501 points    Duration: 2.50 s    PGA: 2.2500")
 
     def test_time_window_validation_and_open_bounds(self):
         dialog = self.own(TimeHistoryFunctionDialog())
@@ -364,6 +365,7 @@ class FunctionDialogUiTests(unittest.TestCase):
         with patch("builtins.open", side_effect=AssertionError("Preview must use saved samples")):
             model, manager = self.manager({"Motion": record})
         self.assertEqual(manager.table.rowCount(), 1)
+        self.assertEqual(manager.table.horizontalHeaderItem(4).text(), "PGA")
         self.assertEqual(manager.table.item(0, 0).text(), "Motion")
         self.assertAlmostEqual(float(manager.table.item(0, 2).text()), .02)
         self.assertAlmostEqual(float(manager.table.item(0, 3).text()), .10)
@@ -396,6 +398,7 @@ class FunctionDialogUiTests(unittest.TestCase):
         with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
             manager.delete_function()
         self.assertEqual(manager.table.rowCount(), 1)
+        self.assertEqual(manager.table.horizontalHeaderItem(4).text(), "PGA")
         manager.reject()
         self.assertIs(model.th_functions, records)
         self.assertEqual(model.th_functions, original)
@@ -438,6 +441,7 @@ class FunctionDialogUiTests(unittest.TestCase):
         warning.assert_called_once()
         question.assert_not_called()
         self.assertEqual(manager.table.rowCount(), 1)
+        self.assertEqual(manager.table.horizontalHeaderItem(4).text(), "PGA")
         manager.accept()
         self.assertIn("Motion", records)
         self.assertEqual(case.ltha_loads, [("Z", "Motion", 1.3)])

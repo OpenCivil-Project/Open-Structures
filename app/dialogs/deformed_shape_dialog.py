@@ -2,8 +2,9 @@ import os
 import json
 import math
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, 
-                             QPushButton, QDoubleSpinBox, QCheckBox, QGroupBox,
-                             QColorDialog, QSlider, QComboBox, QRadioButton, QButtonGroup)
+                             QPushButton, QDoubleSpinBox, QSpinBox, QCheckBox, QGroupBox,
+                             QColorDialog, QSlider, QComboBox, QRadioButton, QButtonGroup,
+                             QMessageBox)
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QColor
 
@@ -281,6 +282,37 @@ class DeformedShapeDialog(QDialog):
         self.grp_anim.setLayout(a_layout)
         layout.addWidget(self.grp_anim)
 
+        self.grp_export = QGroupBox("Mode Shape Export")
+        exp_layout = QVBoxLayout()
+        self.btn_export_mode_png = QPushButton("Export Mode Shape Image (PNG)")
+        self.btn_export_mode_png.setObjectName("secondary")
+        self.btn_export_mode_png.setToolTip(
+            "Save the currently displayed deformed mode shape as a PNG with Mode / T / f title overlay."
+        )
+        self.btn_export_mode_png.clicked.connect(lambda: self.on_export_mode_png())
+        exp_layout.addWidget(self.btn_export_mode_png)
+
+        h_grid = QHBoxLayout()
+        h_grid.addWidget(QLabel("Modes 1–N:"))
+        self.spin_export_modes_n = QSpinBox()
+        self.spin_export_modes_n.setRange(1, 50)
+        self.spin_export_modes_n.setValue(4)
+        self.spin_export_modes_n.setFixedWidth(64)
+        self.spin_export_modes_n.setToolTip("Number of modes (1..N) to stitch into the report grid.")
+        h_grid.addWidget(self.spin_export_modes_n)
+
+        self.btn_export_grid_png = QPushButton("Export Modes 1–N Grid (PNG)")
+        self.btn_export_grid_png.setObjectName("secondary")
+        self.btn_export_grid_png.setToolTip(
+            "Render modes 1 through N and stitch them into a single multi-panel report figure (2x2 for N=4)."
+        )
+        self.btn_export_grid_png.clicked.connect(lambda: self.on_export_modes_grid_png())
+        h_grid.addWidget(self.btn_export_grid_png, 1)
+        exp_layout.addLayout(h_grid)
+
+        self.grp_export.setLayout(exp_layout)
+        layout.addWidget(self.grp_export)
+
         layout.addStretch()
 
         btn_layout = QHBoxLayout()
@@ -472,9 +504,30 @@ class DeformedShapeDialog(QDialog):
             if hasattr(self.parent().active_canvas, 'refresh_deformed_playback'):
                 self.parent().active_canvas.refresh_deformed_playback()
             
-    def accept(self):
-                                                  
-        super().accept()
+    def on_export_mode_png(self, out_path=None):
+        """Export the currently displayed deformed mode shape with title overlay as PNG."""
+        parent = self.parent()
+        if parent is not None and hasattr(parent, "export_current_mode_shape_png"):
+            return parent.export_current_mode_shape_png(out_path=out_path)
+        QMessageBox.warning(
+            self,
+            "Export Unavailable",
+            "Mode shape image export requires an active window with modal results.",
+        )
+        return None
+
+    def on_export_modes_grid_png(self, out_path=None):
+        """Render modes 1..N and stitch them into a single multi-panel PNG."""
+        parent = self.parent()
+        n_modes = int(self.spin_export_modes_n.value())
+        if parent is not None and hasattr(parent, "export_modes_grid_png"):
+            return parent.export_modes_grid_png(n_modes=n_modes, out_path=out_path)
+        QMessageBox.warning(
+            self,
+            "Export Unavailable",
+            "Mode grid export requires an active window with modal results.",
+        )
+        return None
 
     def force_exit_animation_mode(self):
         """
@@ -522,11 +575,6 @@ class DeformedShapeDialog(QDialog):
                 json.dump(prefs, f, indent=4)
         except Exception as e:
             print(f"Failed to save animation prefs: {e}")
-
-    def accept(self):
-                             
-        self._save_prefs()
-        super().accept()
 
     def on_normalize(self):
         timer = getattr(self, '_apply_timer', None)

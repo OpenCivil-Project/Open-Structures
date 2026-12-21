@@ -1,7 +1,8 @@
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QListWidget, 
                              QPushButton, QLabel, QComboBox, QTableWidget, 
                              QTableWidgetItem, QGroupBox, QCheckBox,
-                             QMessageBox, QHeaderView, QLineEdit, QWidget)
+                             QMessageBox, QHeaderView, QLineEdit, QWidget,
+                             QRadioButton, QButtonGroup)
 from PyQt6.QtCore import Qt
                                                                  
 from core.model import MassSource
@@ -48,6 +49,26 @@ class MassSourceDataDialog(QDialog):
         v_src.addWidget(self.chk_patterns)
         
         layout.addWidget(grp_src)
+
+        grp_form = QGroupBox("Frame Mass Formulation")
+        v_form = QVBoxLayout(grp_form)
+        self.rb_lumped_mass = QRadioButton("Lumped Mass (Nodal)")
+        self.rb_consistent_mass = QRadioButton("Consistent (Distributed) Mass")
+        self.rb_lumped_mass.setToolTip(
+            "Frame self-mass and uniform member loads are lumped half-and-half at the end joints.")
+        self.rb_consistent_mass.setToolTip(
+            "Frame self-mass and full-span uniform gravity loads use the Timoshenko consistent "
+            "element mass matrix (rotary inertia from self-mass only).")
+        self.grp_mass_form = QButtonGroup(self)
+        self.grp_mass_form.addButton(self.rb_lumped_mass)
+        self.grp_mass_form.addButton(self.rb_consistent_mass)
+        if bool(getattr(self.mass_source, "consistent_mass", False)):
+            self.rb_consistent_mass.setChecked(True)
+        else:
+            self.rb_lumped_mass.setChecked(True)
+        v_form.addWidget(self.rb_lumped_mass)
+        v_form.addWidget(self.rb_consistent_mass)
+        layout.addWidget(grp_form)
         
         self.grp_multipliers = QGroupBox("Mass Multipliers for Load Patterns")
         v_mult = QVBoxLayout(self.grp_multipliers)
@@ -196,6 +217,7 @@ class MassSourceDataDialog(QDialog):
         self.mass_source.include_self_mass = self.chk_self_mass.isChecked()
         self.mass_source.include_nodal_mass = self.chk_nodal_mass.isChecked()
         self.mass_source.include_patterns = self.chk_patterns.isChecked()
+        self.mass_source.consistent_mass = self.rb_consistent_mass.isChecked()
         
         self.mass_source.load_patterns = []
         if self.mass_source.include_patterns:

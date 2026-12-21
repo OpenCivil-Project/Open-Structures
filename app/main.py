@@ -596,6 +596,7 @@ class MainWindow(QMainWindow):
         self._menu_header(m, "Analysis Data")
         self._menu_item(m, 'fa5s.wave-square', "Response Spectrum Function...", self.on_define_response_spectrum)
         self._menu_item(m, 'fa5s.history',     "Time History Function...",      self.on_define_time_history_functions)
+        self._menu_item(m, 'fa5s.chart-line',  "Ground Motion Response Spectrum...", self.on_open_ground_motion_spectrum)
         self._menu_item(m, 'fa5s.chart-area',  "Pushover Plot Settings...",     self.on_define_pushover_params)
         self._menu_item(m, 'fa5s.ruler-combined', "Virtual Measurements (Drifts / Responses)...", self.on_define_virtual_measurements)
 
@@ -6658,6 +6659,249 @@ class MainWindow(QMainWindow):
         if hasattr(self, '_plot_functions_dlg') and self._plot_functions_dlg and self._plot_functions_dlg.isVisible():
             self._plot_functions_dlg._sync_play_button_state()
 
+    def _resolve_modal_results_for_export(self):
+        """Return (modal_results_dict, active_mode_key) from active or sibling modal results."""
+        import glob
+        model = getattr(self, "model", None)
+        if not model:
+            return None, None
+        cur_res = getattr(model, "results", None) or {}
+        if cur_res.get("mode_shapes"):
+            active_key = getattr(self, "_active_mode_key", None)
+            if not active_key and hasattr(self, "combo_result_cases"):
+                data_info = self.combo_result_cases.currentData()
+                if isinstance(data_info, dict) and str(data_info.get("mode", "")).startswith("Mode"):
+                    active_key = data_info.get("mode")
+            if active_key not in cur_res["mode_shapes"]:
+                active_key = next(iter(cur_res["mode_shapes"]), None)
+            return cur_res, active_key
+
+        candidates = []
+        active_modal_path = getattr(model, "active_modal_results_path", None)
+        if active_modal_path and os.path.exists(active_modal_path):
+            candidates.append(active_modal_path)
+        for p in getattr(model, "valid_result_paths", []) or []:
+            if p and os.path.exists(p) and p not in candidates:
+                candidates.append(p)
+        file_path = getattr(model, "file_path", None)
+        if file_path:
+            base = os.path.splitext(file_path)[0]
+            for p in sorted(glob.glob(f"{base}_*_results.json")):
+                if p not in candidates:
+                    candidates.append(p)
+
+        for path in candidates:
+            try:
+                with open(path, "r", encoding="utf-8") as stream:
+                    data = json.load(stream)
+                if data.get("status") == "SUCCESS" and data.get("mode_shapes"):
+                    return data, next(iter(data["mode_shapes"]), None)
+            except Exception:
+                continue
+        return None, None
+
+    def export_current_mode_shape_png(self, out_path=None):
+        """Export the currently displayed deformed mode shape as a PNG with title overlay."""
+        from app.mode_shape_export import (
+            capture_canvas_or_offscreen,
+            format_mode_title,
+            get_modal_period_map,
+            overlay_mode_title,
+            parse_mode_number,
+        )
+
+        modal_res, mode_key = self._resolve_modal_results_for_export()
+        if not modal_res or not mode_key:
+            QMessageBox.warning(
+                self,
+                "No Modal Results",
+                "Please run a Modal Analysis first to export a deformed mode shape image.",
+            )
+            return None
+
+        if out_path is None:
+            safe_name = mode_key.replace(" ", "_").lower()
+            out_path, _ = QFileDialog.getSaveFileName(
+                self,
+                "Export Mode Shape Image",
+                f"{safe_name}.png",
+                "PNG Image (*.png)",
+            )
+            if not out_path:
+                return None
+        if not str(out_path).lower().endswith(".png"):
+            out_path = f"{out_path}.png"
+
+        cvs = getattr(self, "active_canvas", None) or getattr(self, "canvas", None)
+        mgr = getattr(cvs, "animation_manager", None) if cvs is not None else None
+        was_animating = bool(mgr and getattr(mgr, "is_running", False))
+        prev_results = self.model.results
+        prev_disps = (prev_results or {}).get("displacements")
+        prev_mode_key = getattr(self, "_active_mode_key", None)
+        prev_view = getattr(cvs, "view_deflected", False) if cvs is not None else False
+        prev_scale = getattr(cvs, "deflection_scale", 1.0) if cvs is not None else 1.0
+        prev_anim_factor = getattr(cvs, "anim_factor", 1.0) if cvs is not None else 1.0
+
+        try:
+            if was_animating and hasattr(self, "toggle_animation"):
+                self.toggle_animation(False, False)
+
+            switched = (self.model.results is not modal_res) or (not prev_view) or (prev_mode_key != mode_key)
+            if self.model.results is not modal_res:
+                self.model.results = modal_res
+            if switched:
+                self.switch_modal_view(mode_key)
+            elif cvs is not None:
+                cvs.view_deflected = True
+                cvs.anim_factor = 1.0
+                if hasattr(cvs, "invalidate_deflection_cache"):
+                    cvs.invalidate_deflection_cache()
+                self.draw_both_canvases()
+            QApplication.processEvents()
+
+            scale_used = float(getattr(cvs, "deflection_scale", 1.0)) if cvs is not None else 1.0
+            show_shadow = bool(getattr(cvs, "view_shadow", True)) if cvs is not None else True
+            disps = modal_res["mode_shapes"].get(mode_key, {})
+
+            raw_img = capture_canvas_or_offscreen(
+                cvs, self.model, disps, scale_factor=scale_used, show_shadow=show_shadow,
+            )
+            period_map = get_modal_period_map(modal_res)
+            pinfo = period_map.get(mode_key)
+            m_num = pinfo["mode"] if pinfo else parse_mode_number(mode_key, 1)
+            title = format_mode_title(
+                m_num,
+                pinfo["T"] if pinfo else None,
+                pinfo["f"] if pinfo else None,
+            )
+            final_img = overlay_mode_title(raw_img, title)
+            if not final_img.save(str(out_path), "PNG"):
+                raise OSError(f"Could not write PNG to {out_path}")
+        except Exception as exc:
+            QMessageBox.warning(self, "Export Failed", f"Could not export mode shape image:\n{exc}")
+            return None
+        finally:
+            if self.model.results is not prev_results:
+                self.model.results = prev_results
+            elif prev_disps is not None and isinstance(self.model.results, dict):
+                self.model.results["displacements"] = prev_disps
+            self._active_mode_key = prev_mode_key
+            if cvs is not None:
+                cvs.view_deflected = prev_view
+                cvs.deflection_scale = prev_scale
+                cvs.anim_factor = prev_anim_factor
+                if hasattr(cvs, "invalidate_deflection_cache"):
+                    cvs.invalidate_deflection_cache()
+            if hasattr(self, "draw_both_canvases"):
+                self.draw_both_canvases()
+            if was_animating and hasattr(self, "toggle_animation"):
+                self.toggle_animation(True, False)
+
+        if hasattr(self, "status") and self.status is not None:
+            self.status.showMessage(f"Exported mode shape image: {out_path}", 6000)
+        return str(out_path)
+
+    def export_modes_grid_png(self, n_modes=4, out_path=None):
+        """Programmatically render modes 1..N and stitch them into a report-ready PNG grid."""
+        from app.mode_shape_export import (
+            capture_canvas_or_offscreen,
+            format_mode_title,
+            get_modal_period_map,
+            overlay_mode_title,
+            parse_mode_number,
+            stitch_mode_grid,
+        )
+
+        modal_res, _ = self._resolve_modal_results_for_export()
+        if not modal_res or not modal_res.get("mode_shapes"):
+            QMessageBox.warning(
+                self,
+                "No Modal Results",
+                "Please run a Modal Analysis first to export a multi-mode grid image.",
+            )
+            return None
+
+        shapes = modal_res["mode_shapes"]
+        sorted_keys = sorted(shapes.keys(), key=lambda k: parse_mode_number(k, 9999))
+        count = min(max(1, int(n_modes)), len(sorted_keys))
+        target_keys = sorted_keys[:count]
+
+        if out_path is None:
+            out_path, _ = QFileDialog.getSaveFileName(
+                self,
+                f"Export Modes 1-{count} Grid",
+                f"modes_1_to_{count}_grid.png",
+                "PNG Image (*.png)",
+            )
+            if not out_path:
+                return None
+        if not str(out_path).lower().endswith(".png"):
+            out_path = f"{out_path}.png"
+
+        cvs = getattr(self, "active_canvas", None) or getattr(self, "canvas", None)
+        mgr = getattr(cvs, "animation_manager", None) if cvs is not None else None
+        was_animating = bool(mgr and getattr(mgr, "is_running", False))
+        prev_results = self.model.results
+        prev_disps = (prev_results or {}).get("displacements")
+        prev_mode_key = getattr(self, "_active_mode_key", None)
+        prev_view = getattr(cvs, "view_deflected", False) if cvs is not None else False
+        prev_scale = getattr(cvs, "deflection_scale", 1.0) if cvs is not None else 1.0
+        prev_auto_scale = getattr(cvs, "auto_deflection_scale", 1.0) if cvs is not None else 1.0
+        prev_anim_factor = getattr(cvs, "anim_factor", 1.0) if cvs is not None else 1.0
+        show_shadow = bool(getattr(cvs, "view_shadow", True)) if cvs is not None else True
+
+        period_map = get_modal_period_map(modal_res)
+        panels = []
+        try:
+            if was_animating and hasattr(self, "toggle_animation"):
+                self.toggle_animation(False, False)
+
+            self.model.results = modal_res
+            for idx, mkey in enumerate(target_keys, start=1):
+                self.switch_modal_view(mkey)
+                QApplication.processEvents()
+                scale_used = float(getattr(cvs, "deflection_scale", 1.0)) if cvs is not None else 1.0
+                raw_img = capture_canvas_or_offscreen(
+                    cvs, self.model, shapes[mkey], scale_factor=scale_used, show_shadow=show_shadow,
+                )
+                pinfo = period_map.get(mkey)
+                m_num = pinfo["mode"] if pinfo else parse_mode_number(mkey, idx)
+                title = format_mode_title(
+                    m_num,
+                    pinfo["T"] if pinfo else None,
+                    pinfo["f"] if pinfo else None,
+                )
+                panels.append(overlay_mode_title(raw_img, title))
+
+            model_name = getattr(self.model, "name", "") or "Modal Analysis"
+            header = f"{model_name} \u2014 Mode Shapes 1\u2013{count}"
+            grid_img = stitch_mode_grid(panels, header_text=header)
+            if not grid_img.save(str(out_path), "PNG"):
+                raise OSError(f"Could not write PNG to {out_path}")
+        except Exception as exc:
+            QMessageBox.warning(self, "Export Failed", f"Could not export mode shapes grid:\n{exc}")
+            return None
+        finally:
+            self.model.results = prev_results
+            if prev_disps is not None and isinstance(self.model.results, dict):
+                self.model.results["displacements"] = prev_disps
+            self._active_mode_key = prev_mode_key
+            if cvs is not None:
+                cvs.view_deflected = prev_view
+                cvs.deflection_scale = prev_scale
+                cvs.auto_deflection_scale = prev_auto_scale
+                cvs.anim_factor = prev_anim_factor
+                if hasattr(cvs, "invalidate_deflection_cache"):
+                    cvs.invalidate_deflection_cache()
+            if hasattr(self, "draw_both_canvases"):
+                self.draw_both_canvases()
+            if was_animating and hasattr(self, "toggle_animation"):
+                self.toggle_animation(True, False)
+
+        if hasattr(self, "status") and self.status is not None:
+            self.status.showMessage(f"Exported modes 1-{count} grid: {out_path}", 6000)
+        return str(out_path)
+
     def toggle_animation(self, start, play_sound):
         """Called by DeformedShapeDialog."""
         is_ltha = getattr(self.active_canvas, 'ltha_mode', False)
@@ -6987,6 +7231,8 @@ class MainWindow(QMainWindow):
         if mode_key != "LTHA_LIVE":
             self._teardown_ltha_playback()
 
+        self._active_mode_key = mode_key if str(mode_key).startswith("Mode") else None
+
         if mode_key == "MAIN_RESULT" or mode_key == "LTHA_LIVE":
 
             if mode_key == "LTHA_LIVE":
@@ -7304,6 +7550,12 @@ class MainWindow(QMainWindow):
         dlg = TimeHistoryManagerDialog(self.model, self)
         dlg.exec()
         self.status.showMessage("Time History Function Definitions Updated.")
+
+    def on_open_ground_motion_spectrum(self, initial_function=None):
+        if not self.model: return
+        from app.dialogs.ground_motion_spectrum_dialog import GroundMotionSpectrumDialog
+        dlg = GroundMotionSpectrumDialog(self.model, self, initial_function=initial_function)
+        dlg.exec()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
