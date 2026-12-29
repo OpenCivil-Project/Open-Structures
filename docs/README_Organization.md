@@ -19,7 +19,7 @@
 
 ---
 
-## 👋 Welcome to the OpenCivil Project
+## Welcome to the OpenCivil Project
 
 **Open//Structures** is an interactive 3D structural modeling and finite element analysis platform developed at Middle East Technical University (METU). Built for civil engineering students, educators, and earthquake engineering researchers, it brings together an inspectable **Native 3D FEM Solver** and integrated **OpenSees 3.8** nonlinear/dynamic analysis — uniting full element-matrix visibility, modern 3D OpenGL visualization, and experimentally validated cyclic nonlinear response in a single desktop environment.
 
@@ -27,16 +27,16 @@
 
 ---
 
-## 📦 Repositories & Resources
+## Repositories & Resources
 
 | Resource | Description | Status |
 | :--- | :--- | :---: |
-| [**Open-Structures**](https://github.com/OpenCivil-Project/Open-Structures) | Flagship 3D structural analysis & nonlinear FEM desktop application (GUI, Native FEM, OpenSees 3.8 integration, CLI) | 🔵 v0.8.60 Beta |
-| [**opencivil-project.github.io**](https://opencivil-project.github.io/) | Project overview, documentation portal, and release highlights | 🟢 Live |
+| [**Open-Structures**](https://github.com/OpenCivil-Project/Open-Structures) | Flagship 3D structural analysis & nonlinear FEM desktop application (GUI, Native FEM, OpenSees 3.8 integration, CLI) | v0.8.60 Beta |
+| [**opencivil-project.github.io**](https://opencivil-project.github.io/) | Project overview, documentation portal, and release highlights | Live |
 
 ---
 
-## 🖼️ Visual Highlights (`v0.8.60`)
+## Visual Highlights (`v0.8.60`)
 
 | Dark Mode — 6-Story RC Building (`7,647` Joints · `6,092` Shells) | Smooth Shell Bending Contours (`M11`) & Project Tabs |
 | :---: | :---: |
@@ -46,18 +46,18 @@
 
 ---
 
-## ✨ What's Inside
+## What's Inside
 
-### 🔬 Dual-Engine Solver & Inspectable Matrix Architecture
+### Dual-Engine Solver & Inspectable Matrix Architecture
 - **Native 3D FEM Engine**: Direct on-canvas inspection and JSON export of `12×12` local stiffness matrices `[k]`, transformation matrices `[T]`, condensed release matrices, fixed-end forces (`FEF`), and element Free Body Diagrams.
 - **OpenSees 3.8 Integration & Python Exporter**: Execute distributed-plasticity fiber, cyclic pushover, and nonlinear time-history analyses directly inside the desktop app — or export any model to a standalone reproducible OpenSeesPy script package via `File > Export OpenSees Python...`.
 
-### 🧱 Comprehensive Element Library
+### Comprehensive Element Library
 - **3D Timoshenko Frames**: Shear deformation, 11 cardinal insertion points, rigid end offsets, static-condensation releases, **nonprismatic tapered/stepped sections**, and force/moment limits.
 - **4-Node Shells & Tributary Slabs**: Thick/thin plate-shell bending & membrane (`DKQ` / `MITC4`), local axis rotation, smooth joint-averaged force/moment contours (`M11`, `M22`, `M12`, `F11`, `F22`, `V13`, `V23`), and **1-Way / 2-Way Tributary Slabs**.
 - **Links, Springs, Cables & Coupled Solids**: Multi-DOF links with customizable per-link display colors, joint springs, **joint local coordinate axes**, catenary cables, rigid diaphragms, and **Tet10 Quadratic Solid FEM** with 3D Von Mises stress contours.
 
-### 📊 Full Linear, Nonlinear & Dynamic Analysis Suite
+### Full Linear, Nonlinear & Dynamic Analysis Suite
 
 | Analysis Type | Highlights |
 | :--- | :--- |
@@ -68,7 +68,7 @@
 | **Linear & Nonlinear Time History** | Modal Superposition, Newmark-β & HHT-α direct integration · Dynamic load patterns · Free vibration · 3D seismic playback |
 | **Linear Buckling** | Elastic critical buckling load factors & 3D buckled mode shapes |
 
-### 🖥️ Modern Tabbed GUI + Embedded `OC>` Terminal
+### Modern Tabbed GUI + Embedded `OC>` Terminal
 Work visually in a **multi-project tabbed workspace** (with live Recent Project thumbnails, Crash-Recovery Autosave, branching `.history.sqlite3` Model History, synchronized Dual Viewports, and Light/Dark themes) or drive the model directly from the embedded `OC>` CLI panel and standalone `python cli.py` REPL:
 
 ```text
@@ -83,7 +83,7 @@ OC> solve
 
 ---
 
-## ✅ Experimental & Analytical Validation
+## Experimental & Analytical Validation
 
 ### PEER Structural Performance Database — Cyclic RC Column Campaign (`N = 27`)
 
@@ -112,13 +112,13 @@ Nonlinear fiber-section column models built in **Open//Structures / OpenSees** (
 
 | Analysis Type | Benchmark Agreement |
 | :--- | :--- |
-| **Linear Static** — nodal displacements, support reactions, internal forces, Timoshenko shear, offsets & releases | ✅ 6+ decimal places / machine precision |
-| **Modal Analysis** — natural periods, normalized mode shapes, modal mass participation | ✅ 7+ decimal places |
-| **Response Spectrum (TBDY 2018)** — spectral accelerations, `CQC`/`SRSS` modal combination, base shear | ✅ 6+ decimal places |
+| **Linear Static** — nodal displacements, support reactions, internal forces, Timoshenko shear, offsets & releases | 6+ decimal places / machine precision |
+| **Modal Analysis** — natural periods, normalized mode shapes, modal mass participation | 7+ decimal places |
+| **Response Spectrum (TBDY 2018)** — spectral accelerations, `CQC`/`SRSS` modal combination, base shear | 6+ decimal places |
 
 ---
 
-## 🚀 Getting Started
+## Getting Started
 
 **Windows Desktop Installer (No Python Required):**
 Download `OpenStructures_Setup_v0.8.60.exe` from [Latest Releases](https://github.com/OpenCivil-Project/Open-Structures/releases/latest) — includes the bundled runtime and OpenSees 3.8 engine.
@@ -139,17 +139,17 @@ python cli.py model.mf      # open an existing project
 
 ---
 
-## 👨‍💻 About the Developer
+## About the Developer
 
 **Shaikh Ahmed Azad** — Civil Engineering student at [Middle East Technical University (METU)](https://metu.edu.tr), Ankara, Turkey.
 
 Specializing in computational structural engineering and earthquake engineering. Published researcher (INTER 2026, Norway) and national finalist in the DASK Earthquake Resistant Building Design Competition (2026).
 
-📧 [ahmed.azad@metu.edu.tr](mailto:ahmed.azad@metu.edu.tr) · 🌐 [opencivil-project.github.io](https://opencivil-project.github.io/) · 💻 [GitHub](https://github.com/ShaikhAhmedAzad)
+Email: [ahmed.azad@metu.edu.tr](mailto:ahmed.azad@metu.edu.tr) · Website: [opencivil-project.github.io](https://opencivil-project.github.io/) · [GitHub](https://github.com/ShaikhAhmedAzad)
 
 ---
 
-## 📄 Citation
+## Citation
 
 ```bibtex
 @software{azad2026openstructures,
@@ -165,9 +165,9 @@ Specializing in computational structural engineering and earthquake engineering.
 
 <div align="center">
 
-**⭐ If Open//Structures helped you learn or research FEM, star the flagship repository!**
+**If Open//Structures helped you learn or research structural analysis, consider starring the flagship repository.**
 
-[📥 Download v0.8.60](https://github.com/OpenCivil-Project/Open-Structures/releases/latest) · [🐛 Issues](https://github.com/OpenCivil-Project/Open-Structures/issues) · [💡 Discussions](https://github.com/OpenCivil-Project/Open-Structures/discussions) · [🌐 Website](https://opencivil-project.github.io/)
+[Download v0.8.60](https://github.com/OpenCivil-Project/Open-Structures/releases/latest) · [Issues](https://github.com/OpenCivil-Project/Open-Structures/issues) · [Discussions](https://github.com/OpenCivil-Project/Open-Structures/discussions) · [Website](https://opencivil-project.github.io/)
 
 <br/>
 

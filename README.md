@@ -21,7 +21,7 @@
 
 ---
 
-## 🖼️ Workspace & Visualization Showcase
+## Workspace & Visualization Showcase
 
 ### Full 3D Structural Modeling — Dark & Light Themes
 *6-story reinforced-concrete building (`7,647` joints · `4,146` frame elements · `6,092` shell elements) rendered with hardware-accelerated OpenGL extrusions and consistent Dark and Light UI themes.*
@@ -40,21 +40,21 @@
 
 ---
 
-## ✨ Core Capabilities (`v0.8.60`)
+## Core Capabilities (`v0.8.60`)
 
-### 🔬 Dual-Engine Solver & Inspectable FEM Architecture
+### Dual-Engine Solver & Inspectable FEM Architecture
 - **Native 3D FEM Solver**: Inspect and export element-level mathematics directly from the canvas — `12×12` local stiffness matrices `[k]`, coordinate transformation matrices `[T]`, static-condensation release matrices, fixed-end force vectors (`FEF`), JSON matrix exports, and interactive element Free Body Diagrams.
 - **Integrated OpenSees 3.8 Solver**: Run nonlinear static pushover, reversed cyclic displacement control, fiber-section plasticity, and nonlinear time-history analyses seamlessly through OpenSeesPy (`3.8.0`).
 - **Standalone OpenSees Python Exporter**: Export any model via `File > Export OpenSees Python...` into a self-contained, reproducible Python package for batch research, verification, or headless HPC runs.
 
-### 🧱 Structural Element & Constraint Library
+### Structural Element & Constraint Library
 - **3D Timoshenko Frame Elements**: Shear deformation effects, 11 cardinal insertion points, rigid end offsets, eccentric joint offsets, partial/full member end releases via static condensation, **nonprismatic tapered and stepped sections** (linear, parabolic, and cubic variation), and axial/flexural/torsional capacity limits.
 - **4-Node Area / Shell Elements & Tributary Slabs**: Thick and thin plate-shell bending + membrane formulations (`DKQ` / `MITC4`), automatic and manual sub-meshing, **area local axis rotation**, smooth joint-averaged force & moment contour maps (`F11`, `F22`, `F12`, `M11`, `M22`, `M12`, `V13`, `V23`), plus **1-Way and 2-Way Tributary Area Slabs** with visual load-distribution paths.
 - **Links, Springs, Cables & Joint Local Axes**: Multi-DOF structural link elements with **customizable per-link display colors**, elastic/nonlinear joint springs, **joint local coordinate axes** with 3D `1-2-3` triads, and tension/catenary cable elements.
 - **Coupled Tet10 Quadratic Solid FEM**: 10-node quadratic tetrahedral meshing with full 3D stress recovery, Von Mises stress contours, and rigid-link coupling to frame elements.
 - **Constraints & Mass Modeling**: Rigid floor diaphragms, body/equal/weld constraints, and configurable mass sources (self-weight + load pattern combinations).
 
-### 📊 Analysis Suite
+### Analysis Suite
 
 | Analysis Type | Capabilities |
 | :--- | :--- |
@@ -65,7 +65,7 @@
 | **Linear & Nonlinear Time History** | Modal Superposition, Newmark-β, and HHT-α direct integration, dynamic load patterns, free-vibration response, and real-time 3D seismic response animation |
 | **Linear Buckling** | Elastic critical buckling load factors and 3D buckled mode shapes |
 
-### 🖥️ Multi-Project Workspace, Model History & CLI
+### Multi-Project Workspace, Model History & CLI
 - **Tabbed Multi-Project Workspace**: Open and switch between multiple models simultaneously with a visual **Start Page**, automatic live **Recent Project thumbnails**, and background **Crash-Recovery Autosave**.
 - **Branching Model History (`Ctrl+Alt+H`)**: Git-style local version control (`.history.sqlite3`) with named snapshots, branching, visual DAG inspection, and one-click restore.
 - **Dual GUI + Embedded `OC>` Terminal**: Live bottom CLI panel inside the desktop interface plus a standalone `python cli.py` REPL — every command immediately updates the 3D OpenGL scene with full undo/redo history.
@@ -73,7 +73,7 @@
 
 ---
 
-## ✅ Experimental & Analytical Validation
+## Experimental & Analytical Validation
 
 ### 1. PEER Structural Performance Database — Cyclic RC Column Campaign (`N = 27`)
 
@@ -130,9 +130,9 @@ All linear elastic, modal eigenvalue, and TBDY 2018 response spectrum formulatio
 
 | Analysis Type | Verified Quantities | Agreement |
 | :--- | :--- | :--- |
-| **Linear Static** | Nodal displacements, support reactions, internal member forces, Timoshenko shear deformation, rigid offsets, cardinal insertion points, static-condensation releases | ✅ 6+ decimal places / machine precision |
-| **Modal (Eigenvalue)** | Natural periods, circular frequencies, normalized mode shapes, modal mass participation ratios | ✅ 7+ decimal places |
-| **Response Spectrum (TBDY 2018)** | Horizontal/vertical spectral accelerations, `CQC`/`SRSS` modal combination, directional combination, base shear | ✅ 6+ decimal places |
+| **Linear Static** | Nodal displacements, support reactions, internal member forces, Timoshenko shear deformation, rigid offsets, cardinal insertion points, static-condensation releases | 6+ decimal places / machine precision |
+| **Modal (Eigenvalue)** | Natural periods, circular frequencies, normalized mode shapes, modal mass participation ratios | 7+ decimal places |
+| **Response Spectrum (TBDY 2018)** | Horizontal/vertical spectral accelerations, `CQC`/`SRSS` modal combination, directional combination, base shear | 6+ decimal places |
 
 **3-Story Space Frame Benchmark (200+ Nodes) — Natural Periods & TBDY 2018 Spectral Accelerations:**
 
@@ -146,7 +146,7 @@ All linear elastic, modal eigenvalue, and TBDY 2018 response spectrum formulatio
 
 ---
 
-## 🖥️ System Requirements
+## System Requirements
 
 - **OS**: Windows 10 / 11 (64-bit)
 - **RAM**: 4 GB minimum (8 GB+ recommended for large multi-story shell/fiber models)
@@ -155,7 +155,7 @@ All linear elastic, modal eigenvalue, and TBDY 2018 response spectrum formulatio
 
 ---
 
-## 📥 Installation
+## Installation
 
 ### Option 1: Windows Installer (Recommended)
 1. Download `OpenStructures_Setup_v0.8.60.exe` from [Latest Releases](https://github.com/OpenCivil-Project/Open-Structures/releases/latest).
@@ -180,7 +180,7 @@ python cli.py model.mf      # open an existing .mf project in the terminal
 
 ---
 
-## 🚀 Quick Start
+## Quick Start
 
 ### Visual Workflow (GUI)
 1. **Create a Model**: `File > New Model...` and define 3D grid lines (`X`, `Y`, `Z`), or open an example from the **Start Page**.
@@ -202,7 +202,7 @@ OC> solve
 
 ---
 
-## 🗺️ Roadmap
+## Roadmap
 
 - [x] Linear Static Analysis (3D Timoshenko frames, releases, rigid offsets, cardinal points)
 - [x] Modal Eigenvalue Analysis & 3D Mode-Shape Animation / Grid Export
@@ -221,7 +221,7 @@ OC> solve
 
 ---
 
-## ❓ FAQ
+## FAQ
 
 **Q: Does Open//Structures support plate/shell elements and slabs?**  
 A: Yes. Open//Structures includes 4-node thick/thin shell elements (`DKQ` / `MITC4`) with automatic sub-meshing, local axis rotation, and smooth joint-averaged force/moment contours (`M11`, `M22`, `M12`, `F11`, `F22`, `V13`, `V23`), as well as 1-way and 2-way tributary load-distribution slabs.
@@ -240,7 +240,7 @@ A: Yes. Project files (`.mf`) are human-readable JSON, element stiffness/transfo
 
 ---
 
-## ⚖️ License
+## License
 
 OpenCivil (**Open//Structures**) makes its source code available to read. You can download and run it for free on your own computer for personal, noncommercial education. Modifying, redistributing, sublicensing, or using OpenCivil's own code commercially requires the author's permission. See the [OpenCivil Educational Use Terms](LICENSE).
 
@@ -248,18 +248,18 @@ OpenCivil (**Open//Structures**) makes its source code available to read. You ca
 
 ---
 
-## 👨‍💻 Author & Feedback
+## Author & Feedback
 
 **Shaikh Ahmed Azad** — Civil Engineering, Middle East Technical University (METU), Ankara, Turkey.
 
-- 🐛 **Bug Reports**: [Open an Issue](https://github.com/OpenCivil-Project/Open-Structures/issues)
-- 💡 **Feature Requests & Questions**: [Start a Discussion](https://github.com/OpenCivil-Project/Open-Structures/discussions)
-- 🌐 **Website**: [opencivil-project.github.io](https://opencivil-project.github.io/)
-- 📧 **Contact**: [ahmed.azad@metu.edu.tr](mailto:ahmed.azad@metu.edu.tr) · [GitHub Profile](https://github.com/ShaikhAhmedAzad)
+- **Bug Reports**: [Open an Issue](https://github.com/OpenCivil-Project/Open-Structures/issues)
+- **Feature Requests & Questions**: [Start a Discussion](https://github.com/OpenCivil-Project/Open-Structures/discussions)
+- **Website**: [opencivil-project.github.io](https://opencivil-project.github.io/)
+- **Contact**: [ahmed.azad@metu.edu.tr](mailto:ahmed.azad@metu.edu.tr) · [GitHub Profile](https://github.com/ShaikhAhmedAzad)
 
 ---
 
-## 📄 Citation
+## Citation
 
 If you use **Open//Structures** in academic coursework, a thesis, or a publication, please cite:
 
@@ -283,8 +283,8 @@ Finite Element Platform for Engineering Education and Research (Version 0.8.60)
 
 <div align="center">
 
-**⭐ If Open//Structures helped you learn or research structural analysis, star the repository!**
+**If Open//Structures helped you learn or research structural analysis, consider starring the repository.**
 
-[📥 Download v0.8.60](https://github.com/OpenCivil-Project/Open-Structures/releases/latest) · [🐛 Report Bug](https://github.com/OpenCivil-Project/Open-Structures/issues) · [🌐 Website](https://opencivil-project.github.io/) · [🏢 Organization](https://github.com/OpenCivil-Project)
+[Download v0.8.60](https://github.com/OpenCivil-Project/Open-Structures/releases/latest) · [Report Bug](https://github.com/OpenCivil-Project/Open-Structures/issues) · [Website](https://opencivil-project.github.io/) · [Organization](https://github.com/OpenCivil-Project)
 
 </div>
