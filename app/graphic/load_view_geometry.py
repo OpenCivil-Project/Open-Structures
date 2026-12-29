@@ -151,3 +151,48 @@ class LoadViewGeometry:
             self.line_colors[self.leader_indices, 3] *= visible
             self.line_colors[self.leader_indices + 1, 3] *= visible
         return self.labels
+
+    def apply_world_scale(self, px_world: float):
+        """Freeze curtain and arrow lengths uniformly in 3D world space for a
+        locked world-units-per-pixel scale, without frustum-culling offscreen items."""
+        px = max(float(px_world), 1e-9)
+        scales = np.ones(self.profile_count, dtype=float)
+        if len(self.scale_groups):
+            world_cap = self.scale_max * px
+            factors = np.ones(len(self.scale_nominal), dtype=float)
+            valid = np.isfinite(self.scale_nominal) & (self.scale_nominal > 1e-12)
+            with np.errstate(divide='ignore', invalid='ignore'):
+                np.divide(world_cap, self.scale_nominal, out=factors, where=valid)
+            factors = np.minimum(1.0, np.maximum(0.0, factors))
+            scales[self.scale_profile_ids] = np.minimum(1.0, np.minimum.reduceat(factors, self.scale_starts))
+
+        for target, rows in ((self.fill_positions, self.moving_fill),
+                             (self.line_positions, self.moving_lines)):
+            groups, indices, bases, offsets = rows
+            if len(indices):
+                target[indices] = bases + offsets * scales[groups, None]
+
+        self.line_colors[:] = self.original_colors
+        if len(self.arrow_indices):
+            nominal = self.nominal.copy()
+            grouped = self.arrow_groups >= 0
+            nominal[grouped] *= scales[self.arrow_groups[grouped]]
+            min_w = self.minimum * px
+            max_w = np.where(self.maximum > 0.0, self.maximum * px, np.inf)
+            lengths = np.where(np.isfinite(nominal) & (nominal > 0.0),
+                               np.clip(nominal, min_w, max_w), 0.0)
+            base = self.tips - self.directions * (lengths * self.heads)[:, None]
+            tails = self.tips - self.directions * lengths[:, None]
+            index = self.arrow_indices
+            self.line_positions[index] = tails
+            self.line_positions[index + 1] = self.tips
+            headed = self.heads > 0
+            if headed.any():
+                rows = np.flatnonzero(headed)
+                wing = np.minimum(lengths[rows] * self.heads[rows] * self.wings[rows], 6.0 * px)
+                start = index[rows]
+                self.line_positions[start + 2] = self.tips[rows]
+                self.line_positions[start + 3] = base[rows] + self.sides[rows] * wing[:, None]
+                self.line_positions[start + 4] = self.tips[rows]
+                self.line_positions[start + 5] = base[rows] - self.sides[rows] * wing[:, None]
+        return self.labels

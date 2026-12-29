@@ -9,6 +9,7 @@ class AreaMixin:
 
         if len(fill_verts) == 0:
             self.area_index_count = 0
+            self._area_fill_nbytes = 0
         else:
             if fill_displacements is None:
                 fill_displacements = np.zeros((len(fill_verts), 3), dtype=np.float32)
@@ -20,6 +21,7 @@ class AreaMixin:
             fill_data = np.hstack((fill_verts, fill_displacements, fill_colors, fill_normals)).astype(np.float32).flatten()
             indices = fill_faces.astype(np.uint32).flatten()
             self.area_index_count = len(indices)
+            self._area_fill_nbytes = fill_data.nbytes
 
             glBindVertexArray(self.area_vao)
             glBindBuffer(GL_ARRAY_BUFFER, self.area_vbo)
@@ -40,11 +42,13 @@ class AreaMixin:
 
         if len(edge_verts) == 0:
             self.area_edge_vertex_count = 0
+            self._area_edge_nbytes = 0
         else:
             if edge_displacements is None:
                 edge_displacements = np.zeros((len(edge_verts), 3), dtype=np.float32)
             edge_data = np.hstack((edge_verts, edge_displacements, edge_colors)).astype(np.float32).flatten()
             self.area_edge_vertex_count = len(edge_verts)
+            self._area_edge_nbytes = edge_data.nbytes
 
             glBindVertexArray(self.area_edge_vao)
             glBindBuffer(GL_ARRAY_BUFFER, self.area_edge_vbo)
@@ -58,6 +62,24 @@ class AreaMixin:
             glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, stride, ctypes.c_void_p(12))
             glEnableVertexAttribArray(2)
             glBindVertexArray(0)
+
+    def fast_update_areas(self, fill_data_flat, edge_data_flat):
+        """In-place VBO update via glBufferSubData for 60+ FPS live LTHA shell playback."""
+        if not self.is_initialized:
+            return False
+        fill_arr = np.ascontiguousarray(fill_data_flat, dtype=np.float32).ravel()
+        edge_arr = np.ascontiguousarray(edge_data_flat, dtype=np.float32).ravel()
+        if fill_arr.nbytes == 0 or fill_arr.nbytes != getattr(self, "_area_fill_nbytes", -1):
+            return False
+        if edge_arr.nbytes != getattr(self, "_area_edge_nbytes", -1):
+            return False
+        glBindBuffer(GL_ARRAY_BUFFER, self.area_vbo)
+        glBufferSubData(GL_ARRAY_BUFFER, 0, fill_arr.nbytes, fill_arr)
+        if edge_arr.nbytes > 0:
+            glBindBuffer(GL_ARRAY_BUFFER, self.area_edge_vbo)
+            glBufferSubData(GL_ARRAY_BUFFER, 0, edge_arr.nbytes, edge_arr)
+        glBindBuffer(GL_ARRAY_BUFFER, 0)
+        return True
 
     def draw_areas(self, view_matrix, proj_matrix, alpha_mult=1.0, light=None,
                    transparent=True, depth_only=False):

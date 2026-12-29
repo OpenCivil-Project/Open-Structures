@@ -139,7 +139,7 @@ def _load(value, raw, catalog, patterns, nodes):
     value = copy.deepcopy(value)
     kind = value["type"]
     optional = {
-        "nodal": (), "ground_displacement": (),
+        "nodal": ("coord",), "ground_displacement": ("coord",),
         "member_dist": ("projected", "coord", "distances", "magnitudes", "is_relative", "load_direction", "load_type"),
         "member_point": ("is_rel", "coord", "dir", "l_type"),
         "area_uniform": ("coord", "direction"), "area_gravity": ("coord",),
@@ -162,6 +162,10 @@ def _load(value, raw, catalog, patterns, nodes):
                 raise ValueError(f"Stage load {field} must be a list")
             for item in value[field]:
                 _number(item, f"Stage load {field}")
+    if kind in ("nodal", "ground_displacement") and "coord" in value:
+        if not isinstance(value["coord"], str) or value["coord"].lower() not in ("global", "local"):
+            raise ValueError("Stage load coordinates require GLOBAL or LOCAL")
+        value["coord"] = value["coord"].upper()
     if kind in ("member_point", "member_dist", "area_uniform", "area_gravity"):
         value.setdefault("coord", "Global")
         if not isinstance(value["coord"], str) or value["coord"].lower() not in ("global", "local"):
@@ -176,7 +180,8 @@ def _load(value, raw, catalog, patterns, nodes):
         if type(value["is_rel"]) is not bool:
             raise ValueError("Point load relative position flag must be boolean")
         aliases = {"X": "x", "Y": "y", "Z": "z", "GLOBAL X": "x", "GLOBAL Y": "y", "GLOBAL Z": "z",
-                   "LOCAL 1": "1", "LOCAL 2": "2", "LOCAL 3": "3", "GRAVITY": "Gravity"}
+                   "LOCAL 1": "1", "LOCAL 2": "2", "LOCAL 3": "3",
+                   "1 (AXIAL)": "1", "2 (MAJOR)": "2", "3 (MINOR)": "3", "GRAVITY": "Gravity"}
         value["dir"] = aliases.get(str(value["dir"]).upper(), value["dir"])
         if value["dir"] not in ("x", "y", "z", "1", "2", "3", "Gravity"):
             raise ValueError("Unknown point load direction")
@@ -194,6 +199,8 @@ def _load(value, raw, catalog, patterns, nodes):
             if min(distances) < 0 or value.get("is_relative", True) and max(distances) > 1:
                 raise ValueError("Distributed load positions are outside the member")
             direction = str(value.get("load_direction", "Gravity")).upper()
+            dir_aliases = {"1 (AXIAL)": "1", "2 (MAJOR)": "2", "3 (MINOR)": "3"}
+            direction = dir_aliases.get(direction, direction)
             if direction not in ("GRAVITY", "X", "Y", "Z", "1", "2", "3",
                                  "GLOBAL X", "GLOBAL Y", "GLOBAL Z", "LOCAL 1", "LOCAL 2", "LOCAL 3"):
                 raise ValueError("Unknown distributed load direction")
@@ -201,11 +208,21 @@ def _load(value, raw, catalog, patterns, nodes):
             # branch in OpenSees, which reads wx/wy/wz. Keep those components
             # consistent with the explicit profile used by the native driver.
             if value.get("is_relative", True) and distances[0] == 0. and distances[-1] == 1. and len(set(magnitudes)) == 1 and magnitudes[0]:
-                axis = ("z" if direction == "GRAVITY" else
-                        "x" if direction.endswith(("X", "1")) else
-                        "y" if direction.endswith(("Y", "2")) else "z")
-                for component in "xyz":
-                    value["w" + component] = magnitudes[0] if component == axis else 0.
+                if value.get("coord", "Global") == "Local" and direction != "GRAVITY":
+                    if direction.endswith(("X", "1")):
+                        axis, sign = "x", 1.0
+                    elif direction.endswith(("Y", "2")):
+                        axis, sign = "z", 1.0
+                    else:
+                        axis, sign = "y", -1.0
+                    for component in "xyz":
+                        value["w" + component] = (sign * magnitudes[0]) if component == axis else 0.
+                else:
+                    axis = ("z" if direction == "GRAVITY" else
+                            "x" if direction.endswith(("X", "1")) else
+                            "y" if direction.endswith(("Y", "2")) else "z")
+                    for component in "xyz":
+                        value["w" + component] = magnitudes[0] if component == axis else 0.
         for field in ("projected", "is_relative"):
             if field in value and type(value[field]) is not bool:
                 raise ValueError(f"{field} must be boolean")

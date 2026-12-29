@@ -49,6 +49,13 @@ class TributaryWorker(QRunnable):
 
         valid_pts = pts[inside]
 
+        # Exact polygon area via Shoelace formula for 100% vertical load conservation.
+        x_poly = nodes_xy[:, 0]
+        y_poly = nodes_xy[:, 1]
+        exact_polygon_area = 0.5 * abs(
+            float(np.dot(x_poly, np.roll(y_poly, -1)) - np.dot(y_poly, np.roll(x_poly, -1)))
+        )
+
         potential_beams = snap['beams']
         perimeter_beams = []
         edges = [(nodes_xy[i], nodes_xy[(i + 1) % n_nodes]) for i in range(n_nodes)]
@@ -86,25 +93,123 @@ class TributaryWorker(QRunnable):
         beam_hists = {}
         beam_lengths = {}
         beams = snap['beams']
-        A = np.array([b['i'] for b in beams])
-        B = np.array([b['j'] for b in beams])
+        load_dist = snap.get('load_distribution', 'Two-Way')
+        is_one_way = str(load_dist).strip().lower().startswith('one')
+        raw_d1 = snap.get('local_1_xy', (1.0, 0.0))
+        d1 = np.asarray(raw_d1, dtype=float)
+        d1_norm = float(np.linalg.norm(d1))
+        d1 = (d1 / d1_norm) if d1_norm > 1e-9 else np.array([1.0, 0.0], dtype=float)
+
+        A = np.array([b['i'] for b in beams], dtype=float) if beams else np.zeros((0, 2), dtype=float)
+        B = np.array([b['j'] for b in beams], dtype=float) if beams else np.zeros((0, 2), dtype=float)
         AB = B - A
-        AB_sq = np.sum(AB**2, axis=1)
-        AB_sq[AB_sq == 0] = 1e-9
+        AB_len = np.linalg.norm(AB, axis=1) if len(beams) else np.zeros((0,), dtype=float)
+        AB_sq = np.sum(AB**2, axis=1) if len(beams) else np.zeros((0,), dtype=float)
+        if len(AB_sq):
+            AB_sq[AB_sq == 0] = 1e-9
+
+        def _assign_one_way(sample_pts):
+            """Project each sample point along +/- d1 onto non-parallel perimeter beams.
+
+            Returns (assigned_beam_idx, assigned_t, valid_mask) where invalid points
+            have assigned_beam_idx == -1 and valid_mask == False.
+            """
+            M = len(sample_pts)
+            assigned_b = np.full(M, -1, dtype=np.int64)
+            assigned_t = np.zeros(M, dtype=np.float64)
+            if M == 0 or len(beams) == 0:
+                return assigned_b, assigned_t, np.zeros(M, dtype=bool)
+
+            # cross(d1, AB_b) for each beam b; parallel beams have |cross| <= 1e-7 * L_b
+            cross_d_E = d1[0] * AB[:, 1] - d1[1] * AB[:, 0]
+            active_beams = np.flatnonzero(np.abs(cross_d_E) > 1e-7 * np.maximum(AB_len, 1e-9))
+            if len(active_beams) == 0:
+                return assigned_b, assigned_t, np.zeros(M, dtype=bool)
+
+            best_pos_dist = np.full(M, np.inf, dtype=np.float64)
+            best_pos_b = np.full(M, -1, dtype=np.int64)
+            best_pos_t = np.zeros(M, dtype=np.float64)
+
+            best_neg_dist = np.full(M, np.inf, dtype=np.float64)
+            best_neg_b = np.full(M, -1, dtype=np.int64)
+            best_neg_t = np.zeros(M, dtype=np.float64)
+
+            px_s = sample_pts[:, 0]
+            py_s = sample_pts[:, 1]
+
+            for b_idx in active_beams:
+                ax, ay = A[b_idx, 0], A[b_idx, 1]
+                ex, ey = AB[b_idx, 0], AB[b_idx, 1]
+                denom = cross_d_E[b_idx]
+                # Solve P + s*d1 = A + t*E:
+                #   s = cross(A - P, E) / cross(d1, E)
+                #   t = cross(d1, P - A) / cross(d1, E)
+                wx = ax - px_s
+                wy = ay - py_s
+                s_val = (wx * ey - wy * ex) / denom
+                t_val = (d1[0] * (-wy) - d1[1] * (-wx)) / denom
+                on_seg = (t_val >= -1e-6) & (t_val <= 1.0 + 1e-6)
+                if not np.any(on_seg):
+                    continue
+                t_clip = np.clip(t_val, 0.0, 1.0)
+
+                fwd = on_seg & (s_val >= -1e-9)
+                if np.any(fwd):
+                    d_fwd = np.maximum(s_val, 0.0)
+                    better = fwd & (d_fwd < best_pos_dist)
+                    best_pos_dist[better] = d_fwd[better]
+                    best_pos_b[better] = b_idx
+                    best_pos_t[better] = t_clip[better]
+
+                bwd = on_seg & (s_val <= 1e-9)
+                if np.any(bwd):
+                    d_bwd = np.maximum(-s_val, 0.0)
+                    better = bwd & (d_bwd < best_neg_dist)
+                    best_neg_dist[better] = d_bwd[better]
+                    best_neg_b[better] = b_idx
+                    best_neg_t[better] = t_clip[better]
+
+            has_pos = best_pos_b >= 0
+            has_neg = best_neg_b >= 0
+            both = has_pos & has_neg
+            only_pos = has_pos & ~has_neg
+            only_neg = has_neg & ~has_pos
+
+            choose_neg = both & (best_neg_dist < best_pos_dist)
+            choose_pos = both & ~choose_neg
+
+            assigned_b[choose_neg] = best_neg_b[choose_neg]
+            assigned_t[choose_neg] = best_neg_t[choose_neg]
+            assigned_b[choose_pos] = best_pos_b[choose_pos]
+            assigned_t[choose_pos] = best_pos_t[choose_pos]
+
+            assigned_b[only_pos] = best_pos_b[only_pos]
+            assigned_t[only_pos] = best_pos_t[only_pos]
+            assigned_b[only_neg] = best_neg_b[only_neg]
+            assigned_t[only_neg] = best_neg_t[only_neg]
+
+            return assigned_b, assigned_t, (assigned_b >= 0)
 
         if len(valid_pts) > 0 and len(beams) > 0:
-                                            
-            P = valid_pts[:, np.newaxis, :]
-            AP = P - A[np.newaxis, :, :]
+            if is_one_way:
+                closest_beam_indices, closest_t, assigned_mask = _assign_one_way(valid_pts)
+                n_assigned = int(np.count_nonzero(assigned_mask))
+                if n_assigned > 0 and exact_polygon_area > 0.0:
+                    unit_point_force = exact_polygon_area / n_assigned
+            else:
+                P = valid_pts[:, np.newaxis, :]
+                AP = P - A[np.newaxis, :, :]
 
-            t = np.sum(AP * AB[np.newaxis, :, :], axis=2) / AB_sq[np.newaxis, :]
-            t = np.clip(t, 0.0, 1.0)
+                t = np.sum(AP * AB[np.newaxis, :, :], axis=2) / AB_sq[np.newaxis, :]
+                t = np.clip(t, 0.0, 1.0)
 
-            Proj = A[np.newaxis, :, :] + t[:, :, np.newaxis] * AB[np.newaxis, :, :]
-            Dists = np.linalg.norm(P - Proj, axis=2)
+                Proj = A[np.newaxis, :, :] + t[:, :, np.newaxis] * AB[np.newaxis, :, :]
+                Dists = np.linalg.norm(P - Proj, axis=2)
 
-            closest_beam_indices = np.argmin(Dists, axis=1)
-            closest_t = t[np.arange(len(valid_pts)), closest_beam_indices]
+                closest_beam_indices = np.argmin(Dists, axis=1)
+                closest_t = t[np.arange(len(valid_pts)), closest_beam_indices]
+                if exact_polygon_area > 0.0:
+                    unit_point_force = exact_polygon_area / len(valid_pts)
 
             from scipy.ndimage import gaussian_filter1d
 
@@ -153,13 +258,19 @@ class TributaryWorker(QRunnable):
 
         if len(beams) > 0:
             Hp = np.column_stack([hpx, hpy])
-            HAP = Hp[:, np.newaxis, :] - A[np.newaxis, :, :]
-            Ht = np.sum(HAP * AB[np.newaxis, :, :], axis=2) / AB_sq[np.newaxis, :]
-            Ht = np.clip(Ht, 0.0, 1.0)
-            HProj = A[np.newaxis, :, :] + Ht[:, :, np.newaxis] * AB[np.newaxis, :, :]
-            HDists = np.linalg.norm(Hp[:, np.newaxis, :] - HProj, axis=2)
-            h_beam_idx = np.argmin(HDists, axis=1)
-            h_colors_flat = palette[h_beam_idx % len(palette)].astype(np.float32)
+            if is_one_way:
+                h_beam_idx, _, h_ok = _assign_one_way(Hp)
+                h_colors_flat = np.tile(np.array([0.5, 0.5, 0.5, 0.35], dtype=np.float32), (len(Hp), 1))
+                if np.any(h_ok):
+                    h_colors_flat[h_ok] = palette[h_beam_idx[h_ok] % len(palette)].astype(np.float32)
+            else:
+                HAP = Hp[:, np.newaxis, :] - A[np.newaxis, :, :]
+                Ht = np.sum(HAP * AB[np.newaxis, :, :], axis=2) / AB_sq[np.newaxis, :]
+                Ht = np.clip(Ht, 0.0, 1.0)
+                HProj = A[np.newaxis, :, :] + Ht[:, :, np.newaxis] * AB[np.newaxis, :, :]
+                HDists = np.linalg.norm(Hp[:, np.newaxis, :] - HProj, axis=2)
+                h_beam_idx = np.argmin(HDists, axis=1)
+                h_colors_flat = palette[h_beam_idx % len(palette)].astype(np.float32)
             h_verts_flat = np.column_stack([hpx, hpy, np.full(len(hpx), snap['z_val'])]).astype(np.float32)
 
             h_inside_grid = h_inside.reshape(heat_res, heat_res)

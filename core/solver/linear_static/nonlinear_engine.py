@@ -605,7 +605,7 @@ def _snapshot_hinge_states(dm, elements_by_id, element_matrices, U_full_vec):
 
 def _commit_hinge_fiber_failures(dm, elements_by_id, element_matrices, U_full_vec, scope='tension', commit=True):
     """
-    SAP-compatible fiber snap, applied ONLY when a load step is accepted.
+    Fiber snap, applied ONLY when a load step is accepted.
 
     Rule (no fitted constants): a fiber whose converged state at the end of an
     accepted step lies on a NEGATIVE-tangent (softening) branch of its
@@ -865,9 +865,9 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
             print("      [Formulation] Updated Lagrangian selected - ul_element.py. Passes 15/15 "
                   "reference-free checks, p=4.01 on the roll-up, and is ~3x more accurate per "
                   "element than the corotational path against the mesh-converged answer. It does "
-                  "NOT reproduce SAP2000's coarse-mesh rows, because SAP is a chord-only element "
-                  "and those rows carry SAP's own discretisation error (21% at n=1, 2.4% at n=4). "
-                  "Use formulation='Corotational' when the acceptance test is SAP compatibility. "
+                  "NOT reproduce coarse-mesh chord-only rows, because a chord-only element "
+                  "carries its own discretisation error (21% at n=1, 2.4% at n=4). "
+                  "Use formulation='Corotational' when chord-only compatibility is required. "
                   "See ul_element.py header section 8.")
 
         results_saved_multiple = (nl_params.get("results_saved", "Final State Only") == "Multiple States")
@@ -1181,25 +1181,33 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                 state.R_r = update_corotational_frame(state.R_r, chord / L_n)
 
         print("[3/5] Applying Boundary Conditions...")
-        is_free_full = np.ones(dm.total_dofs, dtype=bool)
-        for node in dm.nodes:
-            start_idx = node['idx'] * 6
-            restraints = node['restraints']                           
-            for i in range(6):
-                if restraints[i] or not dm.active_dofs[i]:           
-                    is_free_full[start_idx + i] = False
+        if getattr(dm, 'has_rotated_nodes', False):
+            is_free_full = dm.node_free_mask_joint()
+        else:
+            is_free_full = np.ones(dm.total_dofs, dtype=bool)
+            for node in dm.nodes:
+                start_idx = node['idx'] * 6
+                restraints = node['restraints']
+                for i in range(6):
+                    if restraints[i] or not dm.active_dofs[i]:
+                        is_free_full[start_idx + i] = False
 
         print("      Checking for Imposed Joint (Ground) Displacements...")
         U_imp_full, has_imposed = build_imposed_displacements(dm, is_free_full)
         _stage_imp_base = np.zeros(dm.total_dofs)
         if staged_context is not None:
+            _stage_init_j = (
+                np.asarray(dm.Q_joint.T @ _stage_initial).ravel()
+                if getattr(dm, 'has_rotated_nodes', False)
+                else _stage_initial
+            )
             _empty = np.asarray(abs(K_E_full.tocsr()).sum(axis=1)).ravel() == 0.
             if np.any(_empty & is_free_full & (abs(P_total_full + _stage_baseline) > 1e-10)):
                 raise SolverException('E301', 'Staged load acts on a disconnected/released DOF')
             is_free_full[_empty] = False
-            _stage_prescribed[_empty] = _stage_initial[_empty]
-            _stage_imp_base = _stage_initial.copy()
-            U_imp_full = _stage_prescribed - _stage_initial
+            _stage_prescribed[_empty] = _stage_init_j[_empty]
+            _stage_imp_base = _stage_init_j.copy()
+            U_imp_full = _stage_prescribed - _stage_init_j
             U_imp_full[is_free_full] = 0.
             has_imposed = bool(np.any(abs(U_imp_full) > 1e-14))
 
@@ -1423,20 +1431,13 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                     except Exception:
                         pass
 
-                spring_force = np.zeros(6)
-                if node.get('spring_matrix') is not None:
-                    spring_disp = disp
-                    if staged_context is not None:
-                        spring_reference = _stage_refs.get('springs:' + n_id, {}).get(n_id, [0.] * 6)
-                        spring_disp = disp - np.asarray(spring_reference)
-                    spring_force = -(node['spring_matrix'] @ spring_disp)
+                spring_disp = disp
+                if node.get('spring_matrix') is not None and staged_context is not None:
+                    spring_reference = _stage_refs.get('springs:' + n_id, {}).get(n_id, [0.] * 6)
+                    spring_disp = disp - np.asarray(spring_reference)
 
-                output_reac = np.zeros(6)
-                for i in range(6):
-                    if node['restraints'][i]:
-                        output_reac[i] = reac[i]
-                    else:
-                        output_reac[i] = spring_force[i]
+                from solver_kernel import format_nodal_reaction_global
+                output_reac = format_nodal_reaction_global(node, disp, reac, spring_disp=spring_disp)
 
                 disp_out[n_id] = disp.tolist()
                 reac_out[n_id] = output_reac.tolist()
@@ -2313,6 +2314,9 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
         results_dict["restrained_nodes"] = [
             str(n['id']) for n in dm.nodes if any(n['restraints']) or n.get('spring_matrix') is not None
         ]
+        if getattr(dm, 'shells', None):
+            from core.shell_postprocess import recover_shell_forces_from_u_full
+            results_dict["shell_forces"] = recover_shell_forces_from_u_full(dm.shells, U_full)
 
         if case_states_out is not None:
             case_states_out[target_case_name] = capture_case_end_state(
@@ -2380,9 +2384,12 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                      f"downsampling to at most {max_saved_states} (min requested: {min_saved_states})."))
             step_states = _downsample_states(step_states, max_saved_states)
             saved_states_out = []
+            _has_shells = bool(getattr(dm, 'shells', None))
+            if _has_shells:
+                from core.shell_postprocess import recover_shell_forces_from_u_full
             for st in step_states:
                 st_disp, st_reac, st_base = _format_node_results(st["U_full"], st["Reactions_full"])
-                saved_states_out.append({
+                st_out = {
                     "step": st["step"],
                     "step_frac": st["step_frac"],
                     "displacements": st_disp,
@@ -2390,7 +2397,10 @@ def run_nonlinear_analysis(input_json_path, output_json_path, target_case_name, 
                     "base_reaction": st_base,
                     "hinge_states": st.get("hinge_states"),
                     "event": st.get("event", False),
-                })
+                }
+                if _has_shells:
+                    st_out["shell_forces"] = recover_shell_forces_from_u_full(dm.shells, st["U_full"])
+                saved_states_out.append(st_out)
 
         from result_writer import ResultWriter
         writer = ResultWriter(output_json_path)

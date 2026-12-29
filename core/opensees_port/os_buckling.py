@@ -61,8 +61,17 @@ def _prepare(data, case_name):
             raise ValueError
     except (TypeError, ValueError, OverflowError):
         _fail("OpenSees Buckling: eigen_tol must be finite and between zero and one.")
+    area_secs = {s.get("name"): s for s in data.get("area_sections", []) if isinstance(s, dict)}
     for name in ("cables", "tendons", "slabs", "area_elements", "links"):
-        if data.get(name):
+        entries = data.get(name)
+        if name == "area_elements" and entries:
+            entries = [
+                ae for ae in entries
+                if not isinstance(ae, dict)
+                or (area_secs.get(ae.get("sec_name")) or {}).get("modeling_type")
+                not in ("Tributary Area", "Code Based (TS 500)")
+            ]
+        if entries:
             _fail(f"OpenSees Buckling supports elastic frames; {name} are not converted.", "E305")
     if not data.get("elements"):
         _fail("OpenSees Buckling requires frame elements.", "E301")
@@ -217,10 +226,18 @@ class _BucklingConverter(OpenCivilToOpenSees):
             self.connection_operators.append((base, tag, stiffness))
         return tag
 
+    def _build_nodes(self):
+        super()._build_nodes()
+        for nid, k_sup in getattr(self, "_rotated_support_K", {}).items():
+            self.node_operators.append((nid, k_sup))
+
     def _build_node_spring(self, nid, node):
         super()._build_node_spring(nid, node)
         stiffness = np.asarray(node["spring_matrix"], dtype=float)
         stiffness = (stiffness + stiffness.T) * 0.5
+        T_j = self._node_T_joint.get(nid)
+        if T_j is not None and str(node.get("spring_coord_system", "LOCAL") or "LOCAL").strip().upper() == "LOCAL":
+            stiffness = T_j.T @ stiffness @ T_j
         cutoff = 1e-9 * np.max(np.abs(stiffness))
         effective = np.zeros((6, 6))
         for start in (0, 3):

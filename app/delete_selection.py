@@ -712,6 +712,8 @@ class CmdReviewedDelete(QUndoCommand):
                     node = self.model.nodes[nid]
                     if node.spring_matrix is not None:
                         node.spring_matrix = node.spring_matrix.copy()
+                    if getattr(node, 'spring_damping_matrix', None) is not None:
+                        node.spring_damping_matrix = node.spring_damping_matrix.copy()
             elif isinstance(cmd, CmdAssignJointMass):
                 for nid in cmd.node_ids:
                     node = self.model.nodes.get(nid)

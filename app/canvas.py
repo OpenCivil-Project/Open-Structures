@@ -12,7 +12,7 @@ from post.animation import AnimationManager
 from graphic.view_cube import ViewCube
 from graphic.mouse_crosshair import MouseCrosshair, mode_flag_property
 from OpenGL.GL import *
-from core.properties import RectangularSection, CircularSection, TrapezoidalSection
+from core.properties import RectangularSection, CircularSection, TrapezoidalSection, resolve_link_color
 from core.nonprismatic import (
     get_cardinal_offset_from_bbox,
     interpolate_section_polygon,
@@ -252,6 +252,9 @@ class MCanvas3D(FrameLoadDisplayMixin, AreaLoadDisplayMixin, gl.GLViewWidget):
         self.hovered_area_id = None                                           
 
         self.current_model = None
+        self._freeze_visual_scale_on_zoom = True
+        self._locked_visual_scale = None
+        self._visual_scale_model_id = None
         self.selected_element_ids = [] 
         self.selected_node_ids = [] 
         self.selected_area_ids = []
@@ -277,6 +280,8 @@ class MCanvas3D(FrameLoadDisplayMixin, AreaLoadDisplayMixin, gl.GLViewWidget):
         self.load_type_filter = "both"
         self.visible_load_patterns = []
         self.show_local_axes = False
+        self.show_joint_local_axes = False
+        self.show_area_local_axes = False
         self.show_opensees_sections = False
         self.opensees_section_case = None
         self.opensees_overlay_frame = None
@@ -297,6 +302,11 @@ class MCanvas3D(FrameLoadDisplayMixin, AreaLoadDisplayMixin, gl.GLViewWidget):
         self.contour_absolute = False
         self.contour_min = 0.0
         self.contour_max = 1.0
+        self.shell_contour_active = False
+        self.shell_contour_settings = None
+        self._shell_contour_field = None
+        self._shell_contour_prev_show_edges = None
+        self._ltha_area_cache = None
         self.view_shadow = True
         self.shadow_color = (0.7, 0.7, 0.7, 0.5)
         self.show_grid = True
@@ -980,7 +990,8 @@ void main() {
 
         use = live
         res = getattr(live, 'results', None)
-        if (self.view_deflected and getattr(live, 'has_results', False) and isinstance(res, dict)
+        if ((self.view_deflected or getattr(self, 'shell_contour_active', False))
+                and getattr(live, 'has_results', False) and isinstance(res, dict)
                 and (res.get("info") or {}).get("solver_mesh") and getattr(live, 'file_path', None)):
             try:
                 from app.solver_mesh_remap import load_mesh_context
@@ -1429,7 +1440,14 @@ void main() {
             c['groups'][nn] = dict(
                 E=len(lst), P=P,
                 rgb=np.array([rgb(getattr(s, 'display_color', '#808080')) for s in secs], dtype=np.float32),
-                ins=np.array([float(getattr(ae, 'insertion_offset', 0.0) or 0.0) for ae in lst], dtype=np.float64),
+                ins=np.array(
+                    [
+                        float(getattr(ae, 'insertion_offset', 0.0) or 0.0)
+                        * (-1.0 if getattr(ae, 'reverse_local_3', False) else 1.0)
+                        for ae in lst
+                    ],
+                    dtype=np.float64,
+                ),
                 thk=np.array([float(getattr(s, 'membrane_thickness', getattr(s, 'thickness', 0.2))) for s in secs],
                              dtype=np.float64),
                 trib=np.array([getattr(s, 'modeling_type', None) == "Tributary Area" for s in secs], dtype=bool),
@@ -1606,8 +1624,75 @@ void main() {
             import traceback; traceback.print_exc()
             return None
 
+    def set_shell_contour(self, settings):
+        """Enable post-processed shell force / stress contours."""
+        new_cfg = dict(settings or {})
+        locked = new_cfg.get("_locked_auto_range")
+        locked_key = (
+            (float(locked[0]), float(locked[1]))
+            if isinstance(locked, (list, tuple)) and len(locked) == 2
+            else None
+        )
+        new_sig = (
+            new_cfg.get("load_case"),
+            new_cfg.get("mode"),
+            new_cfg.get("component"),
+            new_cfg.get("face"),
+            bool(new_cfg.get("averaging", True)),
+            int(new_cfg.get("refinement", 2)),
+            bool(new_cfg.get("auto_range", True)),
+            float(new_cfg.get("range_min", 0.0)),
+            float(new_cfg.get("range_max", 1.0)),
+            bool(new_cfg.get("show_edges", True)),
+            bool(new_cfg.get("is_envelope", True)),
+            new_cfg.get("envelope", "default"),
+            locked_key,
+        )
+        was_active = bool(getattr(self, 'shell_contour_active', False))
+        same_sig = was_active and getattr(self, '_shell_contour_sig', None) == new_sig
+        if not was_active:
+            self._shell_contour_prev_show_edges = self.display_config.get("shell_show_edges", True)
+        self.shell_contour_active = True
+        self.shell_contour_settings = new_cfg
+        self._shell_contour_sig = new_sig
+        self.display_config["shell_show_edges"] = bool(new_cfg.get("show_edges", True))
+        if same_sig:
+            if not self._is_ltha_deflected():
+                self.invalidate_area_vbo()
+            self.update()
+            return
+        self.invalidate_area_vbo()
+        if getattr(self, 'ltha_mode', False):
+            self._ltha_vbo_built = False
+            self._ltha_area_cache = None
+            self._needs_ltha_vbo_update = True
+            self._ltha_pending_t = int(getattr(self, 'ltha_current_step', 0))
+        self.update()
+
+    def clear_shell_contour(self):
+        """Disable shell force / stress contours and restore default shell appearance."""
+        was_active = bool(getattr(self, 'shell_contour_active', False))
+        self.shell_contour_active = False
+        self.shell_contour_settings = None
+        self._shell_contour_sig = None
+        self._shell_contour_field = None
+        prev_edges = getattr(self, '_shell_contour_prev_show_edges', None)
+        if prev_edges is not None:
+            self.display_config["shell_show_edges"] = prev_edges
+            self._shell_contour_prev_show_edges = None
+        if was_active:
+            self.invalidate_area_vbo()
+            if getattr(self, 'ltha_mode', False):
+                self._ltha_vbo_built = False
+                self._ltha_area_cache = None
+                self._needs_ltha_vbo_update = True
+                self._ltha_pending_t = int(getattr(self, 'ltha_current_step', 0))
+            self.update()
+
     def _update_area_vbo(self, model):
         if not hasattr(self, 'vbo_manager') or not self.vbo_manager.is_initialized:
+            return
+        if self._is_ltha_deflected() and getattr(self, '_ltha_area_cache', None) is not None:
             return
 
         _plane = self.active_view_plane
@@ -1616,7 +1701,24 @@ void main() {
                           and not getattr(self, 'ltha_mode', False))
         _eff_scale = float(self.deflection_scale)
         _static_f  = (0.0 if _anim_mode else float(self.anim_factor)) if _can_defl else 0.0
-        _contour_on = bool(_can_defl and getattr(self, 'contour_active', False))
+        _sh_contour_on = bool(
+            getattr(self, 'shell_contour_active', False)
+            and getattr(model, 'has_results', False)
+            and isinstance(getattr(model, 'results', None), dict)
+        )
+        _sh_cfg = getattr(self, 'shell_contour_settings', None) or {}
+        from core.units import unit_registry as _ur_area
+        _sh_key = (
+            _sh_cfg.get('mode'), _sh_cfg.get('component'), _sh_cfg.get('face'),
+            bool(_sh_cfg.get('averaging', True)), int(_sh_cfg.get('refinement', 2)),
+            bool(_sh_cfg.get('auto_range', True)),
+            float(_sh_cfg.get('range_min', 0.0)), float(_sh_cfg.get('range_max', 1.0)),
+            _sh_cfg.get('envelope', 'default'),
+            tuple(_sh_cfg['_locked_auto_range']) if isinstance(_sh_cfg.get('_locked_auto_range'), (list, tuple)) else None,
+            _ur_area.current_unit_label,
+            id(getattr(model, 'results', None)),
+        ) if _sh_contour_on else None
+        _contour_on = bool(_can_defl and getattr(self, 'contour_active', False) and not _sh_contour_on)
         _new_key = (
             frozenset(model.area_elements.keys()),
             _can_defl, _anim_mode, _eff_scale, _static_f,
@@ -1624,6 +1726,7 @@ void main() {
             (getattr(self, 'contour_component', None), bool(getattr(self, 'contour_absolute', False)),
              bool(getattr(self, 'contour_range_auto', True)),
              float(getattr(self, 'contour_min', 0.0)), float(getattr(self, 'contour_max', 1.0))) if _contour_on else None,
+            _sh_contour_on, _sh_key,
             id(getattr(model, 'results', None)) if _can_defl else None,
                                                                                   
             getattr(self, 'show_slabs',          True),
@@ -1693,6 +1796,20 @@ void main() {
             _c_min, _c_max = self._get_contour_range(_disp_all)
             _c_f = 1.0 if _anim_mode else _static_f                                      
             _c_alpha = max(face_opacity, 0.85)                                   
+        _sh_field = None
+        _sh_W_sub = None
+        _sh_faces_loc = None
+        _sh_c_min, _sh_c_max = 0.0, 1.0
+        _sh_alpha = max(face_opacity, 0.88)
+        if _sh_contour_on:
+            from core.shell_postprocess import compute_shell_contour_field, build_subquad_template
+            _sh_field = compute_shell_contour_field(model, model.results, _sh_cfg, _ur_area)
+            self._shell_contour_field = _sh_field
+            _sh_c_min = float(_sh_field["c_min"])
+            _sh_c_max = float(_sh_field["c_max"])
+            _sh_W_sub, _sh_faces_loc = build_subquad_template(_sh_field["refinement"])
+        else:
+            self._shell_contour_field = None
         def _node_colors(nodes):
             ts = []
             for n in nodes:
@@ -1715,8 +1832,8 @@ void main() {
             vert_offset, ghost_v_offset = 0, 0
 
             for aeid, ae in model.area_elements.items():
-                if getattr(self, 'view_deflected', False):
-                    if hasattr(ae.section, 'modeling_type') and ae.section.modeling_type == "Tributary Area":
+                if getattr(self, 'view_deflected', False) or _sh_contour_on:
+                    if hasattr(ae.section, 'modeling_type') and ae.section.modeling_type in ("Tributary Area", "Code Based (TS 500)"):
                         continue
                 nodes = ae.nodes
                 n_count = len(nodes)
@@ -1736,9 +1853,10 @@ void main() {
                 elem_flat_normal = np.cross(_nv1, _nv2)
                 _en_len = np.linalg.norm(elem_flat_normal)
                 elem_flat_normal = elem_flat_normal / _en_len if _en_len > 1e-9 else np.array([0.0, 0.0, 1.0], dtype=np.float32)
-                _ins = getattr(ae, 'insertion_offset', 0.0)
+                _ins = float(getattr(ae, 'insertion_offset', 0.0) or 0.0)
                 if _ins:
-                    pts = pts + (elem_flat_normal * _ins).astype(pts.dtype)
+                    _ins_sign = -1.0 if getattr(ae, 'reverse_local_3', False) else 1.0
+                    pts = pts + (elem_flat_normal * (_ins * _ins_sign)).astype(pts.dtype)
 
                 is_selected = hasattr(self, 'selected_area_ids') and aeid in self.selected_area_ids
 
@@ -1759,6 +1877,54 @@ void main() {
 
                 fill_color = [r, g, b, face_opacity]
                 edge_c = global_edge_c
+                if _sh_contour_on and _sh_field is not None and aeid in _sh_field["corners_by_id"] and n_count == 4:
+                    c_vals = _sh_field["corners_by_id"][aeid]
+                    sub_vals = _sh_W_sub @ c_vals
+                    denom = max(_sh_c_max - _sh_c_min, 1e-12)
+                    sub_cols = self._contour_colormap_array((sub_vals - _sh_c_min) / denom, alpha=_sh_alpha)
+                    if not is_extruded:
+                        sub_pts = _sh_W_sub @ pts
+                        n_sub = len(sub_pts)
+                        fill_verts.extend(sub_pts.tolist())
+                        fill_colors.extend(sub_cols.tolist())
+                        fill_normals.extend([elem_flat_normal.tolist()] * n_sub)
+                        fill_faces.extend((_sh_faces_loc + vert_offset).tolist())
+                        vert_offset += n_sub
+                        for i in range(4):
+                            ni = (i + 1) % 4
+                            edge_verts.extend([pts[i].tolist(), pts[ni].tolist()])
+                            edge_colors.extend([edge_c, edge_c])
+                    else:
+                        t_thk = getattr(ae.section, 'membrane_thickness', getattr(ae.section, 'thickness', 0.2))
+                        offset_v = elem_flat_normal * (t_thk / 2.0)
+                        top_pts, bot_pts = pts + offset_v, pts - offset_v
+                        sub_top = _sh_W_sub @ top_pts
+                        sub_bot = _sh_W_sub @ bot_pts
+                        n_sub = len(sub_top)
+                        fill_verts.extend(sub_top.tolist())
+                        fill_colors.extend(sub_cols.tolist())
+                        fill_normals.extend([elem_flat_normal.tolist()] * n_sub)
+                        fill_faces.extend((_sh_faces_loc + vert_offset).tolist())
+                        b_off = vert_offset + n_sub
+                        fill_verts.extend(sub_bot.tolist())
+                        fill_colors.extend(sub_cols.tolist())
+                        fill_normals.extend([(-elem_flat_normal).tolist()] * n_sub)
+                        fill_faces.extend((_sh_faces_loc[:, [0, 2, 1]] + b_off).tolist())
+                        s_off = b_off + n_sub
+                        corner_cols = self._contour_colormap_array((c_vals - _sh_c_min) / denom, alpha=_sh_alpha)
+                        for k_c in range(4):
+                            fill_verts.append(top_pts[k_c].tolist()); fill_colors.append(corner_cols[k_c].tolist()); fill_normals.append(elem_flat_normal.tolist())
+                        for k_c in range(4):
+                            fill_verts.append(bot_pts[k_c].tolist()); fill_colors.append(corner_cols[k_c].tolist()); fill_normals.append((-elem_flat_normal).tolist())
+                        for i in range(4):
+                            ni = (i + 1) % 4
+                            t1, t2 = s_off + i, s_off + ni
+                            b1, b2 = s_off + 4 + i, s_off + 4 + ni
+                            fill_faces.extend([[t1, b1, b2], [t1, b2, t2]])
+                            edge_verts.extend([top_pts[i].tolist(), top_pts[ni].tolist(), bot_pts[i].tolist(), bot_pts[ni].tolist(), top_pts[i].tolist(), bot_pts[i].tolist()])
+                            edge_colors.extend([edge_c] * 6)
+                        vert_offset += 2 * n_sub + 8
+                    continue
                 vcols, ccen = (_node_colors(nodes) if _contour_on else (None, None))
                 use_cen = vcols is not None and n_count >= 4                                              
 
@@ -1885,7 +2051,9 @@ void main() {
             _fast_contour = dict(comp=getattr(self, 'contour_component', 'Resultant'),
                                  abs=bool(getattr(self, 'contour_absolute', False)),
                                  min=_c_min, max=_c_max, f=_c_f, alpha=_c_alpha)
-        _fast = self._area_fast_builder(model, _can_defl, is_extruded, face_opacity, global_edge_c, _fast_contour)
+        _fast = None
+        if not _sh_contour_on:
+            _fast = self._area_fast_builder(model, _can_defl, is_extruded, face_opacity, global_edge_c, _fast_contour)
         if _fast is not None:
             _build_pass = _fast
 
@@ -2027,6 +2195,11 @@ void main() {
         self.invalidate_deflection_cache()
 
         _preserve = {self.force_mesh_item, self.force_line_item}
+        if getattr(self, 'ltha_mode', False):
+            for _ltha_it in (getattr(self, '_ltha_mass_mesh_item', None),
+                             getattr(self, '_ltha_spring_plate_item', None)):
+                if _ltha_it is not None:
+                    _preserve.add(_ltha_it)
         for item in self.items[:]:
             if item not in _preserve:
                 self.removeItem(item)
@@ -2064,34 +2237,29 @@ void main() {
             self._draw_tendons_wireframe(model)
             self._draw_cables_wireframe(model)
 
-        if (self.show_loads and not in_analysis_mode) or self.show_hinges:
-            _p("Generating applied load geometries...")
+        _need_loads = bool(self.show_loads and not in_analysis_mode)
+        _need_hinges = bool(self.show_hinges)
+        _need_reactions = bool(self.reaction_diagram_active and in_analysis_mode and self.reaction_data)
+        if _need_loads or _need_hinges or _need_reactions:
+            _p("Generating applied load / reaction geometries...")
             self._load_view_geometry = None
             self._pending_load_fill_verts = []
             self._pending_load_fill_colors = []
             self._pending_load_fill_faces = []
             self._pending_load_line_pos = []
             self._pending_load_line_colors = []
-            if self.show_loads and not in_analysis_mode:
+            if _need_loads:
                 self._draw_loads(model)
                 self._draw_member_point_loads(model)
                 self._draw_cable_loads(model)
-            if self.show_hinges:
+            if _need_hinges:
                 self._draw_frame_hinges(model)
-            if self.show_loads and not in_analysis_mode:
+            if _need_loads:
                 self._draw_member_loads(model)
                 self._draw_area_loads(model)
+            if _need_reactions:
+                self._draw_reactions(model)
             _p("Pushing load buffers to GPU...")
-            self._upload_loads_to_vbo()
-            self._upload_load_labels_to_gpu() 
-        elif self.reaction_diagram_active and in_analysis_mode and self.reaction_data:
-            self._load_view_geometry = None
-            self._pending_load_fill_verts = []
-            self._pending_load_fill_colors = []
-            self._pending_load_fill_faces = []
-            self._pending_load_line_pos = []
-            self._pending_load_line_colors = []
-            self._draw_reactions(model)
             self._upload_loads_to_vbo()
             _p("Baking SDF text labels...")
             self._upload_load_labels_to_gpu()
@@ -2110,7 +2278,9 @@ void main() {
             self._draw_slabs(model)
             self._update_area_vbo(model)
 
-        if self.show_local_axes:
+        if (getattr(self, 'show_local_axes', False)
+                or getattr(self, 'show_joint_local_axes', False)
+                or getattr(self, 'show_area_local_axes', False)):
             _p("Generating local coordinate triads...")
             self._draw_local_axes(model)
 
@@ -2151,6 +2321,14 @@ void main() {
                 self.opts['center'] = center
                 self.camera.animate_to(target_center=center, target_dist=needed_dist)
 
+        _show_ltha_items = bool(self._is_ltha_deflected() and getattr(self, 'show_supports', True))
+        for _ltha_it in (getattr(self, '_ltha_mass_mesh_item', None),
+                         getattr(self, '_ltha_spring_plate_item', None)):
+            if _ltha_it is not None:
+                if _show_ltha_items and _ltha_it not in self.items:
+                    self.addItem(_ltha_it)
+                _ltha_it.setVisible(_show_ltha_items)
+
         self.refresh_deformed_playback()
 
     def update_selection_overlay(self, sel_elems, sel_nodes, sel_areas=None, sel_links=None, sel_tendons=None, progress=None):
@@ -2187,40 +2365,30 @@ void main() {
         self.load_labels.clear()
         if hasattr(self, 'show_loads'):
             self.load_labels = []
-            if (self.show_loads and not in_analysis_mode) or self.show_hinges:
+            _need_loads = bool(self.show_loads and not in_analysis_mode)
+            _need_hinges = bool(self.show_hinges)
+            _need_reactions = bool(self.reaction_diagram_active and in_analysis_mode and self.reaction_data)
+            if _need_loads or _need_hinges or _need_reactions:
                 self._load_view_geometry = None
                 self._pending_load_fill_verts = []
                 self._pending_load_fill_colors = []
                 self._pending_load_fill_faces = []
                 self._pending_load_line_pos = []
                 self._pending_load_line_colors = []
-                if self.show_loads and not in_analysis_mode:
+                if _need_loads:
                     self._draw_loads(self.current_model)
                     self._draw_member_point_loads(self.current_model)
                     self._draw_cable_loads(self.current_model)
-                if self.show_hinges:
+                if _need_hinges:
                     self._draw_frame_hinges(self.current_model)
-                if self.show_loads and not in_analysis_mode:
+                if _need_loads:
                     self._draw_member_loads(self.current_model)
                     self._draw_area_loads(self.current_model)
-                
+                if _need_reactions:
+                    self._draw_reactions(current_model)
                 self._upload_loads_to_vbo()
                 self._loads_dirty = False
-
                 self._upload_load_labels_to_gpu()
-            elif self.reaction_diagram_active and in_analysis_mode and self.reaction_data:
-                self._load_view_geometry = None
-                self._pending_load_fill_verts = []
-                self._pending_load_fill_colors = []
-                self._pending_load_fill_faces = []
-                self._pending_load_line_pos = []
-                self._pending_load_line_colors = []
-                self._draw_reactions(current_model)
-                _p("Pushing load buffers to GPU...")
-                self._upload_loads_to_vbo()
-                _p("Binding SDF font texture atlas to GPU pipelines...")
-                self._upload_load_labels_to_gpu()
-            
             else:
                 self.vbo_manager.clear_load_geometry()
                 self._upload_load_labels_to_gpu()
@@ -2230,7 +2398,7 @@ void main() {
             new_sel_mass = self._selected_mass_node_set(current_model, self.selected_node_ids)
             prev_sel_mass = getattr(self, '_selected_mass_node_ids', frozenset())
             if (new_sel_mass != prev_sel_mass
-                    and not getattr(self, 'ltha_mode', False)
+                    and not self._is_ltha_deflected()
                     and not getattr(self, 'force_diagram_active', False)
                     and not (in_analysis_mode and getattr(self, 'view_deflected', False))):
                 self._last_support_rebuild_scale = None
@@ -2437,7 +2605,15 @@ void main() {
             if lid not in model.links or self._vo_state('link', lid) != 2: continue
             nodes = model.links[lid]['nodes']
 
-            if len(nodes) == 2:
+            if len(nodes) == 1:
+                n0 = nodes[0]
+                nd1 = model.nodes.get(n0) or model.nodes.get(int(n0)) or model.nodes.get(str(n0))
+                if not nd1 or self._get_visibility_state(nd1.x, nd1.y, nd1.z) != 2:
+                    continue
+                scale = self._visual_scale() if hasattr(self, '_visual_scale') else 1.0
+                ground_z = nd1.z - scale * 6.0 * 2.2
+                sel_pos.extend([[nd1.x, nd1.y, nd1.z], [nd1.x, nd1.y, ground_z]])
+            elif len(nodes) == 2:
                 n0, n1 = nodes[0], nodes[1]
                                                       
                 nd1 = model.nodes.get(n0) or model.nodes.get(int(n0)) or model.nodes.get(str(n0))
@@ -2734,7 +2910,7 @@ void main() {
         """
         in_analysis_mode = hasattr(model, 'has_results') and model.has_results
 
-        if getattr(self, 'ltha_mode', False):
+        if getattr(self, 'ltha_mode', False) and getattr(self, 'view_deflected', True):
             return dict(show_1joint_links=False, show_2joint_links=False, show_support_glyphs=False, show_mass_glyphs=False)
 
         sel_nodes = getattr(self, 'selected_node_ids', ())
@@ -2821,11 +2997,11 @@ void main() {
             self.addItem(item)
             self.node_items.append(item)
 
-        if self.show_supports and not getattr(self, 'ltha_mode', False):
+        if self.show_supports and not self._is_ltha_deflected():
                                                                                          
             visible_nodes = {nid: n for nid, n in self._boundary_nodes_sparse(model).items() if self._node_vis(n) == 2}
             
-            scale = self._screen_scale()
+            scale = self._visual_scale()
             links_dict = {k: v for k, v in getattr(model, 'links', {}).items() if self._vo_state('link', k) == 2}
             link_props = getattr(model, 'link_properties', {})
             
@@ -2994,6 +3170,16 @@ void main() {
         else:
             r, g, b = 1.0, 1.0 - (t - 0.75) / 0.25, 0.0
         return (r, g, b, alpha)
+
+    def _contour_colormap_array(self, t_arr, alpha=1.0):
+        """Vectorized float32 RGBA ramp matching _contour_colormap for 60+ FPS shell contours."""
+        t = np.clip(np.asarray(t_arr, dtype=np.float32), 0.0, 1.0)
+        out = np.empty(t.shape + (4,), dtype=np.float32)
+        out[..., 0] = np.clip((t - 0.5) * 4.0, 0.0, 1.0)
+        out[..., 1] = np.where(t < 0.5, np.clip(t * 4.0, 0.0, 1.0), np.clip((1.0 - t) * 4.0, 0.0, 1.0))
+        out[..., 2] = np.clip((0.5 - t) * 4.0, 0.0, 1.0)
+        out[..., 3] = float(alpha)
+        return out
 
     def _contour_scalar(self, disp_vector):
         """Reduces a 6-DOF displacement vector to the scalar contour is currently coloring by."""
@@ -3692,7 +3878,7 @@ void main() {
         # Undeformed tapered extrusion: extrude ONLY the clear-span segments on
         # [eo_i, L_total - eo_j], omitting the end-offset zones [0, eo_i] and
         # [L_total - eo_j, L_total] so the beam disappears cleanly at the support
-        # faces just like normal prismatic frames (and ETABS 3D extruded view).
+        # faces just like normal prismatic frames (standard 3D extruded view).
         _, v2, v3 = self._get_consistent_axes(el)
         intervals = []
         for item in resolved:
@@ -3807,6 +3993,8 @@ void main() {
     def show_reaction_diagram(self, model, reaction_data, sign_convention='ground_on_structure'):
         if self.force_diagram_active:
             self.clear_force_diagrams()
+        if getattr(self, 'shell_contour_active', False):
+            self.clear_shell_contour()
         self.reaction_data = reaction_data
         self.reaction_diagram_active = True
         self.reaction_sign_convention = sign_convention                 
@@ -4434,7 +4622,7 @@ void main() {
     def refresh_supports_only(self):
         """Rebuild ONLY the support / spring / link glyphs (no grids, frames, loads, slabs...).
         Used after a restraint or spring assignment, where nothing else in the scene changed."""
-        if getattr(self, 'ltha_mode', False) or not getattr(self, 'current_model', None):
+        if self._is_ltha_deflected() or not getattr(self, 'current_model', None):
             return
         self._last_support_rebuild_scale = None                                               
         self._boundary_node_cache = None                                                      
@@ -4467,8 +4655,8 @@ void main() {
         return sparse
 
     def _rebuild_support_items(self, _from_zoom=False):
-        """Rebuild support meshes with current zoom level — keeps symbols screen-size-stable."""
-        if getattr(self, 'ltha_mode', False):
+        """Rebuild support meshes with locked visual scale."""
+        if self._is_ltha_deflected():
                                                                       
             return
 
@@ -4481,7 +4669,7 @@ void main() {
             self.node_items = [item for item in self.node_items if id(item) not in _old]
             return
 
-        scale = self._screen_scale()
+        scale = self._visual_scale()
 
         last_scale = self._last_support_rebuild_scale
         if last_scale is not None and last_scale > 0:
@@ -4539,7 +4727,8 @@ void main() {
         arrow_lines = []
         arrow_colors = []
         
-        L = 2.0; H = 0.5; W = 0.2                           
+        u = self._load_glyph_unit()
+        L = 2.0 * u; H = 0.5 * u; W = 0.2 * u                           
 
         AXIS_X = np.array([1.0, 0.0, 0.0])
         AXIS_Y = np.array([0.0, 1.0, 0.0])
@@ -4562,9 +4751,10 @@ void main() {
             arrow_colors.append(color)
             
             def add_head(base_pt):
-                if abs(direction[2]) > 0.9: perp = PERP_X
-                elif abs(direction[1]) > 0.9: perp = PERP_X
-                else: perp = PERP_Z
+                seed = PERP_X if abs(direction[2]) > 0.9 else PERP_Z
+                perp = np.cross(direction, seed)
+                pn = float(np.linalg.norm(perp))
+                perp = (perp / pn) if pn > 1e-9 else PERP_X
                 w_vec = perp * W
                 base = base_pt - (direction * H)
                 arrow_lines.append(base_pt); arrow_lines.append(base + w_vec)
@@ -4587,6 +4777,16 @@ void main() {
             origin = np.array([node.x, node.y, node.z])
             is_selected = (node.id in sel_set)
 
+            use_local = (
+                str(getattr(load, 'coord_system', 'GLOBAL') or 'GLOBAL').strip().upper() == 'LOCAL'
+                and bool(getattr(node, 'is_rotated', False))
+            )
+            if use_local:
+                R_n = node.get_local_axes()
+                ax1, ax2, ax3 = R_n[0], R_n[1], R_n[2]
+            else:
+                ax1, ax2, ax3 = AXIS_X, AXIS_Y, AXIS_Z
+
             def process_component(val, axis_vec, color, is_moment, l_type=None):
                 if abs(val) > 0:
                     d = axis_vec * (1 if val > 0 else -1)
@@ -4600,22 +4800,22 @@ void main() {
             if hasattr(load, 'ux'):
                                                             
                 c_disp = c_black
-                process_component(load.uz, AXIS_Z, c_disp, False, "Displacement")
-                process_component(load.ux, AXIS_X, c_disp, False, "Displacement")
-                process_component(load.uy, AXIS_Y, c_disp, False, "Displacement")
+                process_component(load.uz, ax3, c_disp, False, "Displacement")
+                process_component(load.ux, ax1, c_disp, False, "Displacement")
+                process_component(load.uy, ax2, c_disp, False, "Displacement")
 
-                process_component(load.rz, AXIS_Z, c_disp, True, "Rotation")
-                process_component(load.rx, AXIS_X, c_disp, True, "Rotation")
-                process_component(load.ry, AXIS_Y, c_disp, True, "Rotation")
+                process_component(load.rz, ax3, c_disp, True, "Rotation")
+                process_component(load.rx, ax1, c_disp, True, "Rotation")
+                process_component(load.ry, ax2, c_disp, True, "Rotation")
             else:
                                                  
-                process_component(getattr(load, 'fz', 0), AXIS_Z, c_black, False, "Force")
-                process_component(getattr(load, 'fx', 0), AXIS_X, c_black, False, "Force")
-                process_component(getattr(load, 'fy', 0), AXIS_Y, c_black, False, "Force")
+                process_component(getattr(load, 'fz', 0), ax3, c_black, False, "Force")
+                process_component(getattr(load, 'fx', 0), ax1, c_black, False, "Force")
+                process_component(getattr(load, 'fy', 0), ax2, c_black, False, "Force")
 
-                process_component(getattr(load, 'mz', 0), AXIS_Z, c_black, True, "Moment")
-                process_component(getattr(load, 'mx', 0), AXIS_X, c_black, True, "Moment")
-                process_component(getattr(load, 'my', 0), AXIS_Y, c_black, True, "Moment")
+                process_component(getattr(load, 'mz', 0), ax3, c_black, True, "Moment")
+                process_component(getattr(load, 'mx', 0), ax1, c_black, True, "Moment")
+                process_component(getattr(load, 'my', 0), ax2, c_black, True, "Moment")
 
         if arrow_lines:
                                                                              
@@ -4630,7 +4830,8 @@ void main() {
         arrow_lines = []
         arrow_colors = []
 
-        L = 2.0; H = 0.5; W = 0.2
+        u = self._load_glyph_unit()
+        L = 2.0 * u; H = 0.5 * u; W = 0.2 * u
         c_black = self._theme_ink_color()
 
         def add_arrow(pt, direction, color, is_moment):
@@ -4711,10 +4912,11 @@ void main() {
             display_val = unit_registry.to_display_force(abs(val))
             unit_str = unit_registry.force_unit_name
             
+        u = self._load_glyph_unit()
         if l_type == "Moment" or l_type == "Rotation":
-            label_pos = origin + (direction * 1.6)
+            label_pos = origin + (direction * (1.6 * u))
         else:
-            label_pos = origin - (direction * 1.6)
+            label_pos = origin - (direction * (1.6 * u))
         
         v_right = direction.copy()
         if v_right[0] < -0.01: v_right = -v_right                                  
@@ -4723,8 +4925,8 @@ void main() {
         if abs(v_right[2]) > 0.99:                            
             v_up = np.array([1.0, 0.0, 0.0])
 
-        label_offset = 0.05                           
-        moment_extra = 0.30                                                       
+        label_offset = 0.05 * u                           
+        moment_extra = 0.30 * u                                                       
         if l_type == "Moment":
             label_pos = label_pos - (v_up * (label_offset + moment_extra))
         else:
@@ -4740,8 +4942,12 @@ void main() {
             'v_right': v_right.tolist(),
             'v_up': v_up.tolist(),
             'align': 'center',
-            'text_height': 0.20
+            'text_height': 0.20 * u,
+            'owner_scaled': True,
         })
+
+    def _is_ltha_deflected(self):
+        return bool(getattr(self, 'ltha_mode', False) and getattr(self, 'view_deflected', False))
 
     def _screen_scale(self):
         """
@@ -4751,6 +4957,80 @@ void main() {
         if self.is_orthographic:
             return self.pixelSize(None)
         return 2.0 * view_half_width(self.opts['distance'], self.opts['fov']) / max(self.height(), 1)
+
+    def _compute_fit_visual_scale(self, model=None):
+        """Compute an initial world-units-per-pixel reference matched to the full model fit."""
+        model = model if model is not None else getattr(self, 'current_model', None)
+        diag = 10.0
+        if model is not None:
+            if getattr(model, 'nodes', None):
+                try:
+                    _, d, _ = self.compute_model_bbox(model)
+                    if d and math.isfinite(d) and d > 0.0:
+                        diag = max(float(d), 0.1)
+                except Exception:
+                    pass
+            elif getattr(model, 'grid', None) is not None:
+                gx = getattr(model.grid, 'x_grids', None) or []
+                gy = getattr(model.grid, 'y_grids', None) or []
+                gz = getattr(model.grid, 'z_grids', None) or []
+                if gx and gy and gz:
+                    spans = [max(gx) - min(gx), max(gy) - min(gy), max(gz) - min(gz)]
+                    diag = max(math.sqrt(sum(s * s for s in spans)), 0.1)
+        fov = self.opts.get('fov', 60)
+        if not fov:
+            fit_dist = self._fit_distance(diag, 0)
+            scale = 2.0 * max(fit_dist, 1e-5) / max(self.width(), 800)
+        else:
+            fit_dist = self._fit_distance(diag, fov)
+            scale = 2.0 * view_half_width(fit_dist, fov) / max(self.height(), 600)
+        if not math.isfinite(scale) or scale <= 0.0:
+            return 0.025
+        return float(scale)
+
+    def _visual_scale(self):
+        """Locked visual scale (world-units-per-pixel) that stays constant during scroll zoom
+        until refreshed via refresh_visual_scale() or when a new model is loaded."""
+        if not getattr(self, '_freeze_visual_scale_on_zoom', False):
+            return self._screen_scale()
+        model = getattr(self, 'current_model', None)
+        if model is not None and getattr(self, '_visual_scale_model_id', None) != id(model):
+            self._visual_scale_model_id = id(model)
+            self._locked_visual_scale = self._compute_fit_visual_scale(model)
+        locked = getattr(self, '_locked_visual_scale', None)
+        if locked is None or locked <= 0.0:
+            locked = self._compute_fit_visual_scale(model) if model is not None else max(self._screen_scale(), 1e-6)
+            self._locked_visual_scale = locked
+        return locked
+
+    def _load_glyph_unit(self):
+        """Scale multiplier for nodal/member point load arrows and load text labels."""
+        if not getattr(self, '_freeze_visual_scale_on_zoom', False):
+            return 1.0
+        return max(self._visual_scale(), 1e-6) / 0.025
+
+    def refresh_visual_scale(self):
+        """Snapshot the current camera zoom as the locked world scale and rebuild
+        supports, springs, masses, load arrows, and load text at that scale."""
+        live = self._screen_scale()
+        if math.isfinite(live) and live > 0.0:
+            self._locked_visual_scale = float(live)
+            if getattr(self, 'current_model', None) is not None:
+                self._visual_scale_model_id = id(self.current_model)
+        self._last_support_rebuild_scale = None
+        if getattr(self, 'ltha_mode', False) and self.ltha_history:
+            self._ltha_vbo_built = False
+            if getattr(self, 'view_deflected', False):
+                self.refresh_deformed_playback()
+            else:
+                self._rebuild_support_items()
+        elif getattr(self, 'current_model', None) is not None:
+            self._force_draw_model(
+                self.current_model,
+                getattr(self, 'selected_element_ids', None),
+                getattr(self, 'selected_node_ids', None),
+            )
+        self.update()
 
     def _rebuild_axis_items(self):
         """Remove any previously added GL axis items. Axes are now drawn as a
@@ -4901,7 +5181,9 @@ void main() {
                     keys.append(('4 Lp span', OVERLAY_COLORS['regions']))
                 if keys:
                     rows.append(keys)
-        if getattr(self, 'show_local_axes', False):
+        if (getattr(self, 'show_local_axes', False)
+                or getattr(self, 'show_joint_local_axes', False)
+                or getattr(self, 'show_area_local_axes', False)):
             if not rows:
                 rows.append([('Local axes', None)])
             rows.append([('Local 1', (1., 0., 0., 1.)),
@@ -4911,7 +5193,11 @@ void main() {
     def _draw_frame_display_overlay(self, painter, mvp, w, h):
         """Draw direction labels, station keys and the full integration messages."""
         from PyQt6.QtGui import QFont, QFontMetrics
-        show_axes = bool(getattr(self, 'show_local_axes', False))
+        show_axes = bool(
+            getattr(self, 'show_local_axes', False)
+            or getattr(self, 'show_joint_local_axes', False)
+            or getattr(self, 'show_area_local_axes', False)
+        )
         show_sections = bool(getattr(self, 'show_opensees_sections', False))
         if not show_axes and not show_sections:
             warning_legend = getattr(self, '_section_warning_legend', None)
@@ -5512,6 +5798,7 @@ void main() {
         self._selection_ltha_live = False
         self.ltha_hinge_state_idx = None
         self._ltha_hinge_cache = None
+        self._ltha_area_cache = None
         self.ltha_current_step = 0
         self._needs_ltha_vbo_update = False
         self._needs_hinge_refresh = False
@@ -5528,6 +5815,17 @@ void main() {
             if self._ltha_spring_plate_item in self._support_items:
                 self._support_items.remove(self._ltha_spring_plate_item)
             self._ltha_spring_plate_item = None
+
+        if getattr(self, '_ltha_mass_mesh_item', None) is not None:
+            try:
+                self.removeItem(self._ltha_mass_mesh_item)
+            except Exception:
+                pass
+            self._ltha_mass_mesh_item = None
+        self._ltha_mass_rest_verts = None
+        self._ltha_mass_faces = None
+        self._ltha_mass_colors = None
+        self._ltha_mass_node_indices = None
 
         if hasattr(self, 'vbo_manager') and self.vbo_manager.is_initialized:
             self.vbo_manager.upload_spring_geometry(np.array([]), np.array([]))
@@ -5567,6 +5865,15 @@ void main() {
         if not getattr(self, '_ltha_vbo_built', False):
             if not self._build_ltha_vbo():
                 return
+        show_ltha = bool(getattr(self, 'show_supports', True))
+        items_list = getattr(self, 'items', None)
+        for _ltha_it in (getattr(self, '_ltha_mass_mesh_item', None),
+                         getattr(self, '_ltha_spring_plate_item', None)):
+            if _ltha_it is not None:
+                if items_list is not None and _ltha_it not in items_list:
+                    self.addItem(_ltha_it)
+                if hasattr(_ltha_it, 'setVisible'):
+                    _ltha_it.setVisible(show_ltha)
         self._ltha_pending_t = max(0, min(int(getattr(self, 'ltha_current_step', 0)),
                                           self.ltha_n_steps - 1))
         self._needs_ltha_vbo_update = True
@@ -5590,9 +5897,91 @@ void main() {
                                if self._vo_state('frame', el.id) == 2
                                and min(self._end_states('frame', el)) > 0]
 
-        if len(self._ltha_elements) == 0:
+        scale = self._visual_scale() if hasattr(self, '_visual_scale') else self._screen_scale()
+        s = scale * 6.0
+        links_dict = getattr(self.current_model, 'links', {}) or {}
+        link_props = getattr(self.current_model, 'link_properties', {}) or {}
+
+        nodal_springs = []
+        axis_defs = [
+            (0, (1.0, 0.0, 0.0), [0.90, 0.45, 0.45, 1.0]),
+            (1, (0.0, 1.0, 0.0), [0.45, 0.75, 0.50, 1.0]),
+            (2, (0.0, 0.0, -1.0), [0.45, 0.60, 0.90, 1.0]),
+            (3, (-1.0, 0.0, 0.0), [0.95, 0.75, 0.40, 1.0]),
+            (4, (0.0, -1.0, 0.0), [0.95, 0.75, 0.40, 1.0]),
+            (5, (0.0, 0.0, 1.0), [0.95, 0.75, 0.40, 1.0]),
+        ]
+        for nid, node in self.current_model.nodes.items():
+            if self._vo_state('node', nid) != 2:
+                continue
+            k = getattr(node, 'spring_matrix', None)
+            if k is None:
+                continue
+            off_diag = k - np.diag(np.diag(k))
+            if np.any(np.abs(off_diag) > 1e-6):
+                continue
+            idx = self.ltha_node_map.get(str(nid), dummy_idx)
+            base_pt = (node.x, node.y, node.z)
+            for dof, axis_vec, color in axis_defs:
+                if abs(k[dof, dof]) > 1e-6:
+                    nodal_springs.append({
+                        'idx': idx, 'base_pt': base_pt, 'axis_vec': axis_vec,
+                        'length': 22 * scale, 'radius': 3 * scale, 'color': color,
+                    })
+
+        link1_springs, link2_springs = [], []
+        link_mass_nodes = set()
+        for lid, link in links_dict.items():
+            if self._vo_state('link', lid) != 2:
+                continue
+            prop = link_props.get(link['prop_name'])
+            if not prop:
+                continue
+            link_col = resolve_link_color(link, prop)
+            nodes = link['nodes']
+            if float(prop.get('mass', 0.0) or 0.0) > 0.0:
+                link_mass_nodes.update(str(nid) for nid in nodes)
+            if len(nodes) == 1:
+                nid = nodes[0]
+                n = self.current_model.nodes.get(nid) or self.current_model.nodes.get(str(nid))
+                if not n:
+                    continue
+                idx = self.ltha_node_map.get(str(nid), dummy_idx)
+                ground_z = n.z - s * 2.2
+                link1_springs.append({
+                    'idx': idx, 'base_pt': (n.x, n.y, n.z),
+                    'ground_pt': (n.x, n.y, ground_z),
+                    'radius': s * 0.5, 'color': link_col,
+                })
+            elif len(nodes) == 2:
+                nid_i, nid_j = nodes
+                n_i = self.current_model.nodes.get(nid_i) or self.current_model.nodes.get(str(nid_i))
+                n_j = self.current_model.nodes.get(nid_j) or self.current_model.nodes.get(str(nid_j))
+                if not (n_i and n_j):
+                    continue
+                idx_i = self.ltha_node_map.get(str(nid_i), dummy_idx)
+                idx_j = self.ltha_node_map.get(str(nid_j), dummy_idx)
+                link2_springs.append({
+                    'idx_i': idx_i, 'idx_j': idx_j,
+                    'base_i': (n_i.x, n_i.y, n_i.z), 'base_j': (n_j.x, n_j.y, n_j.z),
+                    'radius': s * 0.6, 'color': link_col,
+                })
+
+        mass_nodes = []
+        for nid, node in self.current_model.nodes.items():
+            if self._vo_state('node', nid) != 2:
+                continue
+            m = getattr(node, 'mass', None)
+            has_mass = (m is not None and any(float(v) > 0.0 for v in m)) or (str(nid) in link_mass_nodes)
+            if has_mass:
+                mass_nodes.append((self.ltha_node_map.get(str(nid), dummy_idx), (node.x, node.y, node.z)))
+
+        _build_area_meta = getattr(self, '_build_ltha_area_metadata', None)
+        has_ltha_areas = bool(_build_area_meta(dummy_idx)) if _build_area_meta is not None else False
+
+        if not (self._ltha_elements or nodal_springs or link1_springs or link2_springs or mass_nodes or has_ltha_areas):
             return False
-        ("Allocating GPU Vertex Buffer Objects (VBOs) for Time History tensor...")
+
         self.ltha_engine = VectorizedLTHAEngine(len(self._ltha_elements))
 
         for i, el in enumerate(self._ltha_elements):
@@ -5600,7 +5989,6 @@ void main() {
             p2 = np.array([el.node_j.x, el.node_j.y, el.node_j.z], dtype=np.float32)
             self.ltha_engine.P1[i], self.ltha_engine.P2[i] = p1, p2
             self.ltha_engine.L[i, 0] = max(np.linalg.norm(p2 - p1), 1e-6)
-                                                                                     
             self.ltha_engine.off_i[i, 0] = 0.0
             self.ltha_engine.off_j[i, 0] = 0.0
             self.ltha_engine.R[i] = np.vstack(self._get_consistent_axes(el))
@@ -5625,75 +6013,15 @@ void main() {
             c_max = c_min + 1e-12
         self.ltha_engine.set_contour(getattr(self, "contour_active", False), self.contour_component, c_min, c_max, self.display_config.get("extrude_opacity", 0.35), getattr(self, "contour_absolute", False))
 
-        self._build_ltha_extruded_metadata()
+        if len(self._ltha_elements) > 0:
+            self._build_ltha_extruded_metadata()
+        else:
+            self.makeCurrent()
+            if not self.vbo_manager.is_initialized:
+                self.vbo_manager.init_gl()
+            self.vbo_manager.allocate_ltha_buffers(0, 0)
 
-        scale = self._screen_scale()
-        s = scale * 6.0
-        links_dict = getattr(self.current_model, 'links', {}) or {}
-        link_props = getattr(self.current_model, 'link_properties', {}) or {}
-
-        nodal_springs = []
-        axis_defs = [
-            (0, (1.0, 0.0, 0.0), [0.90, 0.45, 0.45, 1.0]),
-            (1, (0.0, 1.0, 0.0), [0.45, 0.75, 0.50, 1.0]),
-            (2, (0.0, 0.0, -1.0), [0.45, 0.60, 0.90, 1.0]),
-            (3, (-1.0, 0.0, 0.0), [0.95, 0.75, 0.40, 1.0]),
-            (4, (0.0, -1.0, 0.0), [0.95, 0.75, 0.40, 1.0]),
-            (5, (0.0, 0.0, 1.0), [0.95, 0.75, 0.40, 1.0]),
-        ]
-        for nid, node in self.current_model.nodes.items():
-            if self._vo_state('node', nid) != 2:
-                continue
-            k = getattr(node, 'spring_matrix', None)
-            if k is None:
-                continue
-            off_diag = k - np.diag(np.diag(k))
-            if np.any(np.abs(off_diag) > 1e-6):
-                continue                                                                               
-            idx = self.ltha_node_map.get(str(nid), dummy_idx)
-            base_pt = (node.x, node.y, node.z)
-            for dof, axis_vec, color in axis_defs:
-                if abs(k[dof, dof]) > 1e-6:
-                    nodal_springs.append({
-                        'idx': idx, 'base_pt': base_pt, 'axis_vec': axis_vec,
-                        'length': 22 * scale, 'radius': 3 * scale, 'color': color,
-                    })
         self.ltha_engine.set_nodal_spring_mapping(nodal_springs)
-
-        link1_springs, link2_springs = [], []
-        c_link = [0.0, 0.0, 0.0, 1.0]
-        for lid, link in links_dict.items():
-            if self._vo_state('link', lid) != 2:
-                continue
-            prop = link_props.get(link['prop_name'])
-            if not prop:
-                continue
-            nodes = link['nodes']
-            if len(nodes) == 1:
-                nid = nodes[0]
-                n = self.current_model.nodes.get(nid) or self.current_model.nodes.get(str(nid))
-                if not n:
-                    continue
-                idx = self.ltha_node_map.get(str(nid), dummy_idx)
-                ground_z = n.z - s * 2.2
-                link1_springs.append({
-                    'idx': idx, 'base_pt': (n.x, n.y, n.z),
-                    'ground_pt': (n.x, n.y, ground_z),
-                    'radius': s * 0.5, 'color': c_link,
-                })
-            elif len(nodes) == 2:
-                nid_i, nid_j = nodes
-                n_i = self.current_model.nodes.get(nid_i) or self.current_model.nodes.get(str(nid_i))
-                n_j = self.current_model.nodes.get(nid_j) or self.current_model.nodes.get(str(nid_j))
-                if not (n_i and n_j):
-                    continue
-                idx_i = self.ltha_node_map.get(str(nid_i), dummy_idx)
-                idx_j = self.ltha_node_map.get(str(nid_j), dummy_idx)
-                link2_springs.append({
-                    'idx_i': idx_i, 'idx_j': idx_j,
-                    'base_i': (n_i.x, n_i.y, n_i.z), 'base_j': (n_j.x, n_j.y, n_j.z),
-                    'radius': s * 0.6, 'color': c_link,
-                })
         self.ltha_engine.set_link1_mapping(link1_springs)
         self.ltha_engine.set_link2_mapping(link2_springs)
 
@@ -5712,10 +6040,434 @@ void main() {
             self.addItem(plate_mesh)
             self._support_items.append(plate_mesh)
 
-        self._ltha_hinge_cache = None                                                   
+        if getattr(self, '_ltha_mass_mesh_item', None) is not None:
+            try:
+                self.removeItem(self._ltha_mass_mesh_item)
+            except Exception:
+                pass
+            self._ltha_mass_mesh_item = None
+        self._ltha_mass_rest_verts = None
+        self._ltha_mass_faces = None
+        self._ltha_mass_colors = None
+        self._ltha_mass_node_indices = None
+
+        if mass_nodes:
+            try:
+                from graphic._vbo_supports import _SPHERE_V, _SPHERE_F, MASS_SPHERE_RADIUS_FACTOR
+            except ImportError:
+                from app.graphic._vbo_supports import _SPHERE_V, _SPHERE_F, MASS_SPHERE_RADIUS_FACTOR
+            n_m = len(mass_nodes)
+            v_cnt = _SPHERE_V.shape[0]
+            centers = np.array([pt for _, pt in mass_nodes], dtype=np.float32)
+            sph = (_SPHERE_V * (MASS_SPHERE_RADIUS_FACTOR * s)).astype(np.float32)
+            rest_verts = centers[:, None, :] + sph[None, :, :]
+            offs = np.arange(n_m, dtype=np.int32) * v_cnt
+            faces = (_SPHERE_F[None, :, :] + offs[:, None, None]).reshape(-1, 3).astype(np.int32)
+            colors = np.tile(np.array([0.72, 0.20, 0.82, 1.0], dtype=np.float32), (n_m * v_cnt, 1))
+            self._ltha_mass_node_indices = np.array([idx for idx, _ in mass_nodes], dtype=np.int32)
+            self._ltha_mass_rest_verts = rest_verts
+            self._ltha_mass_faces = faces
+            self._ltha_mass_colors = colors
+            mass_mesh = gl.GLMeshItem(
+                vertexes=rest_verts.reshape(-1, 3),
+                faces=faces,
+                vertexColors=colors,
+                smooth=False, shader='balloon', glOptions='opaque',
+            )
+            self._ltha_mass_mesh_item = mass_mesh
+            self.addItem(mass_mesh)
+
+        self._ltha_hinge_cache = None
 
         self._ltha_vbo_built = True
+        if has_ltha_areas and hasattr(self, '_build_ltha_area_frame'):
+            self._build_ltha_area_frame(int(getattr(self, 'ltha_current_step', 0)))
         return True
+
+    def _build_ltha_area_metadata(self, dummy_idx):
+        """Precompute vectorized shell arrays for 60+ FPS live Time History playback (incl. 0-frame models)."""
+        self._ltha_area_cache = None
+        model = self.current_model
+        if model is None or not getattr(model, 'area_elements', None) or not getattr(self, 'show_slabs', True):
+            return False
+
+        from core.shell_postprocess import (
+            build_joint_averaging_map,
+            build_shells_from_model,
+            build_subquad_template,
+            build_batch_recovery_operator,
+            compute_shell_contour_field,
+            evaluate_gp_component_array,
+            extrapolate_gp_to_corners,
+            extract_section_thickness_props,
+            is_tributary_area_section,
+            shell_component_display_label,
+            shell_component_unit_info,
+        )
+        from core.units import unit_registry as _ur_ltha
+
+        _no_plane = (self.active_view_plane is None)
+        if not _no_plane:
+            _ax, _val = self.active_view_plane['axis'], self.active_view_plane['value']
+            _ghost_ok = getattr(self, 'show_ghost_structure', True)
+            def _vis(x, y, z):
+                cv = x if _ax == 'x' else (y if _ax == 'y' else z)
+                return 2 if abs(cv - _val) < 0.005 else (1 if _ghost_ok else 0)
+        else:
+            def _vis(x, y, z):
+                return 2
+
+        is_extruded = bool(getattr(self, 'view_extruded', False))
+        face_opacity = float(self.display_config.get("extrude_opacity", 0.65)) if is_extruded \
+            else float(self.display_config.get("slab_opacity", 0.45))
+        ec_raw = self.display_config.get("shell_edge_color", self.display_config.get("edge_color", (0, 0, 0, 1)))
+        edge_rgba = np.array([float(ec_raw[0]), float(ec_raw[1]), float(ec_raw[2]), 1.0], dtype=np.float32)
+
+        def _parse_hex(c_hex):
+            if isinstance(c_hex, str) and c_hex.startswith('#'):
+                h = c_hex.lstrip('#')
+                if len(h) >= 6:
+                    return (int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0)
+            return (0.5, 0.5, 0.5)
+
+        sh_contour_on = bool(getattr(self, 'shell_contour_active', False))
+        sh_cfg = dict(getattr(self, 'shell_contour_settings', None) or {})
+        disp_contour_on = bool(getattr(self, 'contour_active', False) and not sh_contour_on)
+        refinement = int(sh_cfg.get('refinement', 2)) if sh_contour_on else 1
+        if refinement not in (1, 2, 4):
+            refinement = 1
+        W_sub, faces_loc = build_subquad_template(refinement)
+        V_sub = int(W_sub.shape[0])
+
+        quad_aids = []
+        quad_node_idx = []
+        quad_rest_pts = []
+        quad_thk = []
+        quad_base_rgba = []
+        quad_is_ghost = []
+
+        for aeid, ae in model.area_elements.items():
+            sec = getattr(ae, 'section', None)
+            if is_tributary_area_section(sec):
+                continue
+            nodes = getattr(ae, 'nodes', None) or []
+            if len(nodes) != 4:
+                continue
+            min_state = min(min(_vis(n.x, n.y, n.z) for n in nodes), self._vo_state('area', aeid))
+            if min_state == 0:
+                continue
+
+            pts = np.array([[n.x, n.y, n.z] for n in nodes], dtype=np.float32)
+            n_vec = np.cross(pts[2] - pts[0], pts[3] - pts[1])
+            n_len = float(np.linalg.norm(n_vec))
+            n_unit = (n_vec / n_len) if n_len > 1e-9 else np.array([0.0, 0.0, 1.0], dtype=np.float32)
+            ins = float(getattr(ae, 'insertion_offset', 0.0) or 0.0)
+            if ins:
+                ins_sign = -1.0 if getattr(ae, 'reverse_local_3', False) else 1.0
+                pts = pts + (n_unit * (ins * ins_sign)).astype(np.float32)
+
+            r_c, g_c, b_c = _parse_hex(getattr(sec, 'display_color', '#808080'))
+            alpha = 0.15 if min_state == 1 else (max(face_opacity, 0.88) if (sh_contour_on or disp_contour_on) else face_opacity)
+            t_thk = float(getattr(sec, 'membrane_thickness', getattr(sec, 'thickness', 0.2)) or 0.2)
+
+            quad_aids.append(aeid)
+            quad_node_idx.append([self.ltha_node_map.get(str(n.id), dummy_idx) for n in nodes])
+            quad_rest_pts.append(pts)
+            quad_thk.append(t_thk)
+            quad_base_rgba.append([r_c, g_c, b_c, alpha])
+            quad_is_ghost.append(min_state == 1)
+
+        E = len(quad_aids)
+        if E == 0:
+            return False
+
+        node_idx_arr = np.asarray(quad_node_idx, dtype=np.int32)       # (E, 4)
+        rest_pts_arr = np.asarray(quad_rest_pts, dtype=np.float32)     # (E, 4, 3)
+        thk_arr = np.asarray(quad_thk, dtype=np.float32)               # (E,)
+        base_rgba_arr = np.asarray(quad_base_rgba, dtype=np.float32)   # (E, 4)
+
+        if not is_extruded:
+            v_per_e = V_sub
+            e_per_e = 8
+            offs = (np.arange(E, dtype=np.uint32) * v_per_e)[:, None, None]
+            fill_faces = (faces_loc[None, :, :] + offs).reshape(-1, 3)
+        else:
+            v_per_e = 2 * V_sub + 8
+            e_per_e = 24
+            f_top = faces_loc
+            f_bot = faces_loc[:, [0, 2, 1]] + np.uint32(V_sub)
+            s_off = np.uint32(2 * V_sub)
+            side_faces = []
+            for i_s in range(4):
+                ni_s = (i_s + 1) % 4
+                t1, t2 = s_off + i_s, s_off + ni_s
+                b1, b2 = s_off + 4 + i_s, s_off + 4 + ni_s
+                side_faces.append([t1, b1, b2])
+                side_faces.append([t1, b2, t2])
+            f_elem = np.vstack([f_top, f_bot, np.asarray(side_faces, dtype=np.uint32)])
+            offs = (np.arange(E, dtype=np.uint32) * v_per_e)[:, None, None]
+            fill_faces = (f_elem[None, :, :] + offs).reshape(-1, 3)
+
+        N_fill = E * v_per_e
+        N_edge = E * e_per_e
+        fill_buf = np.zeros((N_fill, 13), dtype=np.float32)
+        edge_buf = np.zeros((N_edge, 10), dtype=np.float32)
+
+        # Static initial colors & edge colors
+        fill_colors_view = fill_buf[:, 6:10].reshape(E, v_per_e, 4)
+        fill_colors_view[:] = base_rgba_arr[:, None, :]
+        edge_colors_view = edge_buf[:, 6:10].reshape(E, e_per_e, 4)
+        edge_colors_view[:] = edge_rgba[None, None, :]
+        for i_e, is_gh in enumerate(quad_is_ghost):
+            if is_gh:
+                edge_colors_view[i_e, :, 3] = 0.35
+
+        mode = "plain"
+        sh_meta = None
+        if sh_contour_on:
+            shells_map = build_shells_from_model(model)
+            matched_shells = [shells_map.get(aid) for aid in quad_aids]
+            if all(sh is not None for sh in matched_shells):
+                _, _, R_batch64, _ = build_batch_recovery_operator(matched_shells)
+                comp = str(sh_cfg.get("component", "M11"))
+                face = str(sh_cfg.get("face", "Top"))
+                averaging = bool(sh_cfg.get("averaging", True))
+                scale_disp, unit_lbl = shell_component_unit_info(comp, _ur_ltha)
+                disp_lbl = shell_component_display_label(comp, face)
+
+                inv_tm = np.zeros((E, 1), dtype=np.float32)
+                inv_zb = np.zeros((E, 1), dtype=np.float32)
+                descs = []
+                for e_i, (aid, sh) in enumerate(zip(quad_aids, matched_shells)):
+                    ae = model.area_elements[aid]
+                    tm, tb, hm, hb = extract_section_thickness_props(ae.section)
+                    inv_tm[e_i, 0] = (1.0 / tm) if (hm and tm > 1e-12) else 0.0
+                    inv_zb[e_i, 0] = (6.0 / (tb * tb)) if (hb and tb > 1e-12) else 0.0
+                    descs.append({
+                        "node_ids": [n.id for n in ae.nodes],
+                        "sec_name": getattr(ae.section, "name", ""),
+                        "e1": sh.R[0],
+                        "e3": sh.R[2],
+                    })
+                gids, gcounts, ngroups = build_joint_averaging_map(descs) if (averaging and E > 1) else (None, None, 0)
+
+                if not bool(sh_cfg.get("auto_range", True)):
+                    c_min = float(sh_cfg.get("range_min", 0.0))
+                    c_max = float(sh_cfg.get("range_max", 1.0))
+                else:
+                    # Sample steady global range across up to 32 timesteps so colorbar does not flicker
+                    n_st = int(getattr(self, "ltha_n_steps", 1) or 1)
+                    sample_ts = np.unique(np.linspace(0, max(0, n_st - 1), min(n_st, 32), dtype=int))
+                    c_lo, c_hi = float("inf"), float("-inf")
+                    R_f32 = R_batch64.astype(np.float32)
+                    for ts_i in sample_ts:
+                        u_e24 = self.ltha_tensor[node_idx_arr, ts_i, :6].reshape(E, 24)
+                        gp_v = np.einsum("egkj,ej->egk", R_f32, u_e24)
+                        sc_v = evaluate_gp_component_array(gp_v, comp, face=face, inv_tm=inv_tm, inv_zb=inv_zb) * float(scale_disp)
+                        cn_v = extrapolate_gp_to_corners(sc_v, component=comp)
+                        c_lo = min(c_lo, float(np.min(cn_v)))
+                        c_hi = max(c_hi, float(np.max(cn_v)))
+                    if not (np.isfinite(c_lo) and np.isfinite(c_hi)):
+                        c_lo, c_hi = 0.0, 1.0
+                    c_min, c_max = c_lo, c_hi
+                if abs(c_max - c_min) < 1e-12:
+                    pad = max(abs(c_max) * 0.05, 1e-6)
+                    c_min -= pad
+                    c_max += pad
+
+                mode = "shell_contour"
+                sh_meta = {
+                    "R_batch": R_batch64.astype(np.float32),
+                    "inv_tm": inv_tm,
+                    "inv_zb": inv_zb,
+                    "component": comp,
+                    "face": face,
+                    "averaging": averaging,
+                    "refinement": refinement,
+                    "scale": float(scale_disp),
+                    "unit": unit_lbl,
+                    "label": disp_lbl,
+                    "c_min": float(c_min),
+                    "c_max": float(c_max),
+                    "gids": gids,
+                    "gcounts": gcounts,
+                    "ngroups": ngroups,
+                    "alpha": float(max(face_opacity, 0.88)),
+                }
+                self._shell_contour_field = {
+                    "corners_by_id": {},
+                    "gp_by_id": {},
+                    "c_min": float(c_min),
+                    "c_max": float(c_max),
+                    "unit": unit_lbl,
+                    "label": disp_lbl,
+                    "scale": float(scale_disp),
+                    "averaging": averaging,
+                    "refinement": refinement,
+                }
+        elif disp_contour_on:
+            mode = "disp_contour"
+
+        self._ltha_area_cache = {
+            "aids": quad_aids,
+            "E": E,
+            "node_idx": node_idx_arr,
+            "rest_pts": rest_pts_arr,
+            "thk": thk_arr,
+            "is_extruded": is_extruded,
+            "W_sub": W_sub.astype(np.float32),
+            "V_sub": V_sub,
+            "v_per_e": v_per_e,
+            "e_per_e": e_per_e,
+            "fill_faces": fill_faces,
+            "fill_buf": fill_buf,
+            "edge_buf": edge_buf,
+            "mode": mode,
+            "sh_meta": sh_meta,
+            "alpha": float(max(face_opacity, 0.85)) if disp_contour_on else float(face_opacity),
+            "uploaded": False,
+        }
+        return True
+
+    def _build_ltha_area_frame(self, t):
+        """60+ FPS vectorized live Time History shell deformation & optional contour update."""
+        cache = getattr(self, '_ltha_area_cache', None)
+        if cache is None or not hasattr(self, 'ltha_tensor') or not getattr(self, 'show_slabs', True):
+            return
+
+        E = cache["E"]
+        W_sub = cache["W_sub"]
+        V_sub = cache["V_sub"]
+        v_per_e = cache["v_per_e"]
+        e_per_e = cache["e_per_e"]
+        fill_buf = cache["fill_buf"]
+        edge_buf = cache["edge_buf"]
+        node_idx = cache["node_idx"]
+
+        U_t = self.ltha_tensor[:, t, :]
+        disp_corners = U_t[node_idx, :3]  # (E, 4, 3)
+        P_corners = cache["rest_pts"] + disp_corners * np.float32(self.deflection_scale)
+
+        normals = np.cross(P_corners[:, 2] - P_corners[:, 0], P_corners[:, 3] - P_corners[:, 1])
+        n_len = np.linalg.norm(normals, axis=1, keepdims=True)
+        normals = np.where(n_len > 1e-9, normals / np.where(n_len > 1e-9, n_len, 1.0), np.array([0.0, 0.0, 1.0], dtype=np.float32))
+
+        P_sub = np.einsum("vk,ekd->evd", W_sub, P_corners)  # (E, V_sub, 3)
+
+        fv = fill_buf[:, 0:3].reshape(E, v_per_e, 3)
+        fn = fill_buf[:, 10:13].reshape(E, v_per_e, 3)
+        ev = edge_buf[:, 0:3].reshape(E, e_per_e, 3)
+
+        if not cache["is_extruded"]:
+            fv[:] = P_sub
+            fn[:] = normals[:, None, :]
+            ev[:, 0] = P_corners[:, 0]; ev[:, 1] = P_corners[:, 1]
+            ev[:, 2] = P_corners[:, 1]; ev[:, 3] = P_corners[:, 2]
+            ev[:, 4] = P_corners[:, 2]; ev[:, 5] = P_corners[:, 3]
+            ev[:, 6] = P_corners[:, 3]; ev[:, 7] = P_corners[:, 0]
+        else:
+            half_off = normals * (cache["thk"][:, None] * np.float32(0.5))  # (E, 3)
+            top_c = P_corners + half_off[:, None, :]
+            bot_c = P_corners - half_off[:, None, :]
+            fv[:, :V_sub, :] = P_sub + half_off[:, None, :]
+            fn[:, :V_sub, :] = normals[:, None, :]
+            fv[:, V_sub : 2 * V_sub, :] = P_sub - half_off[:, None, :]
+            fn[:, V_sub : 2 * V_sub, :] = -normals[:, None, :]
+            fv[:, 2 * V_sub : 2 * V_sub + 4, :] = top_c
+            fn[:, 2 * V_sub : 2 * V_sub + 4, :] = normals[:, None, :]
+            fv[:, 2 * V_sub + 4 : 2 * V_sub + 8, :] = bot_c
+            fn[:, 2 * V_sub + 4 : 2 * V_sub + 8, :] = -normals[:, None, :]
+            for i_s in range(4):
+                ni_s = (i_s + 1) % 4
+                b = i_s * 6
+                ev[:, b + 0] = top_c[:, i_s]; ev[:, b + 1] = top_c[:, ni_s]
+                ev[:, b + 2] = bot_c[:, i_s]; ev[:, b + 3] = bot_c[:, ni_s]
+                ev[:, b + 4] = top_c[:, i_s]; ev[:, b + 5] = bot_c[:, i_s]
+
+        mode = cache["mode"]
+        if mode == "shell_contour" and cache["sh_meta"] is not None:
+            from core.shell_postprocess import (
+                NONNEGATIVE_COMPONENTS,
+                apply_joint_averaging,
+                evaluate_gp_component_array,
+                extrapolate_gp_to_corners,
+            )
+            sm = cache["sh_meta"]
+            u_e24 = U_t[node_idx, :6].reshape(E, 24)
+            gp_vals = np.einsum("egkj,ej->egk", sm["R_batch"], u_e24)
+            gp_sc = evaluate_gp_component_array(
+                gp_vals, sm["component"], face=sm["face"],
+                inv_tm=sm["inv_tm"], inv_zb=sm["inv_zb"],
+            ) * np.float32(sm["scale"])
+            corners = extrapolate_gp_to_corners(gp_sc, component=sm["component"])
+            if sm["averaging"] and sm["gids"] is not None and sm["ngroups"] > 0:
+                corners = apply_joint_averaging(corners, sm["gids"], sm["gcounts"], sm["ngroups"])
+                if sm["component"] in NONNEGATIVE_COMPONENTS:
+                    corners = np.maximum(0.0, corners)
+
+            # Keep hover tooltip field synced with current live step
+            if isinstance(getattr(self, "_shell_contour_field", None), dict):
+                self._shell_contour_field["corners_by_id"] = {
+                    aid: corners[i] for i, aid in enumerate(cache["aids"])
+                }
+
+            sub_vals = corners.astype(np.float32) @ W_sub.T  # (E, V_sub)
+            denom = max(sm["c_max"] - sm["c_min"], 1e-12)
+            sub_cols = self._contour_colormap_array((sub_vals - np.float32(sm["c_min"])) / np.float32(denom), alpha=sm["alpha"])
+            fc = fill_buf[:, 6:10].reshape(E, v_per_e, 4)
+            if not cache["is_extruded"]:
+                fc[:] = sub_cols
+            else:
+                c_cols = self._contour_colormap_array((corners.astype(np.float32) - np.float32(sm["c_min"])) / np.float32(denom), alpha=sm["alpha"])
+                fc[:, :V_sub, :] = sub_cols
+                fc[:, V_sub : 2 * V_sub, :] = sub_cols
+                fc[:, 2 * V_sub : 2 * V_sub + 4, :] = c_cols
+                fc[:, 2 * V_sub + 4 : 2 * V_sub + 8, :] = c_cols
+
+        elif mode == "disp_contour":
+            comp = getattr(self, "contour_component", "Resultant")
+            use_abs = bool(getattr(self, "contour_absolute", False))
+            if comp == "Ux":
+                c_vals = disp_corners[:, :, 0]
+                if use_abs:
+                    c_vals = np.abs(c_vals)
+            elif comp == "Uy":
+                c_vals = disp_corners[:, :, 1]
+                if use_abs:
+                    c_vals = np.abs(c_vals)
+            elif comp == "Uz":
+                c_vals = disp_corners[:, :, 2]
+                if use_abs:
+                    c_vals = np.abs(c_vals)
+            else:
+                c_vals = np.linalg.norm(disp_corners, axis=2)
+            c_min, c_max = getattr(self, "ltha_contour_ranges", {}).get((comp, use_abs), (0.0, 1.0))
+            denom = max(float(c_max) - float(c_min), 1e-12)
+            sub_vals = c_vals @ W_sub.T
+            sub_cols = self._contour_colormap_array((sub_vals - np.float32(c_min)) / np.float32(denom), alpha=cache["alpha"])
+            fc = fill_buf[:, 6:10].reshape(E, v_per_e, 4)
+            if not cache["is_extruded"]:
+                fc[:] = sub_cols
+            else:
+                c_cols = self._contour_colormap_array((c_vals - np.float32(c_min)) / np.float32(denom), alpha=cache["alpha"])
+                fc[:, :V_sub, :] = sub_cols
+                fc[:, V_sub : 2 * V_sub, :] = sub_cols
+                fc[:, 2 * V_sub : 2 * V_sub + 4, :] = c_cols
+                fc[:, 2 * V_sub + 4 : 2 * V_sub + 8, :] = c_cols
+
+        vbo = getattr(self, 'vbo_manager', None)
+        if vbo is None or not getattr(vbo, 'is_initialized', False):
+            return
+        if not cache["uploaded"] or not vbo.fast_update_areas(fill_buf, edge_buf):
+            vbo.upload_area_geometry(
+                fill_buf[:, 0:3],
+                fill_buf[:, 6:10],
+                cache["fill_faces"],
+                edge_buf[:, 0:3],
+                edge_buf[:, 6:10],
+                fill_normals=fill_buf[:, 10:13],
+            )
+            cache["uploaded"] = True
     
     def _build_ltha_line_frame(self, t):
         """
@@ -5792,6 +6544,22 @@ void main() {
             return
 
         self.vbo_manager.update_spring_geometry_inplace(verts, colors)
+
+    def _build_ltha_mass_frame(self, t):
+        """Translate moving 3D nodal mass spheres in sync with Time History playback."""
+        mesh = getattr(self, '_ltha_mass_mesh_item', None)
+        rest = getattr(self, '_ltha_mass_rest_verts', None)
+        if mesh is None or rest is None or not hasattr(self, 'ltha_tensor'):
+            return
+        items_list = getattr(self, 'items', None)
+        if items_list is not None and mesh not in items_list:
+            self.addItem(mesh)
+        if hasattr(mesh, 'setVisible'):
+            mesh.setVisible(bool(getattr(self, 'show_supports', True)))
+        U_current = self.ltha_tensor[:, t, :]
+        disp = U_current[self._ltha_mass_node_indices, :3] * float(self.deflection_scale)
+        moved = (rest + disp[:, None, :]).reshape(-1, 3)
+        mesh.setMeshData(vertexes=moved, faces=self._ltha_mass_faces, vertexColors=self._ltha_mass_colors)
 
     def invalidate_animation_cache(self):
         """
@@ -6582,7 +7350,8 @@ void main() {
 
         self.camera.zoom(delta, pos.x(), pos.y(), self.width(), self.height(), hit_point=hit)
 
-        self._support_rebuild_timer.start(180)
+        if not getattr(self, '_freeze_visual_scale_on_zoom', False):
+            self._support_rebuild_timer.start(180)
         self._is_zooming = True
         self._label_hide_timer.start(400)
 
@@ -6750,6 +7519,20 @@ void main() {
             and model.has_results
             and model.results is not None
         )
+        _sh_contour_on = bool(
+            getattr(self, 'shell_contour_active', False)
+            and getattr(self, 'shell_contour_settings', None)
+            and hasattr(model, 'has_results')
+            and model.has_results
+            and model.results is not None
+        )
+        _ltha_defl = bool(
+            hasattr(self, '_is_ltha_deflected')
+            and self._is_ltha_deflected()
+            and getattr(self, 'ltha_tensor', None) is not None
+            and getattr(self, 'ltha_node_map', None) is not None
+        )
+        _ltha_step = int(getattr(self, 'ltha_current_step', 0)) if _ltha_defl else -1
 
         node_screens = {}
         vis_nids = []
@@ -6762,7 +7545,16 @@ void main() {
 
             if vis_nids:
                 positions = np.array([[n.x, n.y, n.z] for n in vis_nodes], dtype=np.float64)
-                if can_deflect:
+                if _ltha_defl:
+                    disp = np.zeros_like(positions)
+                    n_steps = self.ltha_tensor.shape[1]
+                    s_idx = max(0, min(_ltha_step, n_steps - 1)) if n_steps > 0 else 0
+                    for i, nid in enumerate(vis_nids):
+                        l_idx = self.ltha_node_map.get(str(nid))
+                        if l_idx is not None and n_steps > 0:
+                            disp[i] = self.ltha_tensor[l_idx, s_idx, :3]
+                    positions += disp * self.deflection_scale
+                elif can_deflect:
                     displacements = model.results.get("displacements", {})
                     disp = np.zeros_like(positions)
                     for i, nid in enumerate(vis_nids):
@@ -6887,8 +7679,8 @@ void main() {
                             if d <= 10: candidates.append((d, 4, 'link', lid))
 
             for aeid, ae in model.area_elements.items():
-                if getattr(self, 'view_deflected', False):
-                    if hasattr(ae.section, 'modeling_type') and ae.section.modeling_type == "Tributary Area":
+                if getattr(self, 'view_deflected', False) or _sh_contour_on:
+                    if hasattr(ae.section, 'modeling_type') and ae.section.modeling_type in ("Tributary Area", "Code Based (TS 500)"):
                         continue
                 corner_screens = []
                 for n in ae.nodes:
@@ -7037,8 +7829,8 @@ void main() {
                                     found_links.append(lid)
 
             for aeid, ae in model.area_elements.items():
-                if getattr(self, 'view_deflected', False):
-                    if hasattr(ae.section, 'modeling_type') and ae.section.modeling_type == "Tributary Area":
+                if getattr(self, 'view_deflected', False) or _sh_contour_on:
+                    if hasattr(ae.section, 'modeling_type') and ae.section.modeling_type in ("Tributary Area", "Code Based (TS 500)"):
                         continue
                 corner_screens = []
                 for n in ae.nodes:
@@ -7604,6 +8396,7 @@ void main() {
             beam_dir = beam_vec / beam_len 
             
             raw_w = [load.wx, load.wy, load.wz]
+            is_local_coord = str(getattr(load, 'coord_system', 'Global')).upper() == 'LOCAL'
             
             dists = getattr(load, 'distances', None)
             mags  = getattr(load, 'magnitudes', None)
@@ -7613,6 +8406,13 @@ void main() {
                 
                 if l_dir == 'GRAVITY': 
                     raw_w[2] = max_mag if raw_w[2] == 0 else raw_w[2]
+                elif is_local_coord:
+                    if '1' in l_dir or 'X' in l_dir:
+                        raw_w[0] = max_mag if raw_w[0] == 0 else raw_w[0]
+                    elif '2' in l_dir or 'Y' in l_dir:
+                        raw_w[2] = max_mag if raw_w[2] == 0 else raw_w[2]
+                    else:
+                        raw_w[1] = -max_mag if raw_w[1] == 0 else raw_w[1]
                 elif 'X' in l_dir or '1' in l_dir: 
                     raw_w[0] = max_mag if raw_w[0] == 0 else raw_w[0]
                 elif 'Y' in l_dir or '2' in l_dir: 
@@ -7626,10 +8426,12 @@ void main() {
                 val = raw_w[axis_idx]
                 if abs(val) < 1e-6: continue
 
-                if load.coord_system == "Local":
+                if is_local_coord:
                     load_vec = [v1_ax, v2_ax, v3_ax][axis_idx]
                 else:
                     load_vec = np.zeros(3); load_vec[axis_idx] = 1.0
+                trap_sign = -1.0 if (is_local_coord and axis_idx == 1) else 1.0
+                trap_vec = load_vec * trap_sign
 
                 base_rgb = self._theme_ink_rgb()
 
@@ -7664,7 +8466,7 @@ void main() {
                         o_is_trap = bool(o_dists and o_mags and len(o_dists) == len(o_mags) and len(o_dists) >= 2 and max(abs(m) for m in o_mags) > 1e-9)
 
                         if not o_is_trap:
-                            udll_val += [other_load.wx, other_load.wy, other_load.wz][axis_idx]
+                            udll_val += trap_sign * [other_load.wx, other_load.wy, other_load.wz][axis_idx]
                         else:
                             has_companion_trap = True
                                                                               
@@ -7690,7 +8492,7 @@ void main() {
                         pb = p1 + t * (p2 - p1) + visual_shift
                         point_scale = scale * (m / max_abs_mag) if max_abs_mag > 0 else 0.0
                         base_pts.append(pb)
-                        top_pts.append(pb - point_scale * load_vec)
+                        top_pts.append(pb - point_scale * trap_vec)
 
                     N = len(base_pts)
 
@@ -7775,7 +8577,7 @@ void main() {
                                 continue
                             pt_tip = p1 + t * (p2 - p1) + visual_shift
                             point_scale = scale * (m_t / max_abs_mag) if max_abs_mag > 0 else 0.0
-                            arrow_dir = -np.sign(point_scale) * load_vec
+                            arrow_dir = -np.sign(point_scale) * trap_vec
                             add_arrow_var(pt_tip, arrow_dir, c_line, abs(point_scale) * 0.9)
 
                     continue                                                                  
@@ -8100,36 +8902,89 @@ void main() {
         self.trib_scatter.setData(pos=all_pts, color=grid_colors, size=2, pxMode=True)
 
     def _draw_local_axes(self, model):
-        """Draw legible frame triads using the existing canvas axis convention."""
+        """Draw legible Frame, Area, and Joint local-axis triads according to each toggle."""
         from graphic.opensees_section_overlay import arrow_segments
         self._local_axis_items = []
         self._local_axis_labels = []
         lines, colors = [], []
-        for el in model.elements.values():
-            n1, n2 = el.node_i, el.node_j
-            if self._vo_state('frame', el.id) != 2 or not (
-                    self._is_visible(n1.x, n1.y, n1.z) and self._is_visible(n2.x, n2.y, n2.z)):
-                continue
-            p1, p2 = np.array([n1.x, n1.y, n1.z]), np.array([n2.x, n2.y, n2.z])
-            mid = (p1 + p2) / 2.0
-            v1, v2, v3 = (np.asarray(v, dtype=float) for v in self._get_consistent_axes(el))
-            # Preserve the established local-axis arrows exactly.
-            v2_draw, v3_draw = v3, -v2
-            length = .6
-            try:
-                outline = np.asarray(el.section.get_shape_coords(), dtype=float)
-                length = max(length, float(np.abs(outline).max()) * 1.4)
-            except (AttributeError, TypeError, ValueError):
-                pass
-            for label, direction, color in (
-                ('1', v1, (1., 0., 0., 1.)),
-                ('2', v2_draw, (0., .72, 0., 1.)),
-                ('3', v3_draw, (0., .20, 1., 1.)),
-            ):
-                arrow = arrow_segments(mid, direction, length)
-                lines.extend(arrow)
-                colors.extend([color] * len(arrow))
-                self._local_axis_labels.append({'position': arrow[1], 'text': label, 'color': color})
+
+        if getattr(self, 'show_local_axes', False):
+            for el in model.elements.values():
+                n1, n2 = el.node_i, el.node_j
+                if self._vo_state('frame', el.id) != 2 or not (
+                        self._is_visible(n1.x, n1.y, n1.z) and self._is_visible(n2.x, n2.y, n2.z)):
+                    continue
+                p1, p2 = np.array([n1.x, n1.y, n1.z]), np.array([n2.x, n2.y, n2.z])
+                mid = (p1 + p2) / 2.0
+                v1, v2, v3 = (np.asarray(v, dtype=float) for v in self._get_consistent_axes(el))
+                # Preserve the established local-axis arrows exactly.
+                v2_draw, v3_draw = v3, -v2
+                length = .6
+                try:
+                    outline = np.asarray(el.section.get_shape_coords(), dtype=float)
+                    length = max(length, float(np.abs(outline).max()) * 1.4)
+                except (AttributeError, TypeError, ValueError):
+                    pass
+                for label, direction, color in (
+                    ('1', v1, (1., 0., 0., 1.)),
+                    ('2', v2_draw, (0., .72, 0., 1.)),
+                    ('3', v3_draw, (0., .20, 1., 1.)),
+                ):
+                    arrow = arrow_segments(mid, direction, length)
+                    lines.extend(arrow)
+                    colors.extend([color] * len(arrow))
+                    self._local_axis_labels.append({'position': arrow[1], 'text': label, 'color': color})
+
+        # Area element local axes (standard 1-2-3 triad at centroid)
+        if getattr(self, 'show_area_local_axes', False):
+            for aeid, ae in getattr(model, 'area_elements', {}).items():
+                nodes = getattr(ae, 'nodes', None) or []
+                if len(nodes) < 3:
+                    continue
+                if self._vo_state('area', aeid) != 2 or not all(
+                    self._is_visible(n.x, n.y, n.z) for n in nodes
+                ):
+                    continue
+                pts = np.array([[n.x, n.y, n.z] for n in nodes], dtype=float)
+                try:
+                    axes = ae.get_local_axes(model.nodes) if hasattr(ae, 'get_local_axes') else None
+                except (ValueError, TypeError):
+                    axes = None
+                if axes is None:
+                    continue
+                centroid = pts.mean(axis=0)
+                ins = float(getattr(ae, 'insertion_offset', 0.0) or 0.0)
+                if ins:
+                    centroid = centroid + ins * axes[2]
+                span = float(np.max(np.linalg.norm(pts - pts.mean(axis=0), axis=1)))
+                area_len = float(np.clip(span * 0.35, 0.35, 1.2))
+                for label, direction, color in (
+                    ('1', axes[0], (1., 0., 0., 1.)),
+                    ('2', axes[1], (0., .72, 0., 1.)),
+                    ('3', axes[2], (0., .20, 1., 1.)),
+                ):
+                    arrow = arrow_segments(centroid, direction, area_len)
+                    lines.extend(arrow)
+                    colors.extend([color] * len(arrow))
+                    self._local_axis_labels.append({'position': arrow[1], 'text': label, 'color': color})
+
+        # Joint local axes (1-2-3 triad at all visible joints — default Global or rotated)
+        if getattr(self, 'show_joint_local_axes', False):
+            for node in getattr(model, 'nodes', {}).values():
+                if self._node_vis(node) != 2:
+                    continue
+                origin = np.array([node.x, node.y, node.z], dtype=float)
+                R_j = node.get_local_axes()
+                joint_len = 0.55
+                for label, direction, color in (
+                    ('1', R_j[0], (1., 0., 0., 1.)),
+                    ('2', R_j[1], (0., .72, 0., 1.)),
+                    ('3', R_j[2], (0., .20, 1., 1.)),
+                ):
+                    arrow = arrow_segments(origin, direction, joint_len)
+                    lines.extend(arrow)
+                    colors.extend([color] * len(arrow))
+                    self._local_axis_labels.append({'position': arrow[1], 'text': label, 'color': color})
         if lines:
             item = gl.GLLinePlotItem(pos=np.asarray(lines), color=np.asarray(colors),
                                     width=2.2, mode='lines', antialias=True)
@@ -8235,7 +9090,8 @@ void main() {
         arrow_lines = []
         arrow_colors = []
         
-        L = 2.0; H = 0.5; W = 0.2
+        u = self._load_glyph_unit()
+        L = 2.0 * u; H = 0.5 * u; W = 0.2 * u
 
         for load in model.loads:
 
@@ -8267,10 +9123,11 @@ void main() {
                 elif "Y" in load.direction: dir_vec = np.array([0, 1, 0])
                 elif "Z" in load.direction: dir_vec = np.array([0, 0, 1])
             else:
-                v1, v2, v3 = self._get_consistent_axes(el)
-                if "1" in load.direction: dir_vec = v1
-                elif "2" in load.direction: dir_vec = v2
-                elif "3" in load.direction: dir_vec = v3
+                v1_ax, v2_ax, v3_ax = self._get_consistent_axes(el)
+                v2_draw, v3_draw = v3_ax, -v2_ax
+                if "1" in load.direction: dir_vec = v1_ax
+                elif "2" in load.direction: dir_vec = v2_draw
+                elif "3" in load.direction: dir_vec = v3_draw
 
             val = load.force
             if val == 0: continue
@@ -8844,7 +9701,8 @@ void main() {
 
         self.makeCurrent()
                                                                             
-        if hasattr(self, 'vbo_manager') and self.vbo_manager.is_initialized:
+        if (hasattr(self, 'vbo_manager') and self.vbo_manager.is_initialized
+                and not getattr(self, '_freeze_visual_scale_on_zoom', False)):
             _load_w, _load_h = self.width(), self.height()
             _load_viewport = (0, 0, _load_w, _load_h)
             _load_mvp = np.array((self.projectionMatrix(
@@ -8910,6 +9768,7 @@ void main() {
 
             if getattr(self, 'contour_active', False):
                 light = None
+            area_light = None if getattr(self, 'shell_contour_active', False) else light
 
             if getattr(self, '_needs_anim_vbo_build', False):
                 self._needs_anim_vbo_build = False
@@ -8920,6 +9779,11 @@ void main() {
                 self._clear_static_elements()
                 if self.current_model is not None:
                     self._update_area_vbo(self.current_model)
+
+            if (getattr(self, '_area_vbo_dirty', False)
+                    and getattr(self, 'current_model', None) is not None
+                    and not self._is_ltha_deflected()):
+                self._update_area_vbo(self.current_model)
                 
             if getattr(self, '_needs_ltha_vbo_update', False):
                 self._needs_ltha_vbo_update = False
@@ -8930,7 +9794,9 @@ void main() {
                     self._build_ltha_extruded_frame(t)
                 else:
                     self._build_ltha_line_frame(t)
+                self._build_ltha_area_frame(t)
                 self._build_ltha_spring_frame(t)
+                self._build_ltha_mass_frame(t)
                 self._update_ltha_hinges(t)
                 self._needs_hinge_refresh = False
 
@@ -8942,17 +9808,20 @@ void main() {
             frame_alpha = float(self.display_config.get("extrude_opacity", 0.35))
             area_alpha = frame_alpha if self.view_extruded else float(
                 self.display_config.get("slab_opacity", 0.4))
+            if getattr(self, 'shell_contour_active', False):
+                area_alpha = max(area_alpha, 0.88)
 
             if self.view_extruded and frame_alpha >= 1.0:
                 self.vbo_manager.draw(m_view, m_proj, light=light, transparent=False)
             if show_areas and area_alpha >= 1.0:
-                self.vbo_manager.draw_areas(m_view, m_proj, light=light, transparent=False)
+                self.vbo_manager.draw_areas(m_view, m_proj, light=area_light, transparent=False)
 
             if not self.view_extruded:
                 line_w = float(self.display_config.get("line_width", 2.0))
                 self.vbo_manager.draw_lines(m_view, m_proj, line_width=line_w, alpha_mult=1.0, write_depth=True)
 
-            self.vbo_manager.draw_springs(m_view, m_proj, line_width=1.75, alpha_mult=1.0)
+            if not getattr(self, 'ltha_mode', False) or getattr(self, 'view_deflected', False):
+                self.vbo_manager.draw_springs(m_view, m_proj, line_width=1.75, alpha_mult=1.0)
 
             self.vbo_manager.draw_grid_lines(
                 m_view, m_proj,
@@ -8983,7 +9852,8 @@ void main() {
             if transparent_frames or transparent_areas:
                 self.vbo_manager.draw_transparency(
                     m_view, m_proj, include_frames=transparent_frames,
-                    include_areas=transparent_areas, light=light,
+                    include_areas=transparent_areas,
+                    light=area_light if (transparent_areas and getattr(self, 'shell_contour_active', False)) else light,
                     fast=bool(getattr(self, '_is_navigating', False)
                               and not getattr(self, 'is_selecting', False)))
             _mark('draw_transparency')
@@ -9068,7 +9938,14 @@ void main() {
             try:
                 painter.setRenderHint(QPainter.RenderHint.Antialiasing)
                 self._draw_axis_overlay(painter, self.width(), axis_bottom)
-                if self.show_local_axes or self.show_opensees_sections:
+                if getattr(self, 'shell_contour_active', False) or (
+                    getattr(self, 'contour_active', False) and getattr(self, 'view_deflected', False)
+                ):
+                    self._draw_contour_legend_overlay(painter, self.width(), axis_bottom)
+                if (getattr(self, 'show_local_axes', False)
+                        or getattr(self, 'show_joint_local_axes', False)
+                        or getattr(self, 'show_area_local_axes', False)
+                        or self.show_opensees_sections):
                     viewport = (0, 0, self.width(), self.height())
                     mvp = np.array((self.projectionMatrix(region=viewport, viewport=viewport)
                                     * self.viewMatrix()).data()).reshape(4, 4).T
@@ -9088,6 +9965,102 @@ void main() {
                 parts = '  '.join(f"{k}={v / st['n']:.2f}" for k, v in sorted(st['sum'].items(), key=lambda kv: -kv[1]))
                 print(f"[GL PROFILE] {st['n'] / el:5.1f} fps | paintGL {tot:.2f} ms (GPU-synced) | {parts}")
                 st['n'] = 0; st['sum'] = {}; st['t0'] = time.perf_counter()
+
+    def _draw_contour_legend_overlay(self, painter, w, axis_bottom):
+        """Draw a theme-adaptive HUD color legend bar for shell or displacement contours."""
+        from PyQt6.QtGui import QColor, QFont, QLinearGradient, QPen
+        from PyQt6.QtCore import QRectF, Qt
+
+        if getattr(self, 'shell_contour_active', False):
+            field = getattr(self, '_shell_contour_field', None)
+            if not isinstance(field, dict):
+                return
+            title = str(field.get("label", "Shell Contour"))
+            unit = str(field.get("unit", ""))
+            avg_txt = "Joint Avg" if field.get("averaging", True) else "Unaveraged"
+            ref_n = int(field.get("refinement", 1))
+            subtitle = f"{avg_txt} \u00b7 {ref_n}\u00d7{ref_n}"
+            c_min = float(field.get("c_min", 0.0))
+            c_max = float(field.get("c_max", 1.0))
+        else:
+            from core.units import unit_registry as _ur_leg
+            comp = str(getattr(self, 'contour_component', 'Resultant'))
+            title = f"Disp: |{comp}|" if getattr(self, 'contour_absolute', False) else f"Disp: {comp}"
+            unit = _ur_leg.length_unit_name
+            subtitle = "Nodal Displacement"
+            if getattr(self, 'ltha_mode', False) and hasattr(self, 'ltha_contour_ranges'):
+                r_lo, r_hi = self.ltha_contour_ranges.get((comp, bool(getattr(self, 'contour_absolute', False))), (0.0, 1.0))
+            else:
+                disps = (getattr(self.current_model, 'results', None) or {}).get("displacements", {})
+                r_lo, r_hi = self._get_contour_range(disps)
+            c_min = float(_ur_leg.to_display_length(r_lo))
+            c_max = float(_ur_leg.to_display_length(r_hi))
+
+        panel_w = 152
+        panel_h = 210
+        x0 = max(12, w - panel_w - 14)
+        y0 = 148
+        if y0 + panel_h > axis_bottom - 12:
+            y0 = max(12, axis_bottom - panel_h - 12)
+        if y0 + panel_h > axis_bottom:
+            return
+
+        bg_cfg = self.display_config.get("bg_color", (255, 255, 255))
+        lum = (0.299 * bg_cfg[0] + 0.587 * bg_cfg[1] + 0.114 * bg_cfg[2]) if len(bg_cfg) >= 3 else 255
+        is_dark = lum < 128
+
+        bg_col = QColor(28, 30, 36, 215) if is_dark else QColor(250, 250, 252, 225)
+        border_col = QColor(90, 96, 110, 180) if is_dark else QColor(180, 185, 195, 210)
+        fg_main = QColor(240, 242, 246) if is_dark else QColor(25, 28, 34)
+        fg_sub = QColor(175, 182, 196) if is_dark else QColor(85, 92, 105)
+
+        painter.save()
+        rect = QRectF(x0, y0, panel_w, panel_h)
+        painter.setPen(QPen(border_col, 1.0))
+        painter.setBrush(bg_col)
+        painter.drawRoundedRect(rect, 6.0, 6.0)
+
+        f_title = QFont("Segoe UI", 9, QFont.Weight.Bold)
+        f_sub = QFont("Segoe UI", 7)
+        f_tick = QFont("Consolas", 8)
+
+        painter.setFont(f_title)
+        painter.setPen(fg_main)
+        painter.drawText(QRectF(x0 + 8, y0 + 6, panel_w - 16, 16), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, title)
+
+        painter.setFont(f_sub)
+        painter.setPen(fg_sub)
+        sub_line = f"{subtitle} ({unit})" if unit else subtitle
+        painter.drawText(QRectF(x0 + 8, y0 + 22, panel_w - 16, 14), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, sub_line)
+
+        bar_x = x0 + 12
+        bar_y = y0 + 42
+        bar_w = 18
+        bar_h = panel_h - 54
+        grad = QLinearGradient(bar_x, bar_y, bar_x, bar_y + bar_h)
+        for stop_pos, t_val in ((0.0, 1.0), (0.25, 0.75), (0.5, 0.5), (0.75, 0.25), (1.0, 0.0)):
+            r_c, g_c, b_c, _ = self._contour_colormap(t_val, alpha=1.0)
+            grad.setColorAt(stop_pos, QColor(int(r_c * 255), int(g_c * 255), int(b_c * 255)))
+        painter.setPen(QPen(border_col, 1.0))
+        painter.setBrush(grad)
+        painter.drawRect(QRectF(bar_x, bar_y, bar_w, bar_h))
+
+        painter.setFont(f_tick)
+        n_ticks = 5
+        for i_t in range(n_ticks):
+            frac = i_t / (n_ticks - 1)
+            val = c_max - frac * (c_max - c_min)
+            ty = bar_y + frac * bar_h
+            painter.setPen(QPen(border_col, 1.0))
+            painter.drawLine(int(bar_x + bar_w), int(ty), int(bar_x + bar_w + 4), int(ty))
+            painter.setPen(fg_main)
+            txt = f"{val:+.4g}" if abs(val) >= 1e-9 else "0"
+            painter.drawText(
+                QRectF(bar_x + bar_w + 8, ty - 7, panel_w - bar_w - 24, 14),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                txt,
+            )
+        painter.restore()
 
     def _draw_accel_overlay(self, accel_dict):
         """
@@ -9293,11 +10266,14 @@ void main() {
                        self.current_model.has_results and
                        self.current_model.results is not None)
 
+        _ltha_defl = self._is_ltha_deflected() and hasattr(self, 'ltha_tensor') and hasattr(self, 'ltha_node_map')
+        _ltha_step = int(getattr(self, 'ltha_current_step', 0)) if _ltha_defl else -1
         _cache_key = (
             mvp.tobytes(),
             can_deflect,
             self.anim_factor   if can_deflect else 0.0,
             self.deflection_scale if can_deflect else 0.0,
+            _ltha_step,
             len(self.current_model.nodes),
         )
 
@@ -9307,7 +10283,14 @@ void main() {
                 if self._get_visibility_state(node.x, node.y, node.z) != 2:
                     continue
                 nx, ny, nz = node.x, node.y, node.z
-                if can_deflect:
+                if _ltha_defl:
+                    l_idx = self.ltha_node_map.get(str(nid))
+                    if l_idx is not None:
+                        dv = self.ltha_tensor[l_idx, _ltha_step, :3]
+                        nx += float(dv[0]) * self.deflection_scale
+                        ny += float(dv[1]) * self.deflection_scale
+                        nz += float(dv[2]) * self.deflection_scale
+                elif can_deflect:
                     disp = self.current_model.results.get("displacements", {}).get(str(nid))
                     if disp:
                         nx += disp[0] * self.deflection_scale * self.anim_factor
@@ -9451,26 +10434,57 @@ void main() {
                         min_dist_cable = dist
                         hovered_cable = cid
 
+        hovered_area_corners_2d = None
         if hovered_node is None and hovered_elem is None and hovered_tendon is None and self.current_model.area_elements:
+            best_area_z = float("inf")
             for aeid, ae in self.current_model.area_elements.items():
                 if not self._pickable('area', aeid):
                     continue
-                                                                                
-                if getattr(self, 'view_deflected', False):
-                    if hasattr(ae.section, 'modeling_type') and ae.section.modeling_type == "Tributary Area":
+                if getattr(self, 'view_deflected', False) or getattr(self, 'shell_contour_active', False):
+                    if hasattr(ae.section, 'modeling_type') and ae.section.modeling_type in ("Tributary Area", "Code Based (TS 500)"):
                         continue
-                corner_screens = []
+                corner_world = []
                 for n in ae.nodes:
-                    s = node_screens.get(n.id)
-                    if s is None:
-                        s = self._project_to_screen(n.x, n.y, n.z, mvp, w, h)
+                    nx, ny, nz = n.x, n.y, n.z
+                    if _ltha_defl:
+                        l_idx = self.ltha_node_map.get(str(n.id))
+                        if l_idx is not None:
+                            dv = self.ltha_tensor[l_idx, _ltha_step, :3]
+                            nx += float(dv[0]) * self.deflection_scale
+                            ny += float(dv[1]) * self.deflection_scale
+                            nz += float(dv[2]) * self.deflection_scale
+                    elif can_deflect:
+                        disp = self.current_model.results.get("displacements", {}).get(str(n.id))
+                        if disp:
+                            nx += disp[0] * self.deflection_scale * self.anim_factor
+                            ny += disp[1] * self.deflection_scale * self.anim_factor
+                            nz += disp[2] * self.deflection_scale * self.anim_factor
+                    corner_world.append(np.array([nx, ny, nz], dtype=np.float64))
+                if len(corner_world) < 3:
+                    continue
+                ins = float(getattr(ae, 'insertion_offset', 0.0) or 0.0)
+                if ins:
+                    nv = np.cross(corner_world[2] - corner_world[0], corner_world[3] - corner_world[1]) if len(corner_world) == 4 else np.cross(corner_world[1] - corner_world[0], corner_world[2] - corner_world[0])
+                    nl = float(np.linalg.norm(nv))
+                    if nl > 1e-9:
+                        ins_sign = -1.0 if getattr(ae, 'reverse_local_3', False) else 1.0
+                        off_w = (nv / nl) * (ins * ins_sign)
+                        corner_world = [p + off_w for p in corner_world]
+                corner_screens = []
+                for p in corner_world:
+                    s = self._project_to_screen(p[0], p[1], p[2], mvp, w, h)
                     if s:
                         corner_screens.append(s)
                 if len(corner_screens) < 3:
                     continue
                 if self._point_in_polygon_2d(px, py, corner_screens):
-                    hovered_area = aeid
-                    break
+                    cen = np.mean(corner_world, axis=0)
+                    clip = np.dot(mvp, np.array([cen[0], cen[1], cen[2], 1.0]))
+                    ndc_z = float(clip[2] / clip[3]) if clip[3] > 1e-12 else float("inf")
+                    if ndc_z < best_area_z:
+                        best_area_z = ndc_z
+                        hovered_area = aeid
+                        hovered_area_corners_2d = corner_screens
 
         text = ""
         in_analysis = getattr(self.current_model, 'has_results', False)
@@ -9526,6 +10540,23 @@ void main() {
             n_corners = len(ae.nodes)
             shape = "Tri" if n_corners == 3 else ("Quad" if n_corners == 4 else f"{n_corners}-gon")
             text = f"AREA {hovered_area}  [{shape}]\nSection: {sec_name}\nThickness: {t_str}"
+            if getattr(self, 'shell_contour_active', False):
+                field = getattr(self, '_shell_contour_field', None)
+                c_map = field.get("corners_by_id") if isinstance(field, dict) else None
+                if c_map and hovered_area in c_map:
+                    c_vals = np.asarray(c_map[hovered_area], dtype=np.float64)
+                    if hovered_area_corners_2d and len(hovered_area_corners_2d) == 4 and len(c_vals) == 4:
+                        from core.shell_postprocess import inverse_bilinear_quad_2d, eval_bilinear_weights
+                        r_h, s_h = inverse_bilinear_quad_2d(px, py, hovered_area_corners_2d)
+                        val_pt = float(eval_bilinear_weights(r_h, s_h) @ c_vals)
+                    else:
+                        val_pt = float(np.mean(c_vals))
+                    lbl = field.get("label", "Value")
+                    unit = field.get("unit", "")
+                    text += (
+                        f"\n{lbl}: {val_pt:.4g} {unit}"
+                        f"\nMin / Max: {float(np.min(c_vals)):.4g} / {float(np.max(c_vals)):.4g} {unit}"
+                    )
 
         new_hover_data = {'text': text, 'x': px, 'y': py} if text else None
 
@@ -9571,7 +10602,7 @@ void main() {
             return self._build_ltha_extruded_metadata_slow()
 
     def _build_ltha_extruded_metadata_vec(self):
-        from core.properties import RectangularSection, CircularSection, TrapezoidalSection
+        from core.properties import RectangularSection, CircularSection, TrapezoidalSection, resolve_link_color
         opacity = self.display_config.get("extrude_opacity", 0.35)
         show_edges = self.display_config.get("show_edges", False)
         edge_c = np.array(self.display_config.get("edge_color", (0, 0, 0, 1)), dtype=np.float32)
@@ -9621,7 +10652,7 @@ void main() {
 
     def _build_ltha_extruded_metadata_slow(self):
         """Original python-loop implementation (kept as a fallback)."""
-        from core.properties import RectangularSection, CircularSection, TrapezoidalSection
+        from core.properties import RectangularSection, CircularSection, TrapezoidalSection, resolve_link_color
         
         ex_faces, ex_colors, ex_edges, ex_edge_colors = [], [], [], []
         map_E, map_P, map_off, map_Y, map_Z = [], [], [], [], []
@@ -10027,13 +11058,23 @@ void main() {
         cache = getattr(self, '_load_view_geometry', None)
         model = getattr(self, 'current_model', None)
         if (cache is not None and model is not None and not getattr(model, 'has_results', False)
-                and getattr(self, 'show_loads', False)
-                and hasattr(self.vbo_manager, 'upload_load_view_payload')
-                and self.vbo_manager.upload_load_view_payload(cache)):
-            _, mvp, width, height = self._area_load_projection()
-            if mvp is not None:
-                self.vbo_manager.update_load_view_factors(cache.profile_scales(mvp, width, height),
-                                                          width, height)
+                and getattr(self, 'show_loads', False)):
+            if getattr(self, '_freeze_visual_scale_on_zoom', False):
+                cache.apply_world_scale(self._visual_scale())
+                self.vbo_manager._load_view_gpu_active = False
+                self.vbo_manager.upload_load_geometry(
+                    cache.fill_positions.astype(np.float32),
+                    fc,
+                    ff,
+                    cache.line_positions.astype(np.float32),
+                    cache.line_colors.astype(np.float32),
+                )
+            elif (hasattr(self.vbo_manager, 'upload_load_view_payload')
+                  and self.vbo_manager.upload_load_view_payload(cache)):
+                _, mvp, width, height = self._area_load_projection()
+                if mvp is not None:
+                    self.vbo_manager.update_load_view_factors(cache.profile_scales(mvp, width, height),
+                                                              width, height)
 
         if not refresh_tributary:
             return

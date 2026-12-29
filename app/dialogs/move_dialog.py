@@ -21,7 +21,7 @@ from core.units import LENGTH_SCALES, unit_registry
 
 
 class MoveDialog(QDialog):
-    """Non-modal ETABS-style Move dialog for translating selected joints/objects."""
+    """Non-modal Move dialog for translating selected joints/objects."""
 
     signal_pick_points = pyqtSignal()
     signal_apply = pyqtSignal()

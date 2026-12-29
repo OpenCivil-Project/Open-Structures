@@ -189,7 +189,7 @@ class ShellSectionDialog(QDialog):
         mf.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         mat_layout, self._btnPlusMat, self.cboMat = _mat_row(self.model)
         mf.addRow("Material Name", mat_layout)
-        self.eMatAngle = QLineEdit("0.")
+        self.eMatAngle = QLineEdit("0")
         mf.addRow("Material Angle", self.eMatAngle)
         right.addWidget(grp_mat)
 
@@ -198,7 +198,7 @@ class ShellSectionDialog(QDialog):
         self.cboThin = QComboBox()
         self.cboThin.addItem("True Kirchhoff (DKQ)", "DKQ")
         self.cboThin.addItem("MITC4 (Mindlin)", "MITC4")
-        self.cboThin.setToolTip("True Kirchhoff (DKQ): discrete Kirchhoff quad (Batoz-Tahar). This is the SAP2000 thin-plate element.\n"
+        self.cboThin.setToolTip("True Kirchhoff (DKQ): discrete Kirchhoff quad (Batoz-Tahar) thin-plate formulation.\n"
                                 "MITC4: Reissner-Mindlin with shear tying; thin behaviour comes from a large shear stiffness.")
         thv.addWidget(self.cboThin)
         self.lblThinNote = QLabel("Thin types only. Thick types always use MITC4.")
@@ -364,14 +364,19 @@ class TributarySlabSectionDialog(QDialog):
 
         mat_layout, self._btnPlusMat, self.cboMat = _mat_row(self.model)
         tf.addRow("Material Name", mat_layout)
-        self.eMatAngle = QLineEdit("0.")
+        self.eMatAngle = QLineEdit("0")
         tf.addRow("Material Angle", self.eMatAngle)
+
+        self.load_dist_combo = QComboBox()
+        self.load_dist_combo.addItem("Two-Way", "Two-Way")
+        self.load_dist_combo.addItem("One-Way (Along Local 1)", "One-Way")
+        tf.addRow("Load Distribution", self.load_dist_combo)
 
         root.addWidget(grp)
 
         note = QLabel("Tributary load transfer only — not a FEM shell.\n"
-                       "Used to convert this slab's load into beam loads.")
-        note.setStyleSheet("color: #666; font-style: italic;")
+                      "Two-Way distributes to all perimeter beams; One-Way transfers along Local 1.")
+        note.setWordWrap(True)
         root.addWidget(note)
 
         br = QHBoxLayout()
@@ -394,6 +399,9 @@ class TributarySlabSectionDialog(QDialog):
             if i >= 0:
                 self.cboMat.setCurrentIndex(i)
         self.eMatAngle.setText(str(s.material_angle))
+        dist = getattr(s, "load_distribution", "Two-Way")
+        idx = self.load_dist_combo.findData(dist)
+        self.load_dist_combo.setCurrentIndex(idx if idx >= 0 else 0)
 
     def _on_ok(self):
         name = self.eName.text().strip()
@@ -413,8 +421,10 @@ class TributarySlabSectionDialog(QDialog):
             return
 
         mat = self.model.materials.get(self.cboMat.currentText())
+        dist = self.load_dist_combo.currentData() or "Two-Way"
         sec = ShellSection(name, mat, self._DEFAULT_SHELL_TYPE,
-                           th, th, ang, self.swatch.hex())
+                           th, th, ang, self.swatch.hex(),
+                           load_distribution=dist)
         
         sec.modeling_type = "Tributary Area"
 
@@ -486,7 +496,7 @@ class PlaneSectionDialog(QDialog):
         mf.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         mat_layout, self._btnPlusMat, self.cboMat = _mat_row(self.model)
         mf.addRow("Material Name", mat_layout)
-        self.eMatAngle = QLineEdit("0.")
+        self.eMatAngle = QLineEdit("0")
         mf.addRow("Material Angle", self.eMatAngle)
         root.addWidget(grp_mat)
 
@@ -618,7 +628,7 @@ class AsolidSectionDialog(QDialog):
         mf.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         mat_layout, self._btnPlusMat, self.cboMat = _mat_row(self.model)
         mf.addRow("Material Name", mat_layout)
-        self.eMatAngle = QLineEdit("0.")
+        self.eMatAngle = QLineEdit("0")
         mf.addRow("Material Angle", self.eMatAngle)
         root.addWidget(grp_mat)
 
@@ -634,7 +644,7 @@ class AsolidSectionDialog(QDialog):
         thv = QVBoxLayout(grp_th)
         arc_form = QFormLayout()
         arc_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
-        self.eArc = QLineEdit("0.")
+        self.eArc = QLineEdit("0")
         arc_form.addRow("Arc  (Degrees)", self.eArc)
         thv.addLayout(arc_form)
         lbl_note = QLabel("Note: A value of 0 for Arc means 1 radian")
@@ -851,7 +861,8 @@ class AreaSectionsManagerDialog(QDialog):
         if isinstance(src, ShellSection):
             new_sec = ShellSection(new_name, src.material, src.shell_type,
                                    src.membrane_thickness, src.bending_thickness,
-                                   src.material_angle, src.display_color)
+                                   src.material_angle, src.display_color,
+                                   load_distribution=getattr(src, "load_distribution", "Two-Way"))
         elif isinstance(src, PlaneSection):
             new_sec = PlaneSection(new_name, src.material, src.plane_type,
                                    src.incompatible_modes, src.thickness,

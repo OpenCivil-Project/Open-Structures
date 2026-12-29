@@ -38,6 +38,8 @@ class CmdAssignAreaInsertion(QUndoCommand):
 class AssignAreaInsertionPointDialog(QDialog):
     def __init__(self, main_window):
         super().__init__(main_window)
+        from app.ui.theme import apply_dialog_style
+        apply_dialog_style(self)
         self.main_window = main_window
         self.model = main_window.model
 
@@ -61,7 +63,7 @@ class AssignAreaInsertionPointDialog(QDialog):
 
         hint = QLabel("Positive moves the shell mid-surface toward +local 3\n"
                       "relative to the drawn joints. 0 = no offset.")
-        hint.setStyleSheet("color: #6c757d;")
+        hint.setObjectName("hint")
         g_layout.addWidget(hint)
 
         grp.setLayout(g_layout)

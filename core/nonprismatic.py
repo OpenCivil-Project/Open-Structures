@@ -3,14 +3,14 @@
 Pure Python + math (+ NumPy in Phase 2) with NO Qt imports so that both the
 desktop app and OpenSees portable exports can reuse it directly.
 
-AXIS MAPPING NOTE (ETABS -> OpenCivil):
+AXIS MAPPING NOTE (UI 3-2 -> OpenCivil internal 2-3):
 In OpenCivil (core/properties.py, element_library.py, OS_OP.py), local 2 (y)
 is horizontal width `b` and local 3 (z) is vertical depth `h`. Thus OpenCivil's
-`I22 = b*h^3/12` is depth-driven bending (what ETABS calls `I33`), while
-OpenCivil's `I33 = h*b^3/12` is width-driven bending (what ETABS calls `I22`).
-In the UI and segment definition, `ei33_variation` corresponds to ETABS's
+`I22 = b*h^3/12` is depth-driven bending (displayed as `I33`), while
+OpenCivil's `I33 = h*b^3/12` is width-driven bending (displayed as `I22`).
+In the UI and segment definition, `ei33_variation` corresponds to
 depth-driven EI33 and maps to OpenCivil internal `I22`; `ei22_variation`
-corresponds to ETABS's width-driven EI22 and maps to OpenCivil internal `I33`.
+corresponds to width-driven EI22 and maps to OpenCivil internal `I33`.
 """
 from __future__ import annotations
 
@@ -208,10 +208,10 @@ def interpolate_section_properties(
 ) -> dict:
     """Single source of truth for nonprismatic section interpolation at s in [0, 1].
 
-    Hypotheses (to be validated against ETABS in Phase 5):
+    Axis mapping:
       - Bending inertia: Linear / Parabolic / Cubic laws in `_vary_inertia`.
-        ETABS EI33 (depth-driven) -> OpenCivil I22;
-        ETABS EI22 (width-driven) -> OpenCivil I33.
+        UI EI33 (depth-driven) -> OpenCivil I22;
+        UI EI22 (width-driven) -> OpenCivil I33.
       - A, J, As2, As3, weight per length, mass per length: linear between ends.
     """
     s = min(1.0, max(0.0, float(s)))
@@ -227,7 +227,7 @@ def interpolate_section_properties(
     As2 = lerp(props_i["As2"], props_j["As2"])
     As3 = lerp(props_i["As3"], props_j["As3"])
 
-    # ETABS EI33 (depth-driven) -> OpenCivil I22; ETABS EI22 (width-driven) -> OpenCivil I33.
+    # UI EI33 (depth-driven) -> OpenCivil I22; UI EI22 (width-driven) -> OpenCivil I33.
     I22 = _vary_inertia(props_i["I22"], props_j["I22"], s, ei33_variation)
     I33 = _vary_inertia(props_i["I33"], props_j["I33"], s, ei22_variation)
 
@@ -352,7 +352,7 @@ def sample_nonprismatic_profile_at(
     """Sample (coords_yz, (y_shift, z_shift)) at axial coordinate `x_total` in [0, L_total].
 
     Segments lay out over the geometric clear span [eo_i, L_total - eo_j] between the
-    end-offset faces (independent of `rz_factor`, matching ETABS and OpenCivil's frame
+    end-offset faces (independent of `rz_factor`, matching OpenCivil's frame
     end-offset convention); inside [0, eo_i] and [L_total - eo_j, L_total] the profile
     is constant equal to the outer start/end section.
     """

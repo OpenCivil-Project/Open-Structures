@@ -8,7 +8,7 @@ from core.properties import (Material, RectangularSection, ISection, GeneralSect
                              TeeSection, ArbitrarySection, NonprismaticSection, NonprismaticSegment,
                              ShellSection, PlaneSection, AsolidSection,
                              AreaSection, TendonSection, ReinforcementData, NonlinearMaterialData,
-                             MaterialDamping, HingeProperty)
+                             MaterialDamping, HingeProperty, normalize_link_color)
 from core.nonprismatic import is_nonprismatic_section
 from core.grid import GridLines
 from core.boundary import apply_restraint, Restraint
@@ -63,14 +63,15 @@ class LoadPattern:
         self.seismic_data = None                                      
 
 class NodalLoad:
-    def __init__(self, node_id, pattern_name, fx=0, fy=0, fz=0, mx=0, my=0, mz=0):
+    def __init__(self, node_id, pattern_name, fx=0, fy=0, fz=0, mx=0, my=0, mz=0, coord_system="GLOBAL"):
         self.node_id = node_id
         self.pattern_name = pattern_name
         self.fx = fx; self.fy = fy; self.fz = fz
         self.mx = mx; self.my = my; self.mz = mz
+        self.coord_system = str(coord_system or "GLOBAL").strip().upper()
     
     def __repr__(self):
-        return f"NodalLoad(node={self.node_id}, pat={self.pattern_name}, Fz={self.fz})"
+        return f"NodalLoad(node={self.node_id}, pat={self.pattern_name}, Fz={self.fz}, coord={self.coord_system})"
 
 class MemberLoad:
     def __init__(self, element_id, pattern_name, wx=0, wy=0, wz=0, 
@@ -333,9 +334,15 @@ class StructuralModel:
         self._slab_counter += 1
         return new_slab
     
-    def add_area_element(self, nodes, section):
+    def add_area_element(self, nodes, section, local_axis_angle=0.0, reverse_local_3=False):
         """Creates and adds an AreaElement (Shell/Plane/Asolid) with a unique ID."""
-        new_area = AreaElement(self._area_elem_counter, nodes, section)
+        new_area = AreaElement(
+            self._area_elem_counter,
+            nodes,
+            section,
+            local_axis_angle=local_axis_angle,
+            reverse_local_3=reverse_local_3,
+        )
         self.area_elements[self._area_elem_counter] = new_area
         self._area_elem_counter += 1
         return new_area
@@ -374,13 +381,14 @@ class StructuralModel:
     def add_load_case(self, case):
         self.load_cases[case.name] = case
 
-    def assign_joint_load(self, node_id, pattern_name, fx=0, fy=0, fz=0, mx=0, my=0, mz=0, mode="replace"):
+    def assign_joint_load(self, node_id, pattern_name, fx=0, fy=0, fz=0, mx=0, my=0, mz=0, mode="replace", coord_system="GLOBAL"):
         """
         Assigns load to a node.
         mode: 'add' (accumulate), 'replace' (overwrite), 'delete' (remove)
         """
         if node_id not in self.nodes:
             raise KeyError(f"Node {node_id} does not exist.")
+        cs = str(coord_system or "GLOBAL").strip().upper()
             
         existing_indices = []
         for i, load in enumerate(self.loads):
@@ -405,31 +413,35 @@ class StructuralModel:
                 del self.loads[i]
             
             if any([fx, fy, fz, mx, my, mz]):
-                new_load = NodalLoad(node_id, pattern_name, fx, fy, fz, mx, my, mz)
+                new_load = NodalLoad(node_id, pattern_name, fx, fy, fz, mx, my, mz, coord_system=cs)
                 self.loads.append(new_load)
 
         elif mode == "add":
-                                                               
-            if existing_indices:
-                idx = existing_indices[0]
-                self.loads[idx].fx += fx
-                self.loads[idx].fy += fy
-                self.loads[idx].fz += fz
-                self.loads[idx].mx += mx
-                self.loads[idx].my += my
-                self.loads[idx].mz += mz
+            same_cs_idx = next(
+                (i for i in existing_indices
+                 if str(getattr(self.loads[i], "coord_system", "GLOBAL")).strip().upper() == cs),
+                None,
+            )
+            if same_cs_idx is not None:
+                self.loads[same_cs_idx].fx += fx
+                self.loads[same_cs_idx].fy += fy
+                self.loads[same_cs_idx].fz += fz
+                self.loads[same_cs_idx].mx += mx
+                self.loads[same_cs_idx].my += my
+                self.loads[same_cs_idx].mz += mz
             else:
-                 if any([fx, fy, fz, mx, my, mz]):
-                    new_load = NodalLoad(node_id, pattern_name, fx, fy, fz, mx, my, mz)
+                if any([fx, fy, fz, mx, my, mz]):
+                    new_load = NodalLoad(node_id, pattern_name, fx, fy, fz, mx, my, mz, coord_system=cs)
                     self.loads.append(new_load)
 
-    def assign_ground_displacement(self, node_id, pattern_name, ux=0, uy=0, uz=0, rx=0, ry=0, rz=0, mode="replace"):
+    def assign_ground_displacement(self, node_id, pattern_name, ux=0, uy=0, uz=0, rx=0, ry=0, rz=0, mode="replace", coord_system="GLOBAL"):
         """
         Assigns ground displacement to a node.
         mode: 'add' (accumulate), 'replace' (overwrite), 'delete' (remove)
         """
         if node_id not in self.nodes:
             raise KeyError(f"Node {node_id} does not exist.")
+        cs = str(coord_system or "GLOBAL").strip().upper()
             
         existing_indices = []
         for i, load in enumerate(self.loads):
@@ -447,21 +459,25 @@ class StructuralModel:
                 del self.loads[i]
             
             if any([ux, uy, uz, rx, ry, rz]):
-                new_disp = GroundDisplacement(node_id, pattern_name, ux, uy, uz, rx, ry, rz)
+                new_disp = GroundDisplacement(node_id, pattern_name, ux, uy, uz, rx, ry, rz, coord_system=cs)
                 self.loads.append(new_disp)
 
         elif mode == "add":
-            if existing_indices:
-                idx = existing_indices[0]
-                self.loads[idx].ux += ux
-                self.loads[idx].uy += uy
-                self.loads[idx].uz += uz
-                self.loads[idx].rx += rx
-                self.loads[idx].ry += ry
-                self.loads[idx].rz += rz
+            same_cs_idx = next(
+                (i for i in existing_indices
+                 if str(getattr(self.loads[i], "coord_system", "GLOBAL")).strip().upper() == cs),
+                None,
+            )
+            if same_cs_idx is not None:
+                self.loads[same_cs_idx].ux += ux
+                self.loads[same_cs_idx].uy += uy
+                self.loads[same_cs_idx].uz += uz
+                self.loads[same_cs_idx].rx += rx
+                self.loads[same_cs_idx].ry += ry
+                self.loads[same_cs_idx].rz += rz
             else:
-                 if any([ux, uy, uz, rx, ry, rz]):
-                    new_disp = GroundDisplacement(node_id, pattern_name, ux, uy, uz, rx, ry, rz)
+                if any([ux, uy, uz, rx, ry, rz]):
+                    new_disp = GroundDisplacement(node_id, pattern_name, ux, uy, uz, rx, ry, rz, coord_system=cs)
                     self.loads.append(new_disp)
                    
     def is_node_used(self, node_id):
@@ -673,8 +689,16 @@ class StructuralModel:
                     "min_saved_states": getattr(lc, 'min_saved_states', 1),
                     "max_saved_states": getattr(lc, 'max_saved_states', 100),
                     "save_positive_disp_only": getattr(lc, 'save_positive_disp_only', False),
-                    "continue_from_case": (None if lc.case_type == "Time History" and lc.th_subtype == "Linear"
-                                           else getattr(lc, 'continue_from_case', None)),
+                    "continue_from_case": (
+                        getattr(lc, 'continue_from_case', None)
+                        if not (lc.case_type == "Time History" and lc.th_subtype == "Linear")
+                        else (
+                            lc.continue_from_case
+                            if lc.continue_from_case
+                            and getattr(self.load_cases.get(lc.continue_from_case), "case_type", None) == "Linear Static"
+                            else None
+                        )
+                    ),
                     "load_application": getattr(lc, 'load_application', "Full Load"),
                     "disp_control_node_id": getattr(lc, 'disp_control_node_id', None),
                     "disp_control_dof": getattr(lc, 'disp_control_dof', "U1"),
@@ -838,11 +862,15 @@ class StructuralModel:
             node_dict = {
                 "id": n.id, "x": n.x, "y": n.y, "z": n.z,
                 "restraints": n.restraints, 
-                "diaphragm": getattr(n, 'diaphragm_name', None)  
+                "diaphragm": getattr(n, 'diaphragm_name', None),
+                "local_axes_angles": list(getattr(n, 'local_axes_angles', (0.0, 0.0, 0.0))),
+                "spring_coord_system": getattr(n, 'spring_coord_system', "LOCAL"),
             }
                                                       
             if getattr(n, 'spring_matrix', None) is not None:
                 node_dict["spring_matrix"] = n.spring_matrix.tolist()
+            if getattr(n, 'spring_damping_matrix', None) is not None and np.any(np.asarray(n.spring_damping_matrix) != 0):
+                node_dict["spring_damping_matrix"] = np.asarray(n.spring_damping_matrix, dtype=float).tolist()
             if getattr(n, 'mass', None) is not None and any(v > 0 for v in n.mass):
                 node_dict["mass"] = [float(v) for v in n.mass]
                 
@@ -859,17 +887,21 @@ class StructuralModel:
                 "r3": prop.get("r3", 0.0),
                 "is_fixed": prop.get("is_fixed", [False]*6),
                 "stiffness": prop.get("stiffness", np.zeros((6,6))).tolist(),
-                "damping": prop.get("damping", np.zeros((6,6))).tolist()
+                "damping": prop.get("damping", np.zeros((6,6))).tolist(),
+                "color": normalize_link_color(prop.get("color")),
             })
 
         _p(f"Saving {len(self.links)} links...")
         for lid, link in self.links.items():
-            data["links"].append({
+            link_entry = {
                 "id": lid,
                 "prop_name": link["prop_name"],
                 "nodes": link["nodes"],
                 "beta": link.get("beta", 0.0)
-            })
+            }
+            if link.get("color") is not None:
+                link_entry["color"] = normalize_link_color(link.get("color"))
+            data["links"].append(link_entry)
 
         _p(f"Saving {len(self.elements)} frame element(s) & releases...")
         for el_id in sorted(self.elements.keys()):
@@ -940,6 +972,8 @@ class StructuralModel:
                 "node_ids": [n.id for n in ae.nodes], 
                 "sec_name": ae.section.name,
                 "insertion_offset": getattr(ae, 'insertion_offset', 0.0),
+                "local_axis_angle": float(getattr(ae, 'local_axis_angle', 0.0) or 0.0),
+                "reverse_local_3": bool(getattr(ae, 'reverse_local_3', False)),
                 "solver_mesh": getattr(ae, 'solver_mesh', None)
             })
 
@@ -1036,7 +1070,8 @@ class StructuralModel:
                     "type": "nodal",
                     "node_id": load.node_id,
                     "fx": load.fx, "fy": load.fy, "fz": load.fz,
-                    "mx": load.mx, "my": load.my, "mz": load.mz
+                    "mx": load.mx, "my": load.my, "mz": load.mz,
+                    "coord": getattr(load, "coord_system", "GLOBAL"),
                 })
 
             elif isinstance(load, GroundDisplacement):
@@ -1044,7 +1079,8 @@ class StructuralModel:
                     "type": "ground_displacement",
                     "node_id": load.node_id,
                     "ux": load.ux, "uy": load.uy, "uz": load.uz,
-                    "rx": load.rx, "ry": load.ry, "rz": load.rz
+                    "rx": load.rx, "ry": load.ry, "rz": load.rz,
+                    "coord": getattr(load, "coord_system", "GLOBAL"),
                 })
 
             elif hasattr(load, 'cable_id'):
@@ -1099,7 +1135,8 @@ class StructuralModel:
                      "membrane_thickness": s.membrane_thickness,
                      "bending_thickness":  s.bending_thickness,
                      "thin_formulation": getattr(s, 'thin_formulation', "DKQ"),
-                     "modeling_type": getattr(s, 'modeling_type', "True FEM (Shell)")}      
+                     "modeling_type": getattr(s, 'modeling_type', "True FEM (Shell)"),
+                     "load_distribution": getattr(s, 'load_distribution', "Two-Way")}      
                     if isinstance(s, ShellSection) else {} ),
                                      
                 **( {"plane_type": s.plane_type,
@@ -1359,6 +1396,12 @@ class StructuralModel:
                 sec.membrane_thickness = d["membrane_thickness"]
                 sec.bending_thickness  = d["bending_thickness"]
                 sec.thin_formulation   = d.get("thin_formulation", "DKQ")
+                sec.modeling_type      = d.get("modeling_type", "True FEM (Shell)")
+                sec.load_distribution  = (
+                    "One-Way"
+                    if str(d.get("load_distribution", "Two-Way")).strip().lower().startswith("one")
+                    else "Two-Way"
+                )
             elif cls is PlaneSection:
                 sec.plane_type         = d["plane_type"]
                 sec.incompatible_modes = d["incompatible_modes"]
@@ -1371,6 +1414,7 @@ class StructuralModel:
             self.area_sections[sec.name] = sec
 
         _p(f"Loading {len(data.get('nodes', []))} nodes & boundary conditions...")
+        from core.joint_axes import normalize_joint_angles
         for n_data in data["nodes"]:
             n_id = n_data["id"]
             node = self.add_node(n_data["x"], n_data["y"], n_data["z"])
@@ -1378,11 +1422,17 @@ class StructuralModel:
             
             node.restraints = n_data["restraints"]
             if "diaphragm" in n_data: node.diaphragm_name = n_data["diaphragm"]
+            node.local_axes_angles = normalize_joint_angles(n_data.get("local_axes_angles"))
+            node.spring_coord_system = str(n_data.get("spring_coord_system", "LOCAL") or "LOCAL").strip().upper()
             
             if "spring_matrix" in n_data and n_data["spring_matrix"] is not None:
                 node.spring_matrix = np.array(n_data["spring_matrix"])
             else:
                 node.spring_matrix = None
+            if "spring_damping_matrix" in n_data and n_data["spring_damping_matrix"] is not None:
+                node.spring_damping_matrix = np.array(n_data["spring_damping_matrix"], dtype=float)
+            else:
+                node.spring_damping_matrix = None
             raw_mass = n_data.get("mass")
             if raw_mass is not None:
                 vals = [float(v) for v in raw_mass]
@@ -1418,10 +1468,13 @@ class StructuralModel:
                     membrane_thickness=s_data.get("membrane_thickness", 0.1),
                     bending_thickness=s_data.get("bending_thickness", 0.1),
                     material_angle=s_data.get("material_angle", 0.0),
-                    display_color=s_data.get("display_color", "#FF00FF")
+                    display_color=s_data.get("display_color", "#FF00FF"),
+                    load_distribution=s_data.get("load_distribution", "Two-Way"),
                 )
                 sec.modeling_type = s_data.get("modeling_type", "True FEM (Shell)")      
                 sec.thin_formulation = s_data.get("thin_formulation", "DKQ")
+                if "stiffness_modifiers" in s_data:
+                    sec.stiffness_modifiers = dict(s_data["stiffness_modifiers"])
             elif s_data["type"] == "PlaneSection":
                 sec = PlaneSection(
                     s_data["name"], mat,
@@ -1535,18 +1588,22 @@ class StructuralModel:
                 "r3": lp_data.get("r3", 0.0),
                 "is_fixed": lp_data.get("is_fixed", [False]*6),
                 "stiffness": np.array(lp_data.get("stiffness", np.zeros((6,6)))),
-                "damping": np.array(lp_data.get("damping", np.zeros((6,6))))
+                "damping": np.array(lp_data.get("damping", np.zeros((6,6)))),
+                "color": normalize_link_color(lp_data.get("color")),
             }
 
         _p("Loading link elements...")
         for link_data in data.get("links", []):
             lid = link_data["id"]
-            self.links[lid] = {
+            link_obj = {
                 "id": lid,
                 "prop_name": link_data["prop_name"],
                 "nodes": link_data["nodes"],
                 "beta": link_data.get("beta", 0.0)
             }
+            if link_data.get("color") is not None:
+                link_obj["color"] = normalize_link_color(link_data.get("color"))
+            self.links[lid] = link_obj
             self._link_counter = max(self._link_counter, lid + 1)
 
         _p("Loading area elements...")
@@ -1556,7 +1613,12 @@ class StructuralModel:
                 sec = self.area_sections.get(ae_data["sec_name"])
                 
                 if len(ae_nodes) >= 3 and sec:
-                    new_ae = self.add_area_element(ae_nodes, sec)
+                    new_ae = self.add_area_element(
+                        ae_nodes,
+                        sec,
+                        local_axis_angle=ae_data.get("local_axis_angle", 0.0),
+                        reverse_local_3=ae_data.get("reverse_local_3", False),
+                    )
                     del self.area_elements[new_ae.id]
                     new_ae.id = ae_data["id"]
                     new_ae.insertion_offset = ae_data.get("insertion_offset", 0.0)
@@ -1646,15 +1708,41 @@ class StructuralModel:
                 new_lc.modal_damping = lc_data.get("modal_damping", 0.05)
                 new_lc.damping = lc_data.get("ltha_damping", 0.05)
                 new_lc.ltha_loads = [tuple(x) for x in lc_data.get("ltha_loads", [])]
-                if c_type == "Time History":
+                if c_type == "LTHA":
+                    # Auto-migrate legacy LTHA cases to unified Linear Time History.
+                    new_lc.case_type = "Time History"
+                    new_lc.th_subtype = "Linear"
+                    new_lc.th_damping_mode = lc_data.get("th_damping_mode", "Modal")
+                    new_lc.th_zeta = float(lc_data.get("th_zeta", new_lc.damping))
+                    raw_th = lc_data.get("th_loads") or lc_data.get("ltha_loads", [])
+                    new_lc.th_loads = normalize_th_loads(raw_th) if raw_th else []
+                    new_lc.th_pattern_loads = normalize_th_pattern_loads(lc_data.get("th_pattern_loads", []))
+                    new_lc.th_initial_load_mode = lc_data.get("th_initial_load_mode", "Hold")
+                    new_lc.th_initial_conditions = normalize_th_initial_conditions(
+                        lc_data.get("th_initial_conditions", [])
+                    )
+                    if not lc_data.get("mass_source"):
+                        new_lc.mass_source = next((s["name"] for s in data.get("mass_sources", [])), "Default")
+                elif c_type == "Time History":
                     for key in TH_CASE_DEFAULTS:
                         if key in lc_data:
                             setattr(new_lc, key, lc_data[key])
                     new_lc.th_loads = normalize_th_loads(lc_data.get("th_loads", []))
+                    new_lc.th_pattern_loads = normalize_th_pattern_loads(lc_data.get("th_pattern_loads", []))
+                    new_lc.th_initial_conditions = normalize_th_initial_conditions(
+                        lc_data.get("th_initial_conditions", [])
+                    )
+                    if new_lc.th_initial_load_mode not in ("Hold", "Release"):
+                        new_lc.th_initial_load_mode = "Hold"
                     if not lc_data.get("mass_source"):
                         new_lc.mass_source = next((s["name"] for s in data.get("mass_sources", [])), "Default")
-                    if new_lc.th_subtype == "Linear":
-                        new_lc.continue_from_case = None
+                    if new_lc.th_subtype == "Linear" and new_lc.continue_from_case:
+                        pred_raw = next(
+                            (c for c in data.get("load_cases", []) if c.get("name") == new_lc.continue_from_case),
+                            None,
+                        )
+                        if pred_raw is None or pred_raw.get("type") != "Linear Static":
+                            new_lc.continue_from_case = None
 
                 self.load_cases[name] = new_lc
 
@@ -1768,14 +1856,16 @@ class StructuralModel:
                 if l_type == "nodal":
                     new_load = NodalLoad(load_data["node_id"], pattern_name, 
                                          load_data["fx"], load_data["fy"], load_data["fz"], 
-                                         load_data["mx"], load_data["my"], load_data["mz"])
+                                         load_data["mx"], load_data["my"], load_data["mz"],
+                                         coord_system=load_data.get("coord", load_data.get("coord_system", "GLOBAL")))
                     self.loads.append(new_load)
 
                 elif l_type == "ground_displacement":
                     new_disp = GroundDisplacement(
                         load_data["node_id"], pattern_name, 
                         load_data.get("ux", 0), load_data.get("uy", 0), load_data.get("uz", 0), 
-                        load_data.get("rx", 0), load_data.get("ry", 0), load_data.get("rz", 0)
+                        load_data.get("rx", 0), load_data.get("ry", 0), load_data.get("rz", 0),
+                        coord_system=load_data.get("coord", load_data.get("coord_system", "GLOBAL")),
                     )
                     self.loads.append(new_disp)
 
@@ -2619,6 +2709,8 @@ class StructuralModel:
 
             section = old_elem.section
             parent_ins = getattr(old_elem, 'insertion_offset', 0.0)
+            parent_angle = float(getattr(old_elem, 'local_axis_angle', 0.0) or 0.0)
+            parent_rev3 = bool(getattr(old_elem, 'reverse_local_3', False))
             parent_area_loads = [l for l in self.loads if getattr(l, 'area_id', None) == eid]
 
             node_grid = {}
@@ -2644,7 +2736,12 @@ class StructuralModel:
                     n3 = node_grid[i+1][j+1]
                     n4 = node_grid[i][j+1]
                     
-                    new_ae = self.add_area_element([n1, n2, n3, n4], section)
+                    new_ae = self.add_area_element(
+                        [n1, n2, n3, n4],
+                        section,
+                        local_axis_angle=parent_angle,
+                        reverse_local_3=parent_rev3,
+                    )
                     new_ae.insertion_offset = parent_ins
                     new_ae.solver_mesh = None
                     mesh_map["area_parent"][new_ae.id] = eid
@@ -2869,7 +2966,12 @@ class StructuralModel:
         sm = [getattr(a, 'solver_mesh', None) for a in aes]
         keep_sm = sm[0] if all(s == sm[0] for s in sm) else None
 
-        new_ae = self.add_area_element([self.nodes[c] for c in best], first.section)
+        new_ae = self.add_area_element(
+            [self.nodes[c] for c in best],
+            first.section,
+            local_axis_angle=getattr(first, 'local_axis_angle', 0.0),
+            reverse_local_3=getattr(first, 'reverse_local_3', False),
+        )
         new_ae.insertion_offset = getattr(first, 'insertion_offset', 0.0)
         new_ae.solver_mesh = dict(keep_sm) if keep_sm else None
         for (pat, cs), g in grav.items():
@@ -3587,7 +3689,7 @@ class StructuralModel:
     def divide_frame_at_intersections(self, element_id, joint_ids=None, frame_ids=None, tol=1e-4):
         """
         'Break at Intersections with Selected Joints and Straight Frames'.
-        (Area Edges / Solid Edges from the SAP2000 dialog are not supported
+        (Area Edges / Solid Edges are not supported
         in this version — this model has no solid elements, and area-edge
         intersection wasn't implemented.)
         """
@@ -3697,7 +3799,7 @@ class StructuralModel:
     def join_frames(self, element_ids, keep_props_from_id, tol=1e-4):
         """
         Merges 2+ selected, connected, collinear frame elements into one
-        frame — the SAP2000-style "Join Frames" (no dialog, acts on the
+        frame — "Join Frames" (no dialog, acts on the
         current selection). `keep_props_from_id` picks which selected
         frame's section/beta/offsets/cardinal point/etc. the merged frame
         inherits; end releases are always taken from whichever selected
@@ -3979,15 +4081,18 @@ TH_CASE_DEFAULTS = {
     "th_damping_mode": "Rayleigh", "th_t1": 0.0, "th_t2": 0.0, "th_zeta": 0.05,
     "th_rayleigh_override": False, "th_alpha_m": 0.0, "th_beta_k": 0.0,
     "th_rayleigh_stiffness": None, "th_output_stride": 1, "th_collapse_drift_limit": None,
+    "th_pattern_loads": [],
+    "th_initial_load_mode": "Hold",
+    "th_initial_conditions": [],
 }
 
 
 def normalize_th_loads(loads):
-    """Canonical OpenSees excitation directions; the multiplier converts the record to m/s²."""
+    """Canonical excitation directions; the multiplier converts the record to m/s²."""
     from math import isfinite
     directions = {"X": "U1", "Y": "U2", "Z": "U3", "U1": "U1", "U2": "U2", "U3": "U3"}
     rows, used = [], set()
-    for direction, function, scale in loads:
+    for direction, function, scale in (loads or []):
         dof = directions.get(str(direction).strip().upper())
         if not dof or dof in used:
             raise ValueError("Time History requires at most one motion per direction (U1, U2, U3).")
@@ -3996,6 +4101,57 @@ def normalize_th_loads(loads):
         rows.append((dof, str(function), float(scale)))
         used.add(dof)
     return rows
+
+
+def normalize_th_pattern_loads(rows):
+    """Canonical dynamic load-pattern rows: (pattern_name, function_name, scale, arrival_time_s)."""
+    from math import isfinite
+    out = []
+    for item in (rows or []):
+        if len(item) == 3:
+            pat, func, scale = item
+            arrival = 0.0
+        elif len(item) == 4:
+            pat, func, scale, arrival = item
+        else:
+            raise ValueError("Dynamic load pattern row must have (pattern, function, scale[, arrival_time]).")
+        pat_s, func_s = str(pat).strip(), str(func).strip()
+        sc = float(scale)
+        arr = float(arrival)
+        if not pat_s or not func_s or not isfinite(sc) or not isfinite(arr) or arr < 0.0:
+            raise ValueError(
+                f"Dynamic load pattern '{pat_s}' requires a valid pattern, function, finite scale, and nonnegative arrival time."
+            )
+        out.append((pat_s, func_s, sc, arr))
+    return out
+
+
+def normalize_th_initial_conditions(rows):
+    """Canonical joint initial conditions: (node_id, dof, u0, v0)."""
+    from math import isfinite
+    dof_map = {
+        "X": "U1", "Y": "U2", "Z": "U3",
+        "UX": "U1", "UY": "U2", "UZ": "U3",
+        "RX": "R1", "RY": "R2", "RZ": "R3",
+        "U1": "U1", "U2": "U2", "U3": "U3",
+        "R1": "R1", "R2": "R2", "R3": "R3",
+    }
+    out, used = [], set()
+    for item in (rows or []):
+        if len(item) != 4:
+            raise ValueError("Initial condition row must have (node_id, dof, u0, v0).")
+        nid = int(item[0])
+        dof = dof_map.get(str(item[1]).strip().upper())
+        if not dof:
+            raise ValueError(f"Invalid initial condition DOF: {item[1]!r}")
+        if (nid, dof) in used:
+            raise ValueError(f"Duplicate initial condition for joint {nid} {dof}.")
+        u0, v0 = float(item[2]), float(item[3])
+        if not (isfinite(u0) and isfinite(v0)):
+            raise ValueError(f"Initial conditions for joint {nid} {dof} must be finite.")
+        used.add((nid, dof))
+        out.append((nid, dof, u0, v0))
+    return out
 
 
 class LoadCase:
@@ -4059,7 +4215,7 @@ class LoadCase:
         self.ltha_loads = []
         self.th_loads = []
         for key, value in TH_CASE_DEFAULTS.items():
-            setattr(self, key, value)
+            setattr(self, key, copy.deepcopy(value))
 
     @property
     def th_rayleigh_stiffness(self):
@@ -4072,10 +4228,18 @@ class LoadCase:
         self._th_stiffness = value
 
     def time_history_settings(self):
-        settings = {key: getattr(self, key) for key in TH_CASE_DEFAULTS}
+        settings = {key: copy.deepcopy(getattr(self, key)) for key in TH_CASE_DEFAULTS}
         # Preserve an implicit subtype default across a save, reload and subtype change.
         settings["th_rayleigh_stiffness"] = self._th_stiffness
         settings["th_loads"] = normalize_th_loads(self.th_loads)
+        settings["th_pattern_loads"] = normalize_th_pattern_loads(getattr(self, "th_pattern_loads", []))
+        settings["th_initial_conditions"] = normalize_th_initial_conditions(
+            getattr(self, "th_initial_conditions", [])
+        )
+        mode = getattr(self, "th_initial_load_mode", "Hold")
+        if mode not in ("Hold", "Release"):
+            raise ValueError("th_initial_load_mode must be 'Hold' or 'Release'.")
+        settings["th_initial_load_mode"] = mode
         return settings
 
 class LoadCombination:

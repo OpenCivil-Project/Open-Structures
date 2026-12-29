@@ -749,7 +749,7 @@ class MaterialDampingDialog(QDialog):
         modal_group = QGroupBox("Modal Damping")
         modal_form = QHBoxLayout(modal_group)
         modal_form.addWidget(QLabel("Damping Ratio"))
-        self.modal_edit = QLineEdit("0.")
+        self.modal_edit = QLineEdit("0")
         modal_form.addWidget(self.modal_edit)
         modal_similar_btn = QPushButton("Make Other Damping Similar...")
         modal_similar_btn.clicked.connect(lambda: self._make_similar("modal"))
@@ -762,8 +762,8 @@ class MaterialDampingDialog(QDialog):
 
         visc_group = QGroupBox("Viscous Proportional Damping")
         visc_form = QFormLayout(visc_group)
-        self.visc_mass_edit = QLineEdit("0.")
-        self.visc_stiff_edit = QLineEdit("0.")
+        self.visc_mass_edit = QLineEdit("0")
+        self.visc_stiff_edit = QLineEdit("0")
         visc_form.addRow("Mass Coefficient", self.visc_mass_edit)
         visc_form.addRow("Stiffness Coefficient", self.visc_stiff_edit)
         visc_similar_btn = QPushButton("Make Other Damping Similar...")
@@ -774,8 +774,8 @@ class MaterialDampingDialog(QDialog):
 
         hyst_group = QGroupBox("Hysteretic Proportional Damping")
         hyst_form = QFormLayout(hyst_group)
-        self.hyst_mass_edit = QLineEdit("0.")
-        self.hyst_stiff_edit = QLineEdit("0.")
+        self.hyst_mass_edit = QLineEdit("0")
+        self.hyst_stiff_edit = QLineEdit("0")
         hyst_form.addRow("Mass Coefficient", self.hyst_mass_edit)
         hyst_form.addRow("Stiffness Coefficient", self.hyst_stiff_edit)
         hyst_similar_btn = QPushButton("Make Other Damping Similar...")
@@ -1219,7 +1219,7 @@ class ManderDataDialog(QDialog):
         self.bar_size_group.addButton(self.radio_bar_area)
         self.combo_bar_size = QComboBox()
         self.combo_bar_size.addItems(self._bar_items)
-        self.edit_bar_area = QLineEdit("0.")
+        self.edit_bar_area = QLineEdit("0")
         bar_form.addRow(self.radio_bar_size, self.combo_bar_size)
         bar_form.addRow(self.radio_bar_area, self.edit_bar_area)
         top_row.addWidget(self.bar_group)
@@ -1244,7 +1244,7 @@ class ManderDataDialog(QDialog):
         x_group = QGroupBox("Rectangular Core X-Direction Confinement Bar Data")
         x_form = QFormLayout(x_group)
         self.edit_num_x_legs = QLineEdit("2")
-        self.edit_x_spacing = QLineEdit("0.")
+        self.edit_x_spacing = QLineEdit("0")
         self.lbl_num_x_legs = QLabel("Number of X-Direction Tie Legs")
         x_form.addRow(self.lbl_num_x_legs, self.edit_num_x_legs)
         x_form.addRow(f"CL to CL Distance Between X-Direction Perimeter Tie Legs [{length_unit}]", self.edit_x_spacing)
@@ -1252,7 +1252,7 @@ class ManderDataDialog(QDialog):
         y_group = QGroupBox("Rectangular Core Y-Direction Confinement Bar Data")
         y_form = QFormLayout(y_group)
         self.edit_num_y_legs = QLineEdit("2")
-        self.edit_y_spacing = QLineEdit("0.")
+        self.edit_y_spacing = QLineEdit("0")
         self.lbl_num_y_legs = QLabel("Number of Y-Direction Tie Legs")
         y_form.addRow(self.lbl_num_y_legs, self.edit_num_y_legs)
         y_form.addRow(f"CL to CL Distance Between Y-Direction Perimeter Hoop Legs [{length_unit}]", self.edit_y_spacing)
@@ -1331,7 +1331,7 @@ class ManderDataDialog(QDialog):
         circ_layout = QVBoxLayout(circ_page)
         circ_geo_group = QGroupBox("Circular Core Confinement Bar Data")
         circ_geo_form = QFormLayout(circ_geo_group)
-        self.edit_core_diameter = QLineEdit("0.")
+        self.edit_core_diameter = QLineEdit("0")
         self.lbl_core_diameter = QLabel(f"Diameter of Hoops (CL to CL) [{length_unit}]")
         circ_geo_form.addRow(self.lbl_core_diameter, self.edit_core_diameter)
         circ_layout.addWidget(circ_geo_group)
@@ -1351,7 +1351,7 @@ class ManderDataDialog(QDialog):
         count_row.addWidget(self.edit_num_long_bars)
         count_row.addWidget(self.combo_long_bar_size)
         long_form.addRow(self.radio_long_count, count_row)
-        self.edit_total_long_area = QLineEdit("0.")
+        self.edit_total_long_area = QLineEdit("0")
         long_form.addRow(self.radio_long_area, self.edit_total_long_area)
         circ_layout.addWidget(long_group)
         self.geo_stack.addWidget(circ_page)
@@ -1360,10 +1360,10 @@ class ManderDataDialog(QDialog):
 
         self.gen_group = QGroupBox("General Confinement Bar Data")
         gen_form = QFormLayout(self.gen_group)
-        self.edit_fyh = QLineEdit("0.")
+        self.edit_fyh = QLineEdit("0")
         gen_form.addRow(f"Confinement Bar Yield Stress [{stress_unit}]", self.edit_fyh)
         self.lbl_tie_spacing = QLabel(f"Tie Longitudinal Spacing (CL to CL) [{length_unit}]")
-        self.edit_tie_spacing = QLineEdit("0.")
+        self.edit_tie_spacing = QLineEdit("0")
         gen_form.addRow(self.lbl_tie_spacing, self.edit_tie_spacing)
         self.btn_advanced_circular = QPushButton("Advanced tie geometry...")
         self.btn_advanced_circular.clicked.connect(self._open_advanced_tie_geometry)
@@ -2182,8 +2182,8 @@ class NonlinearMaterialDialog(QDialog):
         dp_group = QGroupBox("Drucker-Prager Parameters")
         self.dp_group = dp_group
         dp_form = QFormLayout(dp_group)
-        self.edit_friction = QLineEdit("0.")
-        self.edit_dilatational = QLineEdit("0.")
+        self.edit_friction = QLineEdit("0")
+        self.edit_dilatational = QLineEdit("0")
         dp_form.addRow("Friction Angle", self.edit_friction)
         dp_form.addRow("Dilatational Angle", self.edit_dilatational)
         root.addWidget(dp_group)
@@ -2320,9 +2320,9 @@ class NonlinearMaterialDialog(QDialog):
 
         key_group = QGroupBox("Key Points")
         key_layout = QVBoxLayout(key_group)
-        selection_style = """
-            QTableWidget { selection-background-color: #cce4f7; selection-color: black; }
-            QTableWidget::item:selected { background-color: #cce4f7; color: black; }
+        selection_style = f"""
+            QTableWidget {{ selection-background-color: {COLORS['selection_bg']}; selection-color: {COLORS['selection_text']}; }}
+            QTableWidget::item:selected {{ background-color: {COLORS['selection_bg']}; color: {COLORS['selection_text']}; }}
         """
         self.table_key_points = CopyableTableWidget(0, 3)
         self.table_key_points.setHorizontalHeaderLabels(["Strain", "Stress", "Point ID"])

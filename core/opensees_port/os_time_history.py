@@ -13,7 +13,8 @@ from core.opensees_port.os_dynamic_equilibrium import DynamicBalance
 from core.opensees_port import os_force_recovery as forces
 from core.opensees_port.os_story_shear import StoryAggregator
 from core.opensees_port.os_th_input import (
-    apply_masses, damping, estimate_undamaged_periods, excitation, resolved_mass_source_name,
+    apply_masses, assemble_pattern_force_maps, damping, estimate_undamaged_periods,
+    excitation_bundle, resolved_mass_source_name,
 )
 
 COMPONENTS = ("Fx","Fy","Fz","Mx","My","Mz")
@@ -56,6 +57,13 @@ class DriftChecks:
                 h = abs(conv.nodes[j]["z"]-conv.nodes[i]["z"])
                 if h > 1e-8:
                     self.pairs.append((i,j,h))
+            for sh in getattr(conv, "shells", ()):
+                nids = getattr(sh, "node_ids", ())
+                for k in range(len(nids)):
+                    i, j = nids[k], nids[(k + 1) % len(nids)]
+                    h = abs(conv.nodes[j]["z"] - conv.nodes[i]["z"])
+                    if h > 1e-8:
+                        self.pairs.append((i, j, h))
             if self.node is not None and self.dof <= 2:
                 roof = conv.nodes[self.node]
                 anchors = {n for n, nd in conv.nodes.items() if nd["restraints"][self.dof-1]}
@@ -99,8 +107,13 @@ class DriftChecks:
 
 
 class Recorder:
-    def __init__(self, conv, balance, motions, duration, case, count):
+    def __init__(self, conv, balance, motions, duration, case, count,
+                 pattern_loads=(), pattern_total_maps=None, pattern_fef_maps=None, pattern_wrenches=None):
         self.conv, self.balance, self.motions, self.duration = conv, balance, motions, duration
+        self.pattern_loads = list(pattern_loads or ())
+        self.pattern_total_maps = pattern_total_maps or {}
+        self.pattern_fef_maps = pattern_fef_maps or {}
+        self.pattern_wrenches = pattern_wrenches or {}
         self.nodes = [balance.tags[i] for i in balance.physical]
         self.history = defaultdict(list)
         self.bounds, self.frame_bounds = {}, {}
@@ -116,6 +129,50 @@ class Recorder:
         self.hinges = None
         self.stories = StoryAggregator(conv, self.nodes)
         self.last_saved_step = self.last_snapshot = None
+        self._shell_ids = []
+        self._shell_node_pos = None
+        self._shell_R = None
+        self._shell_xyz = None
+        self._shell_min = None
+        self._shell_max = None
+        self._shell_last = None
+        if getattr(conv, "shells", None):
+            from core.shell_postprocess import build_batch_recovery_operator
+            sids, snodes, r_batch, gp_xyz = build_batch_recovery_operator(conv.shells)
+            pos_by_nid = {nid: idx for idx, nid in enumerate(self.nodes)}
+            if sids and all(nid in pos_by_nid for row in snodes for nid in row):
+                self._shell_ids = sids
+                self._shell_node_pos = np.array(
+                    [[pos_by_nid[nid] for nid in row] for row in snodes], dtype=np.int32
+                )
+                self._shell_R = r_batch
+                self._shell_xyz = gp_xyz
+                self._shell_min = np.full((len(sids), 4, 8), np.inf, dtype=np.float64)
+                self._shell_max = np.full((len(sids), 4, 8), -np.inf, dtype=np.float64)
+
+    def _external_forces_at(self, t):
+        n_tags = len(self.balance.tags)
+        ext = np.zeros((n_tags, 6), dtype=float)
+        fef = np.zeros((n_tags, 6), dtype=float)
+        wrench = np.zeros(6, dtype=float)
+        for pl in self.pattern_loads:
+            factor = pl.at(t) * pl.scale
+            if factor == 0.0:
+                continue
+            tmap = self.pattern_total_maps.get(pl.pattern_name) or {}
+            fmap = self.pattern_fef_maps.get(pl.pattern_name) or {}
+            for nid, vec in tmap.items():
+                idx = self.balance.index.get(nid)
+                if idx is not None:
+                    ext[idx] += factor * vec
+            for nid, vec in fmap.items():
+                idx = self.balance.index.get(nid)
+                if idx is not None:
+                    fef[idx] += factor * vec
+            w = self.pattern_wrenches.get(pl.pattern_name)
+            if w is not None:
+                wrench += factor * w
+        return ext, fef, wrench
 
     def envelope(self, name, arr):
         if name not in self.bounds:
@@ -132,14 +189,23 @@ class Recorder:
         for m in self.motions:
             ag[m.dof-1],vg[m.dof-1] = m.at(t)
             ug[m.dof-1] = m.ground_displacement(t)
+        ext_force, member_fef, applied_wrench = self._external_forces_at(t)
         force_ground = ag
+        force_ext_total = np.sum(ext_force, axis=0)[:3]
         if self.balance.alpha != 1. and self.row:
             previous = self.row["time"]
             force_time = previous + self.balance.alpha*(t-previous)
             force_ground = np.zeros(6)
             for m in self.motions:
                 force_ground[m.dof-1] = m.at(force_time)[0]
-        u,v,a,reactions,base,base_damp,total,energy = self.balance.capture(ag, force_ground)
+            f_ext_alpha, _, _ = self._external_forces_at(force_time)
+            force_ext_total = np.sum(f_ext_alpha, axis=0)[:3]
+        u,v,a,reactions,base,base_damp,total,energy = self.balance.capture(
+            ag, force_ground,
+            ext_force=ext_force,
+            force_ext_total=force_ext_total,
+            member_fef=member_fef if self.pattern_loads else None,
+        )
         self.supports = list(reactions)
         r = np.array(list(reactions.values())).reshape(-1,6)
         for name,arr in (("displacements",u),("velocities_rel",v),("accelerations_rel",a),
@@ -147,7 +213,8 @@ class Recorder:
             self.envelope(name,arr)
         member = forces.capture_member_forces(self.conv,ops)
         self.row = dict(time=t,base_reaction_history=base,base_damping_history=base_damp,
-                        base_dynamic_history=total,ground_acceleration=ag,ground_velocity=vg,ground_displacement=ug,**energy)
+                        base_dynamic_history=total,applied_force_history=applied_wrench,
+                        ground_acceleration=ag,ground_velocity=vg,ground_displacement=ug,**energy)
         if self.stories.active:
             self.row.update(self.stories.compute(ops, u))
         for key,ids,values in (("node_",self.nodes,u),("vel_node_",self.nodes,v),("acc_node_",self.nodes,a),
@@ -169,6 +236,13 @@ class Recorder:
             _,_,lo,hi,elo,ehi = self.frame_bounds[eid]
             np.minimum(lo,values,out=lo); np.maximum(hi,values,out=hi)
             np.minimum(elo,ends,out=elo); np.maximum(ehi,ends,out=ehi)
+        shell_forces_now = None
+        if self._shell_R is not None:
+            u_shells = u[self._shell_node_pos].reshape(len(self._shell_ids), 24)
+            gp_now = np.einsum("egkj,ej->egk", self._shell_R, u_shells)
+            np.minimum(self._shell_min, gp_now, out=self._shell_min)
+            np.maximum(self._shell_max, gp_now, out=self._shell_max)
+            self._shell_last = gp_now
         self.state = dict(step=self.step,step_frac=t/self.duration,time_s=t,displacements=as_nodes(self.nodes,u),
                           reactions=as_nodes(self.supports,r),base_reaction=dict(zip(COMPONENTS,base.tolist())),
                           opensees_forces=member,hinge_states={})
@@ -189,6 +263,11 @@ class Recorder:
         if self.last_snapshot != self.step:
             if self.hinges:
                 self.state["hinge_states"] = self.hinges.capture(self.step)
+            if self._shell_last is not None and "shell_forces" not in self.state:
+                from core.shell_postprocess import format_gp_array_to_shell_forces_dict
+                self.state["shell_forces"] = format_gp_array_to_shell_forces_dict(
+                    self._shell_ids, self._shell_last, self._shell_xyz
+                )
             self.states.append(self.state)
             self.last_snapshot = self.step
 
@@ -222,6 +301,18 @@ class Recorder:
                 records[eid] = dict(stations=x.tolist(),L_clear=length,end_forces=e.tolist(),
                                     **{k:y.tolist() for k,y in zip(DIAGRAM,v.T)})
             result["opensees_forces_"+ext] = records
+        if self._shell_R is not None and np.all(np.isfinite(self._shell_min)):
+            from core.shell_postprocess import format_gp_array_to_shell_forces_dict
+            s_min = self._shell_min
+            s_max = self._shell_max
+            s_abs = np.maximum(np.abs(s_min), np.abs(s_max))
+            result["shell_forces_min"] = format_gp_array_to_shell_forces_dict(self._shell_ids, s_min, self._shell_xyz)
+            result["shell_forces_max"] = format_gp_array_to_shell_forces_dict(self._shell_ids, s_max, self._shell_xyz)
+            result["shell_forces_abs"] = format_gp_array_to_shell_forces_dict(self._shell_ids, s_abs, self._shell_xyz)
+            if "shell_forces" not in result and self._shell_last is not None:
+                result["shell_forces"] = format_gp_array_to_shell_forces_dict(
+                    self._shell_ids, self._shell_last, self._shell_xyz
+                )
         with path.open("w",encoding="utf8") as f:
             json.dump(result,f,allow_nan=False,separators=(",",":"))
 
@@ -317,6 +408,13 @@ def _run_silent_transient(conv, case, case_name, motions, dt, duration, progress
             h = abs(conv.nodes[nj]["z"] - conv.nodes[ni]["z"])
             if h > 1e-8:
                 pairs.append((ni, nj, h))
+        for sh in getattr(conv, "shells", ()):
+            nids = getattr(sh, "node_ids", ())
+            for k in range(len(nids)):
+                ni, nj = nids[k], nids[(k + 1) % len(nids)]
+                h = abs(conv.nodes[nj]["z"] - conv.nodes[ni]["z"])
+                if h > 1e-8:
+                    pairs.append((ni, nj, h))
 
     def _over_limit():
         if limit is None or not pairs:
@@ -370,6 +468,13 @@ def _run_silent_transient(conv, case, case_name, motions, dt, duration, progress
     return outcome, failed
 
 
+def init_conds_u0_list(conv, init_conds):
+    """Return all (nid, dof_1based, u0) entries when at least one u0 is nonzero."""
+    if not any(abs(u0) > 0.0 for _, _, u0, _ in init_conds):
+        return []
+    return [(int(nid), conv._dof_index(dof), float(u0)) for nid, dof, u0, _ in init_conds]
+
+
 def run_opensees_time_history_chain(oc_data, output_paths_by_case, terminal_case_name,
                                     progress_callback=None, *, cancel_check=None):
     """Run an OpenSees Time History case (and any chained predecessors) in a single domain."""
@@ -415,17 +520,55 @@ def run_opensees_time_history_chain(oc_data, output_paths_by_case, terminal_case
         if linear:
             th_chain = [terminal_case_name]
             static_chain = []
-            motions, dt, duration = excitation(oc_data, terminal_case)
+            motions, pattern_loads, init_conds, dt, duration = excitation_bundle(oc_data, terminal_case)
             count = max(1, math.ceil(duration / dt - 1e-12))
             progress("Building OpenSees model and assembling mass...", 2)
             conv = OpenCivilToOpenSees(oc_data)
-            conv.load_cases[terminal_case_name] = dict(terminal_case, loads=[], continue_from_case=None, nl_params={})
+            cont_name = (terminal_case.get("nl_params") or {}).get("continue_from_case") or terminal_case.get("continue_from_case")
+            pred_case = lcs.get(cont_name) if cont_name else None
+            if pred_case is not None and pred_case.get("type") == "Linear Static":
+                static_chain = [pred_case["name"]]
+                conv.load_cases[terminal_case_name] = dict(
+                    terminal_case, loads=[], continue_from_case=pred_case["name"], nl_params={"continue_from_case": pred_case["name"]}
+                )
+            else:
+                conv.load_cases[terminal_case_name] = dict(terminal_case, loads=[], continue_from_case=None, nl_params={})
             conv._transf_kind = {"None": "Linear", "P-Delta": "PDelta", "Large Displacements": "Corotational"}[
                 terminal_case.get("geom_nonlin", "None")
             ]
             conv.build_model(terminal_case_name)
-            pre_excitations = {terminal_case_name: (motions, dt, duration, count)}
+            pre_excitations = {terminal_case_name: (motions, pattern_loads, init_conds, dt, duration, count)}
             preload = {"verified_cases": [], "equilibrium": None, "failed": None}
+            if static_chain:
+                pred = lcs[static_chain[0]]
+                ts_tag, pat_tag = 1, 1
+                static_tags = []
+                for pat_name, scale in (pred.get("loads") or []):
+                    if scale == 0.0:
+                        continue
+                    conv._apply_self_weight_pattern(pat_name, ts_tag, pat_tag, float(scale))
+                    conv._apply_explicit_loads(pat_name, float(scale))
+                    static_tags.append((ts_tag, pat_tag))
+                    ts_tag += 1
+                    pat_tag += 1
+                ts_after, pat_after = conv._apply_ground_displacements(ts_tag, pat_tag)
+                if pat_after > pat_tag:
+                    static_tags.append((ts_tag, pat_tag))
+                setup_system()
+                ops.integrator("LoadControl", 1.0)
+                ops.algorithm("Linear")
+                ops.analysis("Static")
+                st = ops.analyze(1)
+                if st != 0:
+                    raise ValueError(f"Linear Static preload '{pred['name']}' failed (status={st}).")
+                if terminal_case.get("th_initial_load_mode", "Hold") == "Release":
+                    for t_t, p_t in static_tags:
+                        ops.remove("loadPattern", p_t)
+                        ops.remove("timeSeries", t_t)
+                    ops.setTime(0.0)
+                else:
+                    ops.loadConst("-time", 0.0)
+                preload["verified_cases"].append({"case": pred["name"], "role": "internal preload", "status": "balanced"})
         else:
             progress("Building OpenSees model and resolving case chain...", 2)
             conv, static_chain, _ = build_nonlinear_domain(
@@ -436,7 +579,7 @@ def run_opensees_time_history_chain(oc_data, output_paths_by_case, terminal_case
             chain_mass_source = None
             for cname in th_chain:
                 cobj = lcs[cname]
-                motions, dt, duration = excitation(oc_data, cobj)
+                motions, pattern_loads, init_conds, dt, duration = excitation_bundle(oc_data, cobj)
                 count = max(1, math.ceil(duration / dt - 1e-12))
                 settle_s = float(cobj.get("th_settle_buffer_s") or 0.0)
                 if not math.isfinite(settle_s) or settle_s < 0.0:
@@ -449,8 +592,11 @@ def run_opensees_time_history_chain(oc_data, output_paths_by_case, terminal_case
                         f"Chained Time History cases must share the same mass source "
                         f"('{chain_mass_source}' vs '{ms_name}' on '{cname}')."
                     )
-                pre_excitations[cname] = (motions, dt, duration, count)
-            preload = run_static_preloads(conv, static_chain, progress)
+                pre_excitations[cname] = (motions, pattern_loads, init_conds, dt, duration, count)
+            release_preload = bool(
+                static_chain and lcs[th_chain[0]].get("th_initial_load_mode", "Hold") == "Release"
+            )
+            preload = run_static_preloads(conv, static_chain, progress, release=release_preload)
             if preload["failed"]:
                 raise ValueError(f"Static preload failed: {preload['failed']}")
 
@@ -471,8 +617,46 @@ def run_opensees_time_history_chain(oc_data, output_paths_by_case, terminal_case
         for idx, cname in enumerate(th_chain):
             cur_case = lcs[cname]
             out_path = output_map.get(cname)
-            motions, dt, duration, count = pre_excitations[cname]
+            motions, pattern_loads, init_conds, dt, duration, count = pre_excitations[cname]
             settle_s = float(cur_case.get("th_settle_buffer_s") or 0.0) if (not linear and idx > 0) else 0.0
+
+            # Apply any direct initial joint displacements u0 via temporary static sp pull, then release.
+            u0_entries = [(nid, conv._dof_index(dof), u0) for nid, dof, u0, _ in init_conds if abs(u0) > 0.0]
+            if u0_entries:
+                clamped_dofs = set()
+                for nid, dof_i, u0 in init_conds_u0_list(conv, init_conds):
+                    if conv.nodes[nid]["restraints"][dof_i - 1] or not conv.active_dofs[dof_i - 1]:
+                        raise ValueError(f"Initial displacement on restrained/inactive DOF: joint {nid}, DOF {dof_i}.")
+                    clamped_dofs.add((nid, dof_i))
+                free_unclamped = sum(
+                    1
+                    for nid, nd in conv.nodes.items()
+                    for d in range(6)
+                    if conv.active_dofs[d] and not nd["restraints"][d] and (nid, d + 1) not in clamped_dofs
+                )
+                ic_tag = next_motion_tag
+                next_motion_tag += 1
+                ops.timeSeries("Linear", ic_tag)
+                ops.pattern("Plain", ic_tag, ic_tag)
+                for nid, dof_i, u0 in init_conds_u0_list(conv, init_conds):
+                    ops.sp(nid, dof_i, float(u0))
+                ops.wipeAnalysis()
+                if free_unclamped == 0 or not conv.diaphragm_slave_map:
+                    ops.constraints("Penalty", 1e15, 1e15)
+                else:
+                    ops.constraints("Transformation")
+                ops.numberer("RCM")
+                ops.system("BandGeneral")
+                n_ic_steps = 1 if linear else 10
+                ops.integrator("LoadControl", 1.0 / n_ic_steps)
+                ops.algorithm("Linear" if linear else "Newton")
+                ops.analysis("Static")
+                if ops.analyze(n_ic_steps) != 0:
+                    raise ValueError(f"Case '{cname}': failed to apply initial joint displacements.")
+                ops.remove("loadPattern", ic_tag)
+                ops.remove("timeSeries", ic_tag)
+                ops.setTime(0.0)
+                setup_system()
 
             if idx > 0:
                 ops.rayleigh(0.0, 0.0, 0.0, 0.0)
@@ -502,18 +686,104 @@ def run_opensees_time_history_chain(oc_data, output_paths_by_case, terminal_case
             if idx > 0:
                 ops.setTime(0.0)
 
-            active_tags = [next_motion_tag + i for i in range(len(motions))]
-            next_motion_tag += len(motions)
-            for m, ptag in zip(motions, active_tags):
+            active_tags = []
+            for m in motions:
+                ptag = next_motion_tag
+                next_motion_tag += 1
                 m.apply(ptag)
+                active_tags.append(ptag)
+            for pl in pattern_loads:
+                ptag = next_motion_tag
+                next_motion_tag += 1
+                pl.apply_to_domain(conv, ptag, ptag)
+                active_tags.append(ptag)
 
-            # Initialize relative accelerations for records with a nonzero first sample.
-            for nid in masses:
+            pat_total_maps, pat_fef_maps, pat_wrenches = assemble_pattern_force_maps(
+                oc_data, cname, [pl.pattern_name for pl in pattern_loads], anchor_path.parent
+            )
+
+            # Set initial nodal velocities v0 if specified.
+            for nid, dof_str, _, v0 in init_conds:
+                if abs(v0) > 0.0:
+                    dof_i = conv._dof_index(dof_str)
+                    if conv.nodes[nid]["restraints"][dof_i - 1] or not conv.active_dofs[dof_i - 1]:
+                        raise ValueError(f"Initial velocity on restrained/inactive DOF: joint {nid}, {dof_str}.")
+                    ops.setNodeVel(nid, dof_i, float(v0), "-commit")
+
+            # Initialize t=0+ relative accelerations for nonzero ground accel, dynamic load at t=0,
+            # released static preload, or direct initial conditions so step 1 has zero startup lag.
+            need_full_a0 = bool(
+                (static_chain and cur_case.get("th_initial_load_mode", "Hold") == "Release")
+                or init_conds
+                or any(abs(pl.at(0.0)) > 0.0 for pl in pattern_loads)
+            )
+            if need_full_a0:
+                all_tags = list(ops.getNodeTags())
+                tag_idx = {t: i for i, t in enumerate(all_tags)}
+                f_int0 = np.zeros((len(all_tags), 6), dtype=float)
+                for e in ops.getEleTags():
+                    ii = [tag_idx[n] for n in ops.eleNodes(e)]
+                    f_int0[ii] += np.asarray(ops.eleForce(e), dtype=float).reshape(-1, 6)
+                # Include initial nodal viscous element forces for nonzero v0.
+                # OpenSees Viscous eleForce at t=0 before first analyze() may still be 0,
+                # so also include C_elem * v0 via nodal damping when viscous tags exist.
+                if getattr(conv, "_viscous_ele_tags", ()) and any(abs(v0) > 0.0 for _, _, _, v0 in init_conds):
+                    from core.solver.modal.modal_engine import DataManager as _DM
+                    from core.solver.linear_static.assembler import GlobalAssembler as _GA
+                    from tempfile import NamedTemporaryFile as _NTF
+                    with _NTF(mode="w", encoding="ascii", dir=anchor_path.parent, suffix=".mf", delete=False) as _tf:
+                        try:
+                            json.dump(oc_data, _tf, ensure_ascii=True)
+                            _tf.close()
+                            _dm = _DM(_tf.name)
+                            _dm.process_all(case_name=cname)
+                            _C_el = _GA(_dm).build_element_damping_matrix()
+                            _v_full = np.zeros(_dm.total_dofs, dtype=float)
+                            for _nid in masses:
+                                _idx = _dm.node_id_to_idx.get(_nid)
+                                if _idx is not None:
+                                    _v_full[_idx * 6 : _idx * 6 + 6] = ops.nodeVel(_nid)
+                            _fc = np.asarray(_C_el @ _v_full).ravel()
+                            for _nid in masses:
+                                _idx = _dm.node_id_to_idx.get(_nid)
+                                _ti = tag_idx.get(_nid)
+                                if _idx is not None and _ti is not None:
+                                    f_int0[_ti] += _fc[_idx * 6 : _idx * 6 + 6]
+                        finally:
+                            _tf.close()
+                            Path(_tf.name).unlink(missing_ok=True)
+                f_ext0 = np.zeros((len(all_tags), 6), dtype=float)
+                for pl in pattern_loads:
+                    fac = pl.at(0.0) * pl.scale
+                    if fac == 0.0:
+                        continue
+                    for nid, vec in (pat_total_maps.get(pl.pattern_name) or {}).items():
+                        ii = tag_idx.get(nid)
+                        if ii is not None:
+                            f_ext0[ii] += fac * vec
+                ag0 = np.zeros(6, dtype=float)
                 for m in motions:
-                    d = m.dof - 1
-                    if conv.active_dofs[d] and not conv.nodes[nid]["restraints"][d] and m.values[0]:
-                        base_a = float(ops.nodeAccel(nid, m.dof)) if idx > 0 else 0.0
-                        ops.setNodeAccel(nid, m.dof, base_a - float(m.values[0]), "-commit")
+                    ag0[m.dof - 1] = float(m.values[0])
+                alpha_m = float(config.get("alpha_M", 0.0))
+                for nid, m_vec in masses.items():
+                    if nid in conv._diaph_slave_ids:
+                        continue
+                    ni = tag_idx.get(nid)
+                    if ni is None:
+                        continue
+                    vel0 = np.asarray(ops.nodeVel(nid), dtype=float)
+                    for d in range(6):
+                        if conv.active_dofs[d] and not conv.nodes[nid]["restraints"][d] and m_vec[d] > 0.0:
+                            unbal = f_ext0[ni, d] - f_int0[ni, d] - alpha_m * m_vec[d] * vel0[d]
+                            a0 = unbal / m_vec[d] - ag0[d]
+                            ops.setNodeAccel(nid, d + 1, float(a0), "-commit")
+            else:
+                for nid in masses:
+                    for m in motions:
+                        d = m.dof - 1
+                        if conv.active_dofs[d] and not conv.nodes[nid]["restraints"][d] and m.values[0]:
+                            base_a = float(ops.nodeAccel(nid, m.dof)) if idx > 0 else 0.0
+                            ops.setNodeAccel(nid, m.dof, base_a - float(m.values[0]), "-commit")
 
             if out_path is None:
                 outcome, failed_rec = _run_silent_transient(
@@ -540,8 +810,20 @@ def run_opensees_time_history_chain(oc_data, output_paths_by_case, terminal_case
                         th_settle_buffer_s=settle_s,
                         element_settings_case=terminal_case_name,
                     )
-                balance = DynamicBalance(conv, masses, modal, config.get("alpha_M", 0.0), hht_alpha)
-                recorder = Recorder(conv, balance, motions, duration, cur_case, count)
+                preload_is_held = not bool(
+                    (static_chain and cur_case.get("th_initial_load_mode", "Hold") == "Release")
+                    or any(abs(u0) > 0.0 for _, _, u0, _ in init_conds)
+                )
+                balance = DynamicBalance(
+                    conv, masses, modal, config.get("alpha_M", 0.0), hht_alpha, preload_held=preload_is_held
+                )
+                recorder = Recorder(
+                    conv, balance, motions, duration, cur_case, count,
+                    pattern_loads=pattern_loads,
+                    pattern_total_maps=pat_total_maps,
+                    pattern_fef_maps=pat_fef_maps,
+                    pattern_wrenches=pat_wrenches,
+                )
                 if not linear:
                     from core.opensees_port.os_hinge_results import OpenSeesHingeRecorder
 

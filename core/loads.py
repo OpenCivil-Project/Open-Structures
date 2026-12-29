@@ -25,6 +25,10 @@ class NodalLoad:
     mx: float = 0.0
     my: float = 0.0
     mz: float = 0.0
+    coord_system: str = "GLOBAL"
+
+    def __post_init__(self):
+        self.coord_system = str(self.coord_system or "GLOBAL").strip().upper()
 
 @dataclass
 class MemberLoad:
@@ -121,6 +125,10 @@ class GroundDisplacement:
     rx: float = 0.0
     ry: float = 0.0
     rz: float = 0.0
+    coord_system: str = "GLOBAL"
+
+    def __post_init__(self):
+        self.coord_system = str(self.coord_system or "GLOBAL").strip().upper()
 
 class CableDistributedLoad:
     """Stores a distributed load assigned to a cable object."""

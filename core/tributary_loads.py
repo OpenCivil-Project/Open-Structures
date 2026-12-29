@@ -50,8 +50,15 @@ class TributaryLoadGenerator(QObject):
                 val = load.uniform_load
                 if direction == "GRAVITY":
                     q_total += val                                      
-                elif direction in ["GLOBAL Z", "LOCAL 3"]:
-                    q_total -= val                                                    
+                elif direction == "GLOBAL Z":
+                    q_total -= val
+                elif direction == "LOCAL 3":
+                    try:
+                        axes = area_elem.get_local_axes(self.model.nodes) if hasattr(area_elem, 'get_local_axes') else None
+                    except (ValueError, TypeError):
+                        axes = None
+                    e3_z = float(axes[2, 2]) if axes is not None else 1.0
+                    q_total -= val * e3_z                                                    
                     
             elif hasattr(load, 'gz') and load.gz != 0.0 and hasattr(sec, 'membrane_thickness') and sec.material:
                 q_total -= (load.gz * sec.membrane_thickness * sec.material.density)
@@ -119,8 +126,23 @@ class TributaryLoadGenerator(QObject):
 
             live_area_ids.add(area.id)
 
+            load_dist = getattr(area.section, "load_distribution", "Two-Way")
+            load_dist = "One-Way" if str(load_dist).strip().lower().startswith("one") else "Two-Way"
+            try:
+                axes = area.get_local_axes(self.model.nodes) if hasattr(area, 'get_local_axes') else None
+            except (ValueError, TypeError):
+                axes = None
+            if axes is not None:
+                v1_xy = np.asarray(axes[0, :2], dtype=float)
+                n1 = float(np.linalg.norm(v1_xy))
+                dir_1_xy = (float(v1_xy[0] / n1), float(v1_xy[1] / n1)) if n1 > 1e-9 else (1.0, 0.0)
+            else:
+                dir_1_xy = (1.0, 0.0)
+
             geom_sig = (
                 self.grid_density, self.num_bins,
+                load_dist,
+                round(dir_1_xy[0], 6), round(dir_1_xy[1], 6),
                 tuple((round(n.x, 4), round(n.y, 4), round(n.z, 4)) for n in area.nodes),
                 tuple(b.id for b in potential_beams),
                 tuple((round(b.node_i.x, 4), round(b.node_i.y, 4), round(b.node_j.x, 4), round(b.node_j.y, 4)) for b in potential_beams),
@@ -140,7 +162,9 @@ class TributaryLoadGenerator(QObject):
                     'min_y': min_y, 'max_y': max_y,
                     'z_val': z_val,
                     'nodes_xy': nodes_xy,
-                    'beams': beams_data
+                    'beams': beams_data,
+                    'load_distribution': load_dist,
+                    'local_1_xy': dir_1_xy,
                 }
 
                 cache[area.id] = {'sig': geom_sig, 'pending': True} 
@@ -257,6 +281,13 @@ class TributaryLoadGenerator(QObject):
             else:
                 distances = [0.0, 0.5, 1.0]
                 magnitudes = [y_vals[0], y_vals[0], y_vals[0]]
+
+            # Conserve exact vertical force transferred to this beam under trapezoidal integration.
+            f_beam_exact = float(np.sum(summed_magnitudes)) * (L_total * bin_length_rel)
+            i_trap = float(np.trapz(magnitudes, distances)) * L_total
+            if abs(i_trap) > 1e-12 and abs(f_beam_exact) > 1e-12:
+                scale_cons = f_beam_exact / i_trap
+                magnitudes = [w * scale_cons for w in magnitudes]
                                                         
             new_load = MemberLoad(
                 element_id=beam_id, pattern_name=pattern_name,

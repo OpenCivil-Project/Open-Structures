@@ -4,12 +4,14 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt, pyqtSignal
 from core.units import unit_registry
+from app.ui.theme import apply_dialog_style, COLORS
 
 class NodeResultsDialog(QDialog):
     signal_mode_changed = pyqtSignal(str) 
 
     def __init__(self, node_id, model, parent=None):
         super().__init__(parent)
+        apply_dialog_style(self)
         self.setWindowTitle(f"Joint {node_id} Results")
         self.setWindowFlags(Qt.WindowType.Tool) 
         self.resize(380, 300) 
@@ -28,7 +30,7 @@ class NodeResultsDialog(QDialog):
         
         top_layout = QHBoxLayout()
         lbl_case = QLabel("Load Case/Mode:")
-        lbl_case.setStyleSheet("font-weight: bold; color: #555;")
+        lbl_case.setStyleSheet(f"font-weight: bold; color: {COLORS['text_secondary']};")
         self.combo_cases = QComboBox()
         self.combo_cases.currentIndexChanged.connect(self.on_case_changed)
         top_layout.addWidget(lbl_case)
@@ -39,7 +41,7 @@ class NodeResultsDialog(QDialog):
         scrub_layout = QHBoxLayout(self.scrubber_widget)
         scrub_layout.setContentsMargins(0, 2, 0, 2)
         self.lbl_step_title = QLabel("Step:")
-        self.lbl_step_title.setStyleSheet("font-weight: bold; color: #555;")
+        self.lbl_step_title.setStyleSheet(f"font-weight: bold; color: {COLORS['text_secondary']};")
         self.slider_step = QSlider(Qt.Orientation.Horizontal)
         self.spin_step = QSpinBox()
         self.slider_step.valueChanged.connect(self._on_scrubber_changed)
@@ -68,7 +70,7 @@ class NodeResultsDialog(QDialog):
         self.txt_ry = QLabel("Rot Y [rad]:") 
         self.txt_rz = QLabel("Rot Z [rad]:") 
 
-        val_style = "color: #0078D7; font-family: Consolas; font-weight: bold; font-size: 11pt;"
+        val_style = f"color: {COLORS['accent']}; font-family: Consolas; font-weight: bold; font-size: 11pt;"
         self.lbl_ux = QLabel("0.000000"); self.lbl_ux.setStyleSheet(val_style)
         self.lbl_uy = QLabel("0.000000"); self.lbl_uy.setStyleSheet(val_style)
         self.lbl_uz = QLabel("0.000000"); self.lbl_uz.setStyleSheet(val_style)
@@ -91,7 +93,7 @@ class NodeResultsDialog(QDialog):
         layout.addLayout(grid)
         
         self.lbl_info = QLabel("")
-        self.lbl_info.setStyleSheet("color: #666; font-size: 11px; margin-top: 10px;")
+        self.lbl_info.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 11px; margin-top: 10px;")
         self.lbl_info.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.lbl_info)
 
@@ -138,8 +140,8 @@ class NodeResultsDialog(QDialog):
                 is_nl_multistep = (info_type == "Nonlinear Static" and bool(data.get("saved_states")))
                 if "rsa_info" in data:
                     display_name += f" (RSA Envelope)"
-                elif info_type == "Linear Time History Analysis":
-                    display_name += f" (LTHA Envelope)"
+                elif info_type in ("Linear Time History Analysis", "Time History"):
+                    display_name += f" (Time History Envelope)"
                 elif info_type == "Nonlinear Static":
                     geom_type = data.get("info", {}).get("geom_nonlin", "None")
                     display_name += f" ({geom_type})"
@@ -149,8 +151,8 @@ class NodeResultsDialog(QDialog):
                 if case_name == current_case_name:
                     target_idx = self.combo_cases.count() - 1
 
-                if info_type == "Linear Time History Analysis":
-                    self.combo_cases.addItem(f"{case_name} - LTHA Live", {"path": path, "mode": "LTHA_LIVE"})
+                if info_type in ("Linear Time History Analysis", "Time History"):
+                    self.combo_cases.addItem(f"{case_name} - Time History Live", {"path": path, "mode": "LTHA_LIVE"})
                     if case_name == current_case_name and getattr(self.canvas, 'ltha_mode', False):
                         target_idx = self.combo_cases.count() - 1
 

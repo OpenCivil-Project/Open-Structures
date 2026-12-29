@@ -5,6 +5,7 @@ import pyqtgraph as pg
 from pyqtgraph import mkPen, mkBrush
 import numpy as np
 from core.units import unit_registry
+from app.ui.theme import apply_dialog_style, COLORS, style_pyqtgraph
 
 DOF_LABELS = ["UX", "UY", "UZ", "RX", "RY", "RZ"]
 
@@ -22,6 +23,7 @@ class LTHANodeGraphDialog(QDialog):
 
     def __init__(self, node_id, canvas, parent=None):
         super().__init__(parent)
+        apply_dialog_style(self)
         self.node_id      = str(node_id)
         self.canvas       = canvas
         self.current_dof  = 0
@@ -72,7 +74,7 @@ class LTHANodeGraphDialog(QDialog):
 
         self.lbl_current = QLabel("t = —   |   val = —")
         self.lbl_current.setStyleSheet(
-            "font-family: Consolas; color: #0055AA;"
+            f"font-family: Consolas; color: {COLORS['accent']};"
             "font-weight: bold; font-size: 11px;")
         top.addWidget(self.lbl_current)
 
@@ -91,27 +93,21 @@ class LTHANodeGraphDialog(QDialog):
         sep.setFrameShadow(QFrame.Shadow.Sunken)
         layout.addWidget(sep)
 
-        self.plot_widget = pg.PlotWidget(background='w')
+        self.plot_widget = pg.PlotWidget()
         self.plot_widget.hideButtons()
         self.plot_widget.showGrid(x=True, y=True, alpha=0.20)
         self.plot_widget.setLabel('bottom', 'Time (s)')
-
-        pi = self.plot_widget.getPlotItem()
-        for ax in ('left', 'bottom', 'right', 'top'):
-            axis = pi.getAxis(ax)
-            if axis:
-                axis.setPen(mkPen('k'))
-                axis.setTextPen(mkPen('k'))
+        style_pyqtgraph(self.plot_widget)
 
         self._zero_line = pg.InfiniteLine(
-            pos=0, angle=0, pen=mkPen('#bbbbbb', width=1))
+            pos=0, angle=0, pen=mkPen(COLORS['border'], width=1))
         self.plot_widget.addItem(self._zero_line)
 
         self._curve_full = self.plot_widget.plot(
-            pen=mkPen('#0055AA', width=1.8))
+            pen=mkPen(COLORS['accent'], width=1.8))
 
         self._curve_seis = self.plot_widget.plot(
-            pen=mkPen('#0055AA', width=1.8))
+            pen=mkPen(COLORS['accent'], width=1.8))
         self._curve_seis.setVisible(False)
 
         self._peak_scatter = pg.ScatterPlotItem(

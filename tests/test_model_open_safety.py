@@ -698,6 +698,8 @@ class ModelOpenSafetyTests(unittest.TestCase):
                     assert window.model is old
                     assert error.call_count == 1
                     window.on_close_project()
+                    assert window.model is not None and window.model.name == 'Second file'
+                    window.on_close_project()
                     assert window.model is None
                     assert window.canvas.current_model is None
                     assert window.canvas2.current_model is None

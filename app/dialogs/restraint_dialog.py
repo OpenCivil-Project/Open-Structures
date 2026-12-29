@@ -4,21 +4,13 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout,
 from PyQt6.QtCore import Qt, QRect, QPoint, QSize
 from PyQt6.QtGui import QLinearGradient, QPainter, QColor, QPen, QBrush, QFont, QPainterPath, QPolygon
 from app.commands import CmdAssignRestraints
+from app.ui.theme import apply_dialog_style, COLORS
 
 class SupportCard(QFrame):
     """
     Clickable card that draws a structural support diagram via QPainter.
     support_type: "fixed" | "pinned" | "roller" | "free"
     """
-
-    HATCH_COLOR   = QColor("#000000")
-    GROUND_COLOR  = QColor("#444444")
-    MEMBER_COLOR  = QColor("#000000")
-    WHEEL_COLOR   = QColor("#000000")
-    SELECT_COLOR  = QColor("#1976D2")
-    BG_NORMAL     = QColor("#F5F5F5")
-    BG_HOVER      = QColor("#E3F2FD")
-    BG_SELECTED   = QColor("#BBDEFB")
 
     def __init__(self, support_type: str, label: str, parent=None):
         super().__init__(parent)
@@ -54,32 +46,36 @@ class SupportCard(QFrame):
         w, h = self.width(), self.height()
 
         if self.selected:
-            bg = self.BG_SELECTED
-            border = self.SELECT_COLOR
+            bg = QColor(COLORS["selection_bg"])
+            border = QColor(COLORS["accent_border"])
             bw = 2
         elif self._hovered:
-            bg = self.BG_HOVER
-            border = QColor("#90CAF9")
+            bg = QColor(COLORS["bg_btn_hover_solid"])
+            border = QColor(COLORS["accent_border"])
             bw = 1
         else:
-            bg = self.BG_NORMAL
-            border = QColor("#CCCCCC")
+            bg = QColor(COLORS["bg_panel"])
+            border = QColor(COLORS["border"])
             bw = 1
 
         p.setBrush(QBrush(bg))
         p.setPen(QPen(border, bw))
         p.drawRoundedRect(2, 2, w - 4, h - 4, 6, 6)
 
+        self._member_color = QColor(COLORS["text_primary"])
+        self._hatch_color = QColor(COLORS["text_primary"])
+        self._ground_color = QColor(COLORS["text_secondary"])
+        self._wheel_color = QColor(COLORS["text_primary"])
         self._draw_support(p, w, 70)
 
         lbl_y = 72
         if self.selected:
-            p.setPen(QPen(self.SELECT_COLOR))
+            p.setPen(QPen(QColor(COLORS["text_on_accent"])))
             font = QFont()
             font.setBold(True)
             font.setPointSize(8)
         else:
-            p.setPen(QPen(QColor("#333333")))
+            p.setPen(QPen(QColor(COLORS["text_primary"])))
             font = QFont()
             font.setPointSize(8)
         p.setFont(font)
@@ -96,12 +92,12 @@ class SupportCard(QFrame):
 
         support_y = diagram_h - 22                                               
 
-        p.setPen(QPen(self.MEMBER_COLOR, 3, Qt.PenStyle.SolidLine,
+        p.setPen(QPen(self._member_color, 3, Qt.PenStyle.SolidLine,
                       Qt.PenCapStyle.RoundCap))
         p.drawLine(cx, node_y, cx, support_y)
 
         if self.support_type != "fixed":
-            p.setBrush(QBrush(self.MEMBER_COLOR))
+            p.setBrush(QBrush(self._member_color))
             p.setPen(Qt.PenStyle.NoPen)
             p.drawEllipse(cx - 4, node_y - 4, 8, 8)
 
@@ -120,13 +116,13 @@ class SupportCard(QFrame):
                                                                 
         ground_y = tip_y + 24 
         
-        p.setPen(QPen(self.MEMBER_COLOR, 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.setPen(QPen(self._member_color, 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawLine(cx, tip_y, cx, ground_y)
 
-        p.setPen(QPen(self.HATCH_COLOR, 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.setPen(QPen(self._hatch_color, 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawLine(cx - half, ground_y, cx + half, ground_y)
 
-        p.setPen(QPen(self.GROUND_COLOR, 1))
+        p.setPen(QPen(self._ground_color, 1))
         for i in range(5):
             x = cx - half + 2 + i * 7
             p.drawLine(x, ground_y, x - 5, ground_y + 7)
@@ -140,13 +136,13 @@ class SupportCard(QFrame):
             QPoint(cx + half,   tip_y + half * 2),
         ])
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(self.HATCH_COLOR, 2))
+        p.setPen(QPen(self._hatch_color, 2))
         p.drawPolygon(tri)
 
         ground_y = tip_y + half * 2
         p.drawLine(cx - half - 4, ground_y, cx + half + 4, ground_y)
 
-        p.setPen(QPen(self.GROUND_COLOR, 1))
+        p.setPen(QPen(self._ground_color, 1))
         for i in range(5):
             x = cx - half - 2 + i * 7
             p.drawLine(x, ground_y, x - 5, ground_y + 6)
@@ -160,30 +156,30 @@ class SupportCard(QFrame):
             QPoint(cx + half,   tip_y + half * 2),
         ])
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(self.HATCH_COLOR, 2))
+        p.setPen(QPen(self._hatch_color, 2))
         p.drawPolygon(tri)
 
         wheel_y  = tip_y + half * 2 + 1
         r        = 4
-        p.setBrush(QBrush(self.WHEEL_COLOR))
+        p.setBrush(QBrush(self._wheel_color))
         p.setPen(Qt.PenStyle.NoPen)
         p.drawEllipse(cx - half + 2,     wheel_y, r * 2, r * 2)
         p.drawEllipse(cx + half - r * 2 - 2, wheel_y, r * 2, r * 2)
 
         ground_y = wheel_y + r * 2 + 1
-        p.setPen(QPen(self.GROUND_COLOR, 1))
+        p.setPen(QPen(self._ground_color, 1))
         p.drawLine(cx - half - 4, ground_y, cx + half + 4, ground_y)
 
     def _draw_free(self, p, cx, node_y):
         """Represents an unconstrained node (Free End)."""
                                                                 
         r = 5
-        p.setPen(QPen(self.MEMBER_COLOR, 2))
+        p.setPen(QPen(self._member_color, 2))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawEllipse(cx - r, node_y - r, r * 2, r * 2)
         
         grad = QLinearGradient(cx, node_y + r, cx, node_y + 30)
-        grad.setColorAt(0, self.MEMBER_COLOR)
+        grad.setColorAt(0, self._member_color)
         grad.setColorAt(1, QColor(0, 0, 0, 0))                       
         
         p.setPen(QPen(QBrush(grad), 3))
@@ -199,6 +195,7 @@ class RestraintDialog(QDialog):
 
     def __init__(self, main_window):
         super().__init__(main_window)
+        apply_dialog_style(self)
         self.main_window = main_window
         self._updating_checks = False
 
@@ -255,10 +252,12 @@ class RestraintDialog(QDialog):
         action_layout.setSpacing(8)
 
         self.btn_apply = QPushButton("Apply")
+        self.btn_apply.setObjectName("primary")
         self.btn_apply.setFixedHeight(30)
         self.btn_apply.clicked.connect(self.apply_changes)
 
         self.btn_close = QPushButton("Close")
+        self.btn_close.setObjectName("secondary")
         self.btn_close.setFixedHeight(30)
         self.btn_close.clicked.connect(self.close)
 

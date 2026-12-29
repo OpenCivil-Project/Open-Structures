@@ -25,10 +25,18 @@ class AreaLoadDisplayMixin:
         """Scale input annotations only; force diagrams keep their own text size."""
         labels = getattr(self, 'load_labels', [])
         scale = self._load_text_scale()
-        if scale == 1.0 or getattr(self, 'reaction_diagram_active', False):
+        freeze = bool(getattr(self, '_freeze_visual_scale_on_zoom', False))
+        glyph_u = self._load_glyph_unit() if (freeze and hasattr(self, '_load_glyph_unit')) else 1.0
+        if getattr(self, 'reaction_diagram_active', False) or (scale == 1.0 and glyph_u == 1.0):
             return list(labels)
-        return [dict(label, text_height=label.get('text_height', 0.25) * scale)
-                for label in labels]
+        out = []
+        for label in labels:
+            mult = scale if label.get('owner_scaled') else (scale * glyph_u)
+            if mult == 1.0:
+                out.append(label)
+            else:
+                out.append(dict(label, text_height=label.get('text_height', 0.25) * mult))
+        return out
 
     def _area_load_projection(self, mvp=None, width=None, height=None):
         w = self.width() if width is None else width
@@ -106,8 +114,10 @@ class AreaLoadDisplayMixin:
             if min(states + [self._vo_state('area', area_id)]) < 2:
                 continue
             points = np.array([[n.x, n.y, n.z] for n in area.nodes], dtype=float)
+            elem_angle = float(getattr(area, 'local_axis_angle', 0.0) or 0.0)
+            rev3 = bool(getattr(area, 'reverse_local_3', False))
             try:
-                axes = area_load_axes(points, area.section)
+                axes = area_load_axes(points, area.section, local_axis_angle=elem_angle, reverse_local_3=rev3)
             except (ValueError, TypeError):
                 continue
             centroid = points.mean(axis=0)
@@ -125,7 +135,11 @@ class AreaLoadDisplayMixin:
                 else:
                     continue
                 try:
-                    components = area_load_components(load, points, area.section)
+                    components = area_load_components(
+                        load, points, area.section,
+                        local_axis_angle=elem_angle,
+                        reverse_local_3=rev3,
+                    )
                 except (ValueError, TypeError):
                     continue
                 entries.append((signature, kind, load, components))
@@ -143,7 +157,8 @@ class AreaLoadDisplayMixin:
             records.append(dict(area_id=area_id, node_ids=tuple(n.id for n in area.nodes),
                                 points=points, normal=axes[2], centroid=centroid,
                                 shell_size=size, selected=area_id in selected,
-                                section_key=(id(area.section), float(getattr(area, 'insertion_offset', 0) or 0)),
+                                section_key=(id(area.section), float(getattr(area, 'insertion_offset', 0) or 0),
+                                             round(elem_angle, 6), rev3),
                                 signature=tuple(entry[0] for entry in entries), specs=specs,
                                 section=area.section))
         mode = self.display_config.get('area_load_display_mode', 'smart')

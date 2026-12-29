@@ -4,7 +4,7 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
 from PyQt6.QtCore import Qt, QRect, QRectF, QPointF, QTimer
 from PyQt6.QtGui import QPainter, QColor, QPen, QBrush, QPainterPath, QPolygonF
 from app.section_designer.section_designer_dialog import SectionDesignerDialog
-from app.ui.theme import apply_dialog_style
+from app.ui.theme import apply_dialog_style, COLORS
 from core.nonprismatic import is_nonprismatic_section
 
 class ShapeCard(QFrame):
@@ -39,16 +39,16 @@ class ShapeCard(QFrame):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
 
-        bg = QColor("#F0F0F0") if self._hovered else QColor("#FFFFFF")
-        border = QColor("#0078D7") if self._hovered else QColor("#D0D0D0")
+        bg = QColor(COLORS["selection_bg"]) if self._hovered else QColor(COLORS["bg_panel"])
+        border = QColor(COLORS["accent_border"]) if self._hovered else QColor(COLORS["border"])
         
         p.setBrush(QBrush(bg))
         p.setPen(QPen(border, 1 if not self._hovered else 2))
         p.drawRoundedRect(2, 2, w - 4, h - 4, 3, 3)
 
         cx, cy = w / 2, (h - 25) / 2
-        p.setBrush(QBrush(QColor(200, 200, 200)))
-        p.setPen(QPen(Qt.GlobalColor.black, 1.5))
+        p.setBrush(QBrush(QColor(COLORS["bg_table_header"])))
+        p.setPen(QPen(QColor(COLORS["text_primary"]), 1.5))
 
         if self.shape_id == "rect":
             p.drawRect(QRectF(cx - 15, cy - 25, 30, 50))
@@ -151,7 +151,7 @@ class ShapeCard(QFrame):
             ])
             p.drawPolygon(poly)
 
-        p.setPen(QPen(QColor("#1A1A1A")))
+        p.setPen(QPen(QColor(COLORS["text_primary"])))
         font = p.font()
         font.setPointSize(8)
         p.setFont(font)

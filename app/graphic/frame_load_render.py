@@ -55,8 +55,11 @@ class FrameLoadDisplayMixin:
                 continue
             local = any(str(getattr(load, 'coord_system', 'Global')).upper() == 'LOCAL'
                         for load in loads)
-            axes = (np.asarray(self._get_consistent_axes(element), dtype=float)
-                    if local else global_axes)
+            raw_axes = (np.asarray(self._get_consistent_axes(element), dtype=float)
+                        if local else global_axes)
+            drawn_axes = (np.array([raw_axes[0], raw_axes[2], -raw_axes[1]], dtype=float)
+                          if local else global_axes)
+            axes = raw_axes
             profiles = []
             for load in loads:
                 try:
@@ -64,6 +67,12 @@ class FrameLoadDisplayMixin:
                     coord = str(getattr(load, 'coord_system', 'Global')).upper()
                     distances = getattr(load, 'distances', None)
                     magnitudes = getattr(load, 'magnitudes', None)
+                    has_profile = (
+                        distances is not None and magnitudes is not None
+                        and len(distances) == len(magnitudes) and len(distances) >= 2
+                        and any(abs(float(m)) > 1e-9 for m in magnitudes)
+                    )
+                    load_axes = (drawn_axes if has_profile else raw_axes) if coord == 'LOCAL' else global_axes
                     key = (load.pattern_name, coord, bool(getattr(load, 'projected', False)),
                            str(getattr(load, 'load_type', 'Force')),
                            str(getattr(load, 'load_direction', 'Gravity')), relative,
@@ -71,10 +80,10 @@ class FrameLoadDisplayMixin:
                            tuple(() if distances is None else distances),
                            tuple(() if magnitudes is None else magnitudes),
                            None if relative else length,
-                           axes.tobytes() if coord == 'LOCAL' else None)
+                           load_axes.tobytes() if coord == 'LOCAL' else None)
                     components = components_cache.get(key)
                     if components is None:
-                        components = frame_load_components(load, length, axes)
+                        components = frame_load_components(load, length, load_axes)
                         components_cache[key] = components
                 except (ValueError, TypeError):
                     continue

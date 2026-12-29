@@ -8,6 +8,8 @@ from app.commands import CmdAssignFrameLoad
 class AssignFrameLoadDialog(QDialog):
     def __init__(self, main_window):
         super().__init__(main_window)
+        from app.ui.theme import apply_dialog_style
+        apply_dialog_style(self)
         self.main_window = main_window
         self.model = main_window.model
         
@@ -188,13 +190,13 @@ class AssignFrameLoadDialog(QDialog):
                     wy = signed_ref
                 elif direction == "Z":
                     wz = signed_ref
-            else:         
-                if direction.startswith("1"):
+            else:
+                if direction.startswith("1") or "1" in direction:
                     wx = signed_ref
-                elif direction.startswith("2"):
-                    wy = signed_ref
-                elif direction.startswith("3"):
+                elif direction.startswith("2") or "2" in direction:
                     wz = signed_ref
+                elif direction.startswith("3") or "3" in direction:
+                    wy = -signed_ref
 
             mode = "replace"
             if self.rb_add.isChecked(): mode = "add"

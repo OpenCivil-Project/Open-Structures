@@ -57,7 +57,7 @@ class ParabolicSegment:
 class TendonEvaluator:
     """
     Parses UI layout points and computes continuous geometry and prestress force
-    profiles (including friction/wobble losses), matching SAP2000's own discretized
+    profiles (including friction/wobble losses), using a discretized
     (chord-based, nodally-averaged) computation to within screen-rounding precision.
     """
 
@@ -171,18 +171,18 @@ class TendonEvaluator:
 
     def _build_mesh(self):
         """
-        Builds the discretized node list SAP2000 uses internally: every user-defined
+        Builds the discretized node list used internally: every user-defined
         layout point is a node, and each inter-point span is further subdivided into
         equal-arc-length pieces no longer than max_disc. Returns [(x, s), ...] sorted
         by x, where s is cumulative arc length measured from the I-end (x[0]).
 
-        SAP2000 always defines a "Parabolic" tendon segment as a Start -> Intermediate
+        A "Parabolic" tendon segment is defined as a Start -> Intermediate
         -> End triple internally (even though the layout-point data model used here
         only stores Start/End + a start slope). That intermediate point is itself a
         mandatory discretization boundary, independent of max_disc, and its default
         location (absent any other info) is the geometric midpoint of the segment.
         Skipping this split under-meshes curved (and any flat-but-"Parabolic"-typed)
-        segments relative to SAP and throws off the friction calc downstream of them
+        segments and throws off the friction calc downstream of them
         - so each Parabolic span is split into two discretization sub-spans here,
         each independently subdivided by max_disc. This does not change the geometry
         (the underlying curve/eccentricity is unaffected) - only the meshing.
@@ -236,7 +236,7 @@ class TendonEvaluator:
 
     def _build_force_mesh(self, from_i_end=True):
         """
-        Computes, at every mesh node, the SAP-matching "Prior to Seating" force and
+        Computes, at every mesh node, the "Prior to Seating" force and
         cumulative alpha, using chord-to-chord turning angles and nodal averaging
         (average of the value approaching the node and the value just past it).
 
@@ -291,7 +291,7 @@ class TendonEvaluator:
     def get_alpha(self, x_target):
         """Kept for backward compatibility / external callers: returns the smooth
         (non-discretized) cumulative angle up to x_target from the I-end. Prefer the
-        mesh-based (_mesh_forward / _mesh_reverse) values internally, which match SAP."""
+        mesh-based (_mesh_forward / _mesh_reverse) values internally."""
         alpha = 0.0
         prev_m2y, prev_m2z = None, None
 
@@ -343,9 +343,9 @@ class TendonEvaluator:
 
         STATUS: validated to within ~0.1-0.2 kN (< 0.05%) for straight and V-shaped
         (piecewise-linear) tendons. For smoothly curved (parabolic) profiles, residual
-        errors up to ~1-2 kN have been observed against real SAP2000 output in testing,
-        meaning the exact per-element seating-loss rate SAP uses for curved tendons is
-        not yet fully confirmed. If you need this validated further: export SAP's
+        errors up to ~1-2 kN have been observed against benchmark output in testing,
+        meaning the exact per-element seating-loss rate for curved tendons is
+        still approximate for tightly curved profiles.
         After-Seating results for the same parabolic tendon with a different slip or
         curvature-coefficient value (holding geometry fixed) so the loss-rate formula
         can be isolated from a second, independent data point.

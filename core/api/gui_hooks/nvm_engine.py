@@ -100,13 +100,19 @@ def compute_nvm_data(element_id, model, results: dict, matrices: dict):
                     w_vec = R_3x3 @ w_vec
                 w_loc += w_vec
 
-            elif hasattr(load, 'force'):                                 
+            elif hasattr(load, 'force'):
+                from core.frame_axes import parse_frame_load_direction
                 a = load.dist * L if getattr(load, 'is_relative', False) else load.dist
-                dir_map = {'X': 0, 'Y': 1, 'Z': 2, '1': 0, '2': 1, '3': 2}
-                idx = dir_map.get(str(getattr(load, 'direction', 'Z')).upper(), 2)
+                idx, sign, eff_local = parse_frame_load_direction(
+                    getattr(load, 'direction', 'Z'),
+                    'Local' if is_local else 'Global',
+                    gravity_sign=-1.0,
+                )
+                if idx is None:
+                    idx, sign = 2, 1.0
                 vec = np.zeros(3)
-                vec[idx] = load.force
-                if not is_local:
+                vec[idx] = load.force * sign
+                if not eff_local:
                     vec = R_3x3 @ vec
                 l_type = getattr(load, 'load_type', 'Force').lower()
                 if l_type == 'moment':

@@ -246,19 +246,25 @@ def _sap_color(raw_color):
         return raw_color
     return None
 
-def _direction_axis(load_direction):
+def _direction_axis(load_direction, coord_sys="GLOBAL"):
     """
-    Reduce a load_direction string like 'Global Z', 'Local X', 'Gravity'
-    down to a bare SAP2000 Dir token (X/Y/Z).
-
-    ASSUMPTION - verify against your actual core.loads convention; adjust
-    here if a real SAP2000 import shows loads pointing the wrong way.
+    Reduce a load_direction string like 'Global Z', 'Local 2', '2 (Major)', 'Gravity'
+    down to a bare SAP2000 Dir token ('X'/'Y'/'Z' for GLOBAL, '1'/'2'/'3' for LOCAL).
     """
+    is_local = str(coord_sys or "GLOBAL").upper() == "LOCAL"
     if not load_direction:
-        return "Z"
-    s = load_direction.upper()
+        return "2" if is_local else "Z"
+    s = str(load_direction).upper()
     if "GRAVITY" in s:
         return "Z"
+    if is_local:
+        if "1" in s or s.endswith("X") or " X" in s:
+            return "1"
+        if "2" in s or s.endswith("Y") or " Y" in s:
+            return "2"
+        if "3" in s or s.endswith("Z") or " Z" in s:
+            return "3"
+        return "2"
     if s.endswith("X") or " X" in s:
         return "X"
     if s.endswith("Y") or " Y" in s:
@@ -420,7 +426,7 @@ def _write_sections(w, model, conv):
     for sec in model.sections.values():
         if is_nonprismatic_section(sec):
             msg = (
-                f"SAP2000 .s2k export skipped nonprismatic section '{sec.name}': "
+                f".s2k export skipped nonprismatic section '{sec.name}': "
                 "nonprismatic export is not supported (skipped instead of writing fallback/zero General properties)."
             )
             warnings.warn(msg, UserWarning, stacklevel=2)
@@ -817,8 +823,10 @@ def _write_frame_point_loads(w, model, conv):
         is_moment = getattr(ld, "load_type", "Force") == "Moment"
         dist_val = ld.dist if is_rel else conv.to_display_length(ld.dist)
         force_val = _to_moment(conv, ld.force) if is_moment else conv.to_display_force(ld.force)
-        w.row(Frame=ld.element_id, LoadPat=ld.pattern_name, CoordSys=getattr(ld, "coord_system", "Global").upper(),
-              Type=getattr(ld, "load_type", "Force"), Dir=_direction_axis(getattr(ld, "direction", "Z")),
+        coord_sys_token = getattr(ld, "coord_system", "Global").upper()
+        w.row(Frame=ld.element_id, LoadPat=ld.pattern_name, CoordSys=coord_sys_token,
+              Type=getattr(ld, "load_type", "Force"),
+              Dir=_direction_axis(getattr(ld, "direction", "Z"), coord_sys_token),
               DistType=dist_type, RelDist=(dist_val if is_rel else None),
               AbsDist=(dist_val if not is_rel else None),
               Force=(force_val if not is_moment else None),
@@ -845,19 +853,12 @@ def _write_frame_distributed_loads(w, model, conv):
         coord_sys = getattr(ld, "coord_system", "Global")
         coord_sys_token = "GLOBAL" if coord_sys.lower() == "global" else "LOCAL"
 
-        for axis, val in (("X", ld.wx), ("Y", ld.wy), ("Z", ld.wz)):
-            if val:
-                fv = _to_dist_load(conv, val)
-                w.row(Frame=ld.element_id, LoadPat=ld.pattern_name, CoordSys=coord_sys_token,
-                      Type="Force", Dir=axis, DistType="RelDist",
-                      RelDistA=0, RelDistB=1, FOverLA=fv, FOverLB=fv, GUID=_guid())
-
         distances = getattr(ld, "distances", None)
         magnitudes = getattr(ld, "magnitudes", None)
         has_real_curve = (distances and magnitudes and len(distances) >= 2
                            and any(magnitudes))
         if has_real_curve:
-            axis = _direction_axis(getattr(ld, "load_direction", "Z"))
+            axis = _direction_axis(getattr(ld, "load_direction", "Z"), coord_sys_token)
             is_rel = getattr(ld, "is_relative", True)
             dist_type = "RelDist" if is_rel else "AbsDist"
             load_type = getattr(ld, "load_type", "Force")
@@ -873,4 +874,16 @@ def _write_frame_distributed_loads(w, model, conv):
                       CoordSys=coord_sys_token, Type=load_type, Dir=axis,
                       DistType=dist_type, **dist_kwargs,
                       FOverLA=fa, FOverLB=fb, GUID=_guid())
+        else:
+            axis_vals = (
+                (("1", ld.wx), ("2", ld.wz), ("3", -ld.wy))
+                if coord_sys_token == "LOCAL"
+                else (("X", ld.wx), ("Y", ld.wy), ("Z", ld.wz))
+            )
+            for axis, val in axis_vals:
+                if val:
+                    fv = _to_dist_load(conv, val)
+                    w.row(Frame=ld.element_id, LoadPat=ld.pattern_name, CoordSys=coord_sys_token,
+                          Type="Force", Dir=axis, DistType="RelDist",
+                          RelDistA=0, RelDistB=1, FOverLA=fv, FOverLB=fv, GUID=_guid())
     w.blank()

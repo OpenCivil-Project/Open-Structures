@@ -342,14 +342,13 @@ class ResultRow(QWidget):
         layout.setContentsMargins(0,0,0,0)
         
         self.grp = QGroupBox(title)                       
-        self.grp.setStyleSheet("QGroupBox { font-weight: bold; color: #202020; }")
         v = QVBoxLayout(self.grp); v.setContentsMargins(5,20,5,5)
         v.addWidget(widget)
         
         self.lbl_val = QLabel("0.0")
         self.lbl_val.setFixedWidth(120)
         self.lbl_val.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.lbl_val.setStyleSheet("font-weight: bold; font-size: 12pt; padding-right: 10px; color: #333;")
+        self.lbl_val.setStyleSheet("font-weight: bold; font-size: 12pt; padding-right: 10px;")
         
         layout.addWidget(self.grp)
         layout.addWidget(self.lbl_val)
@@ -365,23 +364,25 @@ class FrameResultDialog(QDialog):
     inspection_closed = pyqtSignal()
     def __init__(self, element, model, parent=None):
         super().__init__(parent)
+        from app.ui.theme import apply_dialog_style
+        apply_dialog_style(self)
         self.element = element
         self.model = model
         
         self.setWindowTitle(f"Analysis Results: Element {element.id}")
         self.resize(1000, 700)
-        self.setStyleSheet("background-color: #f5f5f5;")
         
         self.analyzer = MemberAnalyzer(element, model)
         self.init_ui()
         self.update_view_mode()
 
     def init_ui(self):
+        from app.ui.theme import COLORS
         main = QVBoxLayout(self)
         main.setSpacing(10)
         
         top_frame = QFrame()
-        top_frame.setStyleSheet("background-color: white; border-radius: 5px;")
+        top_frame.setStyleSheet(f"background-color: {COLORS['bg_panel']}; border-radius: 5px;")
         top = QHBoxLayout(top_frame)
         
         top.addWidget(QLabel("<b>Component:</b>"))
@@ -425,7 +426,7 @@ class FrameResultDialog(QDialog):
         main.addWidget(self.row_defl)
         
         bot_frame = QFrame()
-        bot_frame.setStyleSheet("background-color: white; border-top: 1px solid #ddd;")
+        bot_frame.setStyleSheet(f"background-color: {COLORS['bg_panel']}; border-top: 1px solid {COLORS['border']};")
         bot = QHBoxLayout(bot_frame)
         
         bot.addWidget(QLabel("Location:"))
@@ -441,6 +442,7 @@ class FrameResultDialog(QDialog):
         main.addWidget(bot_frame)
         
         btn_close = QPushButton("Done")
+        btn_close.setObjectName("primary")
         btn_close.clicked.connect(self.accept)
         btn_close.setFixedWidth(100)
         main.addWidget(btn_close, 0, Qt.AlignmentFlag.AlignRight)

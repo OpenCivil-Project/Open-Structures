@@ -76,6 +76,8 @@ class MemberEndsDialog(QDialog):
     def __init__(self,members,options,parent=None,*,case_rule="Lobatto",case_end="Supported",case_interior=2,
                  end_hints=None,material=None,unassigned_request=False,case_length="0"):
         super().__init__(parent); self.setWindowTitle("OpenSees member and end assignments")
+        from app.ui.theme import apply_dialog_style
+        apply_dialog_style(self)
         self.options=copy.deepcopy(options or {})
         self.material=dict(material or {})
         self._row=None

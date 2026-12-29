@@ -164,7 +164,7 @@ PREVIEW_SPAN = 120.0     # px for the longest section dimension; leaves the corn
 
 
 class SectionPreviewWidget(QFrame):
-    """Section drawing in the SAP2000 view: depth (t3) is along local 2 (up), width (t2) along local 3 (left)."""
+    """Section drawing in standard view: depth (t3) is along local 2 (up), width (t2) along local 3 (left)."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -194,7 +194,7 @@ class SectionPreviewWidget(QFrame):
         painter.end()
 
     def _paint_axes(self, painter, pal):
-        """Local 2 / local 3 triad as SAP2000 draws it: 2 up, 3 to the left."""
+        """Local 2 / local 3 triad: 2 up, 3 to the left."""
         ox, oy, arm, head = self.width() - 14, self.height() - 14, 24, 5
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(QColor(pal["axis"]), 1.6))

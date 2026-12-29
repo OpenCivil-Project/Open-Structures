@@ -849,18 +849,20 @@ class MemberAnalyzer:
                         has_trap = any(abs(m) > 1e-9 for m in mags)
                         
                         if has_trap:
+                            from core.frame_axes import parse_frame_load_direction
                             is_rel = get_p('is_relative', True)
                             if is_rel: dists = dists * L_full
                             dir_str = str(get_p('load_direction', 'Gravity')).upper()
+                            idx_dir, sign_dir, eff_local = parse_frame_load_direction(
+                                dir_str, 'Local' if is_local else 'Global', gravity_sign=1.0
+                            )
                             w_vectors = []
                             for m in mags:
                                 vec = np.zeros(3)
-                                if "GRAVITY" in dir_str: vec[2] = m
-                                elif "X" in dir_str or "1" in dir_str: vec[0] = m
-                                elif "Y" in dir_str or "2" in dir_str: vec[1] = m
-                                elif "Z" in dir_str or "3" in dir_str: vec[2] = m
-                                if not is_local: vec = R_3x3 @ vec
-                                if get_p('projected', False) and not is_local:
+                                if idx_dir is not None:
+                                    vec[idx_dir] = sign_dir * m
+                                if not eff_local: vec = R_3x3 @ vec
+                                if get_p('projected', False) and not eff_local:
                                     dx = p2_coords[0] - p1_coords[0]
                                     dy = p2_coords[1] - p1_coords[1]
                                     L_horiz = np.sqrt(dx**2 + dy**2)
@@ -885,22 +887,18 @@ class MemberAnalyzer:
                         a_clear = a - ri
                         
                         if 0 <= a_clear <= L_clear:
+                            from core.frame_axes import parse_frame_load_direction
                             dir_str = str(get_p('direction', get_p('dir', get_p('axis', 'Z')))).upper()
-
-                            sign = 1.0
-                            idx = 2
-                            if "GRAVITY" in dir_str:
-                                idx = 2
-                                sign = -1.0
-                                is_local = False
-                            elif "X" in dir_str or "1" in dir_str: idx = 0
-                            elif "Y" in dir_str or "2" in dir_str: idx = 1
-                            elif "Z" in dir_str or "3" in dir_str: idx = 2
+                            idx, sign, eff_local = parse_frame_load_direction(
+                                dir_str, 'Local' if is_local else 'Global', gravity_sign=-1.0
+                            )
+                            if idx is None:
+                                idx, sign = 2, 1.0
                             
                             vec = np.zeros(3)
                             vec[idx] = get_p('force', 0.0) * sign * net_scale
                             
-                            if not is_local: 
+                            if not eff_local:
                                 vec = R_3x3 @ vec
                                 
                             l_type_str = str(get_p('load_type', get_p('l_type', 'Force'))).upper()
@@ -1370,6 +1368,10 @@ class FBDViewerDialog(QDialog):
                 
             if c_type in ["Modal", "LTHA"]:
                 continue
+            if c_type == "Time History":
+                active = self.results if case_name == active_case else {}
+                if not is_opensees_result(active, self.model):
+                    continue
             if c_type == "Buckling":
                 active = self.results if case_name == active_case else {}
                 if not is_opensees_result(active, self.model):

@@ -1,5 +1,6 @@
 import numpy as np
 import pyqtgraph.opengl as gl
+from core.properties import resolve_link_color
 
 def build_ltha_spring_plates(nodes_dict, links_dict=None, link_props=None, scale=1.0):
     """
@@ -31,6 +32,18 @@ def build_ltha_spring_plates(nodes_dict, links_dict=None, link_props=None, scale
         for _ in range(8): mesh_colors.append(color)
         mesh_idx_offset += 8
 
+    def add_oriented_box(center, halfs, R_g2l, color):
+        nonlocal mesh_idx_offset
+        c = np.asarray(center, dtype=np.float64)
+        h = np.asarray(halfs, dtype=np.float64)
+        v_loc = _CUBE * h[None, :]
+        v = c[None, :] + (v_loc @ R_g2l if R_g2l is not None else v_loc)
+        mesh_verts.extend(v.tolist())
+        mesh_faces.extend([[int(i) + mesh_idx_offset for i in face] for face in _BOX_FACES])
+        for _ in range(8):
+            mesh_colors.append(color)
+        mesh_idx_offset += 8
+
     for n_id, node in nodes_dict.items():
         x, y, z = node.x, node.y, node.z
         k = getattr(node, 'spring_matrix', None)
@@ -38,6 +51,11 @@ def build_ltha_spring_plates(nodes_dict, links_dict=None, link_props=None, scale
             diag = np.diag(np.diag(k))
             off_diag = k - diag
             if not np.any(np.abs(off_diag) > 1e-6):
+                use_rot = (
+                    getattr(node, 'is_rotated', False)
+                    and str(getattr(node, 'spring_coord_system', 'LOCAL') or 'LOCAL').strip().upper() == 'LOCAL'
+                )
+                R_g2l = node.get_local_axes() if use_rot else None
                 axes = [
                     (k[0, 0], np.array([1.0, 0.0, 0.0]), [0.90, 0.45, 0.45, 1.0]),
                     (k[1, 1], np.array([0.0, 1.0, 0.0]), [0.45, 0.75, 0.50, 1.0]),
@@ -50,13 +68,17 @@ def build_ltha_spring_plates(nodes_dict, links_dict=None, link_props=None, scale
                 radius = 3 * scale
                 for kval, axis_vec, color in axes:
                     if abs(kval) > 1e-6:
-                        end_pt = np.array([x, y, z]) + axis_vec * length
+                        world_axis = (axis_vec @ R_g2l) if R_g2l is not None else axis_vec
+                        end_pt = np.array([x, y, z]) + world_axis * length
                         plate_half = radius * 1.15
                         thin = s * 0.15
                         wx = thin if abs(axis_vec[0]) > 0.5 else plate_half
                         wy = thin if abs(axis_vec[1]) > 0.5 else plate_half
                         wz = thin if abs(axis_vec[2]) > 0.5 else plate_half
-                        add_box(end_pt[0], end_pt[1], end_pt[2], wx, wy, wz, color)
+                        if R_g2l is not None:
+                            add_oriented_box(end_pt, [wx, wy, wz], R_g2l, color)
+                        else:
+                            add_box(end_pt[0], end_pt[1], end_pt[2], wx, wy, wz, color)
 
     if links_dict:
         link_props = link_props or {}
@@ -70,7 +92,8 @@ def build_ltha_spring_plates(nodes_dict, links_dict=None, link_props=None, scale
                 n = nodes_dict.get(nid) or nodes_dict.get(str(nid))
                 if n:
                     ground_z = n.z - s * 2.2
-                    add_box(n.x, n.y, ground_z - s*0.1, s*1.0, s*1.0, s*0.1, c_link)
+                    link_col = resolve_link_color(link, prop)
+                    add_box(n.x, n.y, ground_z - s*0.1, s*1.0, s*1.0, s*0.1, link_col)
 
     mesh_item = None
     if mesh_verts:
@@ -205,6 +228,9 @@ def _wire_boxes(centers, halfs, color):
     cols = np.tile(np.asarray(color, dtype=np.float64), (len(verts), 1))
     return verts, cols
 
+MASS_SPHERE_RADIUS_FACTOR = 1.45
+
+
 def build_boundary_visuals(nodes_dict, links_dict=None, link_props=None, scale=1.0,
                             show_1joint_links=True, show_2joint_links=True,
                             show_support_glyphs=True, show_mass_glyphs=True,
@@ -243,18 +269,31 @@ def build_boundary_visuals(nodes_dict, links_dict=None, link_props=None, scale=1
         return base
 
     fixed, pinned, roller, custom = [], [], [], []
-    spr_ids, spr_base, spr_K = [], [], []
+    rot_supports = []
+    spr_ids, spr_base, spr_K, spr_R = [], [], [], []
     mass_ids, mass_base, mass_vecs = [], [], []
 
     for n_id, node in nodes_dict.items():
+        is_rot = bool(getattr(node, 'is_rotated', False))
+        R_node = node.get_local_axes() if is_rot else None
         r = getattr(node, 'restraints', None)
         if show_support_glyphs and r is not None and any(r):
             pos = (node.x, node.y, node.z)
             if all(r[:3]) and all(r[3:]):
-                fixed.append(pos)
+                kind = 'fixed'
             elif all(r[:3]) and not any(r[3:]):
-                pinned.append(pos)
+                kind = 'pinned'
             elif r[2] and not any(r[0:2]) and not any(r[3:]):
+                kind = 'roller'
+            else:
+                kind = 'custom'
+            if is_rot:
+                rot_supports.append((np.array(pos, dtype=np.float64), R_node, kind))
+            elif kind == 'fixed':
+                fixed.append(pos)
+            elif kind == 'pinned':
+                pinned.append(pos)
+            elif kind == 'roller':
                 roller.append(pos)
             else:
                 custom.append(pos)
@@ -264,6 +303,11 @@ def build_boundary_visuals(nodes_dict, links_dict=None, link_props=None, scale=1
             spr_ids.append(n_id)
             spr_base.append((node.x, node.y, node.z))
             spr_K.append(k)
+            use_sp_rot = (
+                is_rot
+                and str(getattr(node, 'spring_coord_system', 'LOCAL') or 'LOCAL').strip().upper() == 'LOCAL'
+            )
+            spr_R.append(R_node if use_sp_rot else None)
 
         m = getattr(node, 'mass', None)
         if show_mass_glyphs and m is not None and any(float(v) > 0.0 for v in m):
@@ -303,6 +347,39 @@ def build_boundary_visuals(nodes_dict, links_dict=None, link_props=None, scale=1
         bip = np.array([[0, 0, 0], [-w, -w, -s], [w, -w, -s], [w, w, -s], [-w, w, -s], [0, 0, -2 * s]])
         mesh.add_template(P, bip, _CUSTOM_FACES, col)
 
+    if rot_supports:
+        def _add_rot_box(center, local_center, halfs, R_g2l, col):
+            v = center[None, :] + (local_center[None, :] + _CUBE * np.asarray(halfs)[None, :]) @ R_g2l
+            mesh.add(v[None, :, :], _BOX_FACES, np.asarray([col], dtype=np.float64))
+
+        def _add_rot_tpl(center, local_verts, faces, R_g2l, col):
+            v = center[None, :] + local_verts @ R_g2l
+            mesh.add(v[None, :, :], faces, np.asarray([col], dtype=np.float64))
+
+        for center, R_g2l, kind in rot_supports:
+            if kind == 'fixed':
+                col = [0.40, 0.45, 0.50, 1.0]
+                _add_rot_box(center, np.array([0.0, 0.0, -s]), [0.8 * s, 0.8 * s, s], R_g2l, col)
+                _add_rot_box(center, np.array([0.0, 0.0, -2.1 * s]), plate_half, R_g2l, col)
+            elif kind == 'pinned':
+                col = [0.25, 0.55, 0.75, 1.0]
+                w, h = 0.8 * s, 1.8 * s
+                pyr = np.array([[0, 0, 0], [-w, -w, -h], [w, -w, -h], [w, w, -h], [-w, w, -h]])
+                _add_rot_tpl(center, pyr, _PYR_FACES, R_g2l, col)
+                _add_rot_box(center, np.array([0.0, 0.0, -1.9 * s]), plate_half, R_g2l, col)
+            elif kind == 'roller':
+                col = [0.20, 0.65, 0.50, 1.0]
+                sph = _SPHERE_V * (0.9 * s) + np.array([0.0, 0.0, -0.9 * s])
+                _add_rot_tpl(center, sph, _SPHERE_F, R_g2l, col)
+                _add_rot_box(center, np.array([0.0, 0.0, -1.9 * s]), plate_half, R_g2l, col)
+            else:
+                col = [0.85, 0.55, 0.20, 1.0]
+                w, h = 0.6 * s, s
+                pyr = np.array([[0, 0, 0], [-w, -w, -h], [w, -w, -h], [w, w, -h], [-w, w, -h]])
+                bip = np.array([[0, 0, 0], [-w, -w, -s], [w, -w, -s], [w, w, -s], [-w, w, -s], [0, 0, -2 * s]])
+                _add_rot_tpl(center, pyr, _PYR_FACES, R_g2l, col)
+                _add_rot_tpl(center, bip, _CUSTOM_FACES, R_g2l, col)
+
     if spr_K:
         base = np.array(spr_base, dtype=np.float64)
         struct = np.array([displaced(i, b) for i, b in zip(spr_ids, base)], dtype=np.float64)\
@@ -329,15 +406,26 @@ def build_boundary_visuals(nodes_dict, links_dict=None, link_props=None, scale=1
                 (4, np.array([0.0, -1.0, 0.0]), c_rot),
                 (5, np.array([0.0, 0.0, 1.0]), c_rot),
             ]
+            has_rot_sp = np.array([r_m is not None for r_m in spr_R], dtype=bool)
             for dof, axis_vec, col in axes:
-                sel = simple & (np.abs(K[:, dof, dof]) > 1e-6)
-                if not sel.any():
-                    continue
-                end_pt = base[sel] + axis_vec * length
-                cv, cc = _coil_lines(struct[sel], end_pt, col, radius, 3, 0.2)
-                line_v.append(cv); line_c.append(cc)
-                halfs = np.where(np.abs(axis_vec) > 0.5, thin, plate)
-                mesh.add_boxes(end_pt, halfs, col)
+                sel_unrot = simple & (~has_rot_sp) & (np.abs(K[:, dof, dof]) > 1e-6)
+                if sel_unrot.any():
+                    end_pt = base[sel_unrot] + axis_vec * length
+                    cv, cc = _coil_lines(struct[sel_unrot], end_pt, col, radius, 3, 0.2)
+                    line_v.append(cv); line_c.append(cc)
+                    halfs = np.where(np.abs(axis_vec) > 0.5, thin, plate)
+                    mesh.add_boxes(end_pt, halfs, col)
+                sel_rot_idx = np.flatnonzero(simple & has_rot_sp & (np.abs(K[:, dof, dof]) > 1e-6))
+                if len(sel_rot_idx):
+                    halfs = np.where(np.abs(axis_vec) > 0.5, thin, plate)
+                    for idx_r in sel_rot_idx:
+                        R_g2l = spr_R[idx_r]
+                        world_axis = axis_vec @ R_g2l
+                        end_pt = base[idx_r] + world_axis * length
+                        cv, cc = _coil_lines(struct[idx_r:idx_r+1], end_pt[None, :], col, radius, 3, 0.2)
+                        line_v.append(cv); line_c.append(cc)
+                        v_box = end_pt[None, :] + (_CUBE * halfs[None, :]) @ R_g2l
+                        mesh.add(v_box[None, :, :], _BOX_FACES, np.asarray([col], dtype=np.float64))
 
     if mass_vecs:
         base = np.array(mass_base, dtype=np.float64)
@@ -346,14 +434,15 @@ def build_boundary_visuals(nodes_dict, links_dict=None, link_props=None, scale=1
         M_arr = np.asarray(mass_vecs, dtype=np.float64)
 
         mass_col = [0.72, 0.20, 0.82, 1.0]
-        mesh.add_template(P_mass, _SPHERE_V * (0.95 * s), _SPHERE_F, mass_col)
+        mesh.add_template(P_mass, _SPHERE_V * (MASS_SPHERE_RADIUS_FACTOR * s), _SPHERE_F, mass_col)
 
         sel_keys = {str(nid) for nid in (selected_node_ids or ())}
         sel_mask = np.array([str(nid) in sel_keys for nid in mass_ids], dtype=bool)
         if sel_mask.any():
-            half_len = 2.6 * s
-            head_len = 0.65 * s
-            head_w = 0.35 * s
+            r_in = 1.62 * s
+            r_out = 2.85 * s
+            head_len = 0.55 * s
+            head_w = 0.30 * s
             trans_axes = [
                 (0, np.array([1.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0]), np.array([0.0, 1.0, 0.0]), c_x),
                 (1, np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 0.0]), c_y),
@@ -364,9 +453,11 @@ def build_boundary_visuals(nodes_dict, links_dict=None, link_props=None, scale=1
                 if not sel.any():
                     continue
                 pts = P_mass[sel]
-                p_pos = pts + axis_vec * half_len
-                p_neg = pts - axis_vec * half_len
-                segs = [p_neg, p_pos]
+                p_pos_in = pts + axis_vec * r_in
+                p_pos = pts + axis_vec * r_out
+                p_neg_in = pts - axis_vec * r_in
+                p_neg = pts - axis_vec * r_out
+                segs = [p_pos_in, p_pos, p_neg_in, p_neg]
                 for perp in (p1_vec, p2_vec):
                     segs.extend([
                         p_pos, p_pos - axis_vec * head_len + perp * head_w,
@@ -378,35 +469,46 @@ def build_boundary_visuals(nodes_dict, links_dict=None, link_props=None, scale=1
                 lc = np.tile(np.asarray(col, dtype=np.float64), (len(lv), 1))
                 line_v.append(lv); line_c.append(lc)
 
-            rot_r = 1.5 * s
+            rot_r = 2.05 * s
+            ang = np.linspace(0.25, 0.25 + 1.45 * np.pi, 21)
+            cos_a = np.cos(ang)
+            sin_a = np.sin(ang)
+            tip_len = 0.38 * s
+            tip_rad = 0.22 * s
             rot_axes = [
-                (3, np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, 1.0])),
-                (4, np.array([1.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0])),
-                (5, np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0])),
+                (3, np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, 1.0]), c_x),
+                (4, np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 0.0]), c_y),
+                (5, np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]), c_z),
             ]
-            for dof, u_vec, v_vec in rot_axes:
+            for dof, u_vec, v_vec, col in rot_axes:
                 sel = sel_mask & (M_arr[:, dof] > 0.0)
                 if not sel.any():
                     continue
                 pts = P_mass[sel]
-                q0 = pts + u_vec * rot_r
-                q1 = pts + v_vec * rot_r
-                q2 = pts - u_vec * rot_r
-                q3 = pts - v_vec * rot_r
-                lv = np.stack([q0, q1, q1, q2, q2, q3, q3, q0], axis=1).reshape(-1, 3)
-                lc = np.tile(np.asarray(c_rot, dtype=np.float64), (len(lv), 1))
+                offsets = rot_r * (cos_a[:, None] * u_vec[None, :] + sin_a[:, None] * v_vec[None, :])
+                arc_pts = pts[:, None, :] + offsets[None, :, :]
+                arc_segs = np.stack([arc_pts[:, :-1, :], arc_pts[:, 1:, :]], axis=2).reshape(-1, 3)
+                rad_end = cos_a[-1] * u_vec + sin_a[-1] * v_vec
+                tan_end = -sin_a[-1] * u_vec + cos_a[-1] * v_vec
+                tip = arc_pts[:, -1, :]
+                wing_a = tip - tan_end * tip_len + rad_end * tip_rad
+                wing_b = tip - tan_end * tip_len - rad_end * tip_rad
+                tip_segs = np.stack([tip, wing_a, tip, wing_b], axis=1).reshape(-1, 3)
+                lv = np.concatenate([arc_segs, tip_segs], axis=0)
+                lc = np.tile(np.asarray(col, dtype=np.float64), (len(lv), 1))
                 line_v.append(lv); line_c.append(lc)
 
     if links_dict:
         link_props = link_props or {}
-        one_base, one_p1 = [], []
-        two_p1, two_p2 = [], []
+        one_base, one_p1, one_cols = [], [], []
+        two_p1, two_p2, two_cols = [], [], []
 
         for lid, link in links_dict.items():
             prop = link_props.get(link['prop_name'])
             if not prop:
                 continue
             nodes = link['nodes']
+            link_col = resolve_link_color(link, prop)
 
             if len(nodes) == 1:
                 if not show_1joint_links:
@@ -417,6 +519,7 @@ def build_boundary_visuals(nodes_dict, links_dict=None, link_props=None, scale=1
                     b = np.array([n.x, n.y, n.z], dtype=np.float64)
                     one_base.append(b)
                     one_p1.append(displaced(nid, b))
+                    one_cols.append(link_col)
 
             elif len(nodes) == 2:
                 if not show_2joint_links:
@@ -427,17 +530,20 @@ def build_boundary_visuals(nodes_dict, links_dict=None, link_props=None, scale=1
                 if n_i and n_j:
                     two_p1.append(displaced(nid_i, np.array([n_i.x, n_i.y, n_i.z], dtype=np.float64)))
                     two_p2.append(displaced(nid_j, np.array([n_j.x, n_j.y, n_j.z], dtype=np.float64)))
+                    two_cols.append(link_col)
 
         if one_base:
             B = np.array(one_base)
+            C1 = np.array(one_cols, dtype=np.float64)
             ground = B.copy()
             ground[:, 2] = B[:, 2] - s * 2.2
-            cv, cc = _coil_lines(np.array(one_p1), ground, c_link, s * 0.5, 4, 0.15)
+            cv, cc = _coil_lines(np.array(one_p1), ground, C1, s * 0.5, 4, 0.15)
             line_v.append(cv); line_c.append(cc)
-            mesh.add_boxes(ground + [0, 0, -s * 0.1], [s, s, s * 0.1], c_link)
+            mesh.add_boxes(ground + [0, 0, -s * 0.1], [s, s, s * 0.1], C1)
 
         if two_p1:
-            cv, cc = _coil_lines(np.array(two_p1), np.array(two_p2), c_link, s * 0.6, 5, 0.4)
+            C2 = np.array(two_cols, dtype=np.float64)
+            cv, cc = _coil_lines(np.array(two_p1), np.array(two_p2), C2, s * 0.6, 5, 0.4)
             line_v.append(cv); line_c.append(cc)
 
     mesh_item = None

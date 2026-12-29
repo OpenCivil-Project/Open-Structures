@@ -8,6 +8,8 @@ from core.solver.RSA.tsc2018_generator import TSC2018SpectrumGenerator
 class TSC2018Dialog(QDialog):
     def __init__(self, load_pattern, parent=None):
         super().__init__(parent)
+        from app.ui.theme import apply_dialog_style
+        apply_dialog_style(self)
         self.load_pattern = load_pattern
         self.setWindowTitle(f"TSC-2018 Seismic Load Pattern - {load_pattern.name}")
         self.resize(750, 550)
@@ -62,7 +64,7 @@ class TSC2018Dialog(QDialog):
         grid_time.addWidget(self.rb_prog, 1, 0)
         
         lbl_cap_note = QLabel("<i>(Subject to empirical upper limit cap)</i>")
-        lbl_cap_note.setStyleSheet("color: #666666; font-size: 11px;")
+        lbl_cap_note.setObjectName("hint")
         grid_time.addWidget(lbl_cap_note, 2, 0)
 
         grid_time.addWidget(self.rb_user, 3, 0)
@@ -95,12 +97,12 @@ class TSC2018Dialog(QDialog):
         
         h_elev_inputs = QGridLayout()
         h_elev_inputs.addWidget(QLabel("Max Z"), 0, 0)
-        self.inp_max_z = QLineEdit("0.")
+        self.inp_max_z = QLineEdit("0")
         self.inp_max_z.setEnabled(False)
         h_elev_inputs.addWidget(self.inp_max_z, 0, 1)
         
         h_elev_inputs.addWidget(QLabel("Min Z"), 1, 0)
-        self.inp_min_z = QLineEdit("0.")
+        self.inp_min_z = QLineEdit("0")
         self.inp_min_z.setEnabled(False)
         h_elev_inputs.addWidget(self.inp_min_z, 1, 1)
 

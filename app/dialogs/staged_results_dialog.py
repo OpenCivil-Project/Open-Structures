@@ -8,7 +8,7 @@ from pathlib import Path
 import tempfile
 import weakref
 
-from PyQt6.QtCore import QTimer, Qt
+from PyQt6.QtCore import QLocale, QTimer, Qt
 from PyQt6.QtGui import QDoubleValidator, QFont, QMatrix4x4, QVector3D
 from PyQt6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
@@ -172,7 +172,9 @@ class StageCanvasWidget(QWidget):
         shape_controls.addWidget(self.auto_scale)
         shape_controls.addWidget(QLabel("Magnification"))
         self.scale = QLineEdit("1")
-        self.scale.setValidator(QDoubleValidator(1e-12, 1e12, 8, self.scale))
+        scale_validator = QDoubleValidator(1e-12, 1e12, 8, self.scale)
+        scale_validator.setLocale(QLocale.c())
+        self.scale.setValidator(scale_validator)
         self.scale.setMaximumWidth(110)
         self.scale.setToolTip("Deformation magnification; 1 shows the actual displacement")
         self.scale.setReadOnly(True)

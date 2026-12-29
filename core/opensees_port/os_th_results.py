@@ -7,6 +7,14 @@ def is_opensees_th(info):
     return isinstance(info, dict) and info.get("engine") == "opensees" and info.get("type") == "Time History"
 
 
+def is_native_th(info):
+    return isinstance(info, dict) and info.get("engine") == "native" and info.get("type") == "Time History"
+
+
+def is_direct_th(info):
+    return is_opensees_th(info) or is_native_th(info)
+
+
 def nearest_time(times, target):
     """Index of the closest recorded instant, including a partial last increment."""
     from bisect import bisect_left

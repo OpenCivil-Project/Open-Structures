@@ -81,6 +81,18 @@ NOTICES = [
 
 RELEASE_NOTES = [
     {
+        "version": "v0.8.60",
+        "date": "December 29, 2026",
+        "items": [
+            ("new", "Multi-Project Tabs & Autosave Recovery — open and work across multiple models simultaneously in the top tab strip with automatic background recovery prompts."),
+            ("new", "Joint & Area Local Axes — assign intrinsic Z-Y'-X'' joint local axes and per-element area local axis rotations / normal reversals with 3D triad visualization."),
+            ("new", "Nonprismatic Tapered Sections & Shell Force Contours — multi-segment tapered frame sections with 3D extruded rendering and post-processed shell force/stress contour displays."),
+            ("new", "Customizable Link Element Colors — links default to black and can now be customized per Link Property, via Assign > Link > Display Color..., from the 3D right-click menu, or in Link Information, with full Undo/Redo and project persistence."),
+            ("fix", "Recent Projects Thumbnails — previews now update reliably on every Save and Open (with automatic offscreen isometric fallback and backfill for existing project files)."),
+            ("impr", "Unified Soft-Blue UI Theme — replaced harsh accent blues with a consistent soft light-blue palette across Light and Dark modes, menus, tabs, toolbars, and every dialog box."),
+        ],
+    },
+    {
         "version": "v0.8.40",
         "date": "December 18, 2026",
         "items": [

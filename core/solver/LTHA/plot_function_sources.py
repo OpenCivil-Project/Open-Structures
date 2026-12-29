@@ -342,45 +342,69 @@ class VirtualMeasurementSource(PlotFunctionSource):
 
         return case.time[:n], values, self.display_name()
 
+class AppliedLoadSource(PlotFunctionSource):
+    """Total applied dynamic load history (summed across all dynamic load patterns)."""
+    type_name = "Applied Dynamic Load"
+    _COMPONENTS = {"FX": 0, "FY": 1, "FZ": 2, "MX": 3, "MY": 4, "MZ": 5}
+
+    def __init__(self, component="FX", name=None):
+        if component not in self._COMPONENTS:
+            raise ValueError(f"component must be one of {list(self._COMPONENTS)}")
+        self.component = component
+        self.name = name or f"Applied Load {component}"
+
+    def display_name(self):
+        return self.name
+
+    def get_series(self, case: LTHACaseData):
+        arr = case.npz_array("applied_force_history")
+        if arr is None:
+            raise ValueError("No applied dynamic load history recorded in this case.")
+        values = arr[:, self._COMPONENTS[self.component]].copy()
+        n = len(values)
+        return case.time[:n], values, self.display_name()
+
+
 PLOT_FUNCTION_TYPES = {
     "Joint Response": JointResponseSource,
     "Joint Reaction": ReactionSource,
     "Base Reaction": BaseReactionSource,
+    "Applied Dynamic Load": AppliedLoadSource,
     "Ground Motion": GroundMotionSource,
-    "Element Force": ElementForceSource,                    
+    "Element Force": ElementForceSource,
     "Virtual Measurement": VirtualMeasurementSource,
 }
 
 
 class OpenSeesTHCaseData(LTHACaseData):
-    """Use the recorded time grid, including cutbacks and the last partial interval."""
-    def __init__(self,path,result):
-        from core.opensees_port.os_th_results import history_file, is_opensees_th
-        self.results=result
-        info=result["info"]
-        if not is_opensees_th(info) or result["status"] not in ("SUCCESS","INCOMPLETE"):
+    """Direct-integration Time History archive (OpenSees or Native) with recorded time grid."""
+    def __init__(self, path, result):
+        from core.opensees_port.os_th_results import history_file, is_direct_th
+        self.results = result
+        info = result["info"]
+        if not is_direct_th(info) or result["status"] not in ("SUCCESS", "INCOMPLETE"):
             raise ValueError("Time History result unavailable.")
-        self.case_name=info["case_name"]
-        self.is_multistep=False
-        self._npz=np.load(history_file(result,path),allow_pickle=False)
-        self.time=self._npz["time"]
-        self.n_steps=len(self.time)
-        self.dt=info.get("history_dt",info["dt"])
-        self.directions=info["directions"]
-        self.ground_accel={d:np.array(a) for d,a in result["accel_history"].items()}
+        self.case_name = info["case_name"]
+        self.is_multistep = False
+        self._npz = np.load(history_file(result, path), allow_pickle=False)
+        self.time = self._npz["time"]
+        self.n_steps = len(self.time)
+        self.dt = info.get("history_dt", info["dt"])
+        self.directions = info.get("directions", [])
+        self.ground_accel = {d: np.array(a) for d, a in result.get("accel_history", {}).items()}
 
-    def ground_velocity(self,direction):
-        return self._npz["ground_velocity"][:,"XYZ".index(direction)]
+    def ground_velocity(self, direction):
+        return self._npz["ground_velocity"][:, "XYZ".index(direction)]
 
     def close(self):
         self._npz.close()
 
 
 def plot_case_data(path):
-    from core.opensees_port.os_th_results import is_opensees_th
-    with open(path,encoding="utf-8-sig") as f:
-        data=json.load(f)
-    return OpenSeesTHCaseData(path,data) if is_opensees_th(data.get("info")) else LTHACaseData(path)
+    from core.opensees_port.os_th_results import is_direct_th
+    with open(path, encoding="utf-8-sig") as f:
+        data = json.load(f)
+    return OpenSeesTHCaseData(path, data) if is_direct_th(data.get("info")) else LTHACaseData(path)
 
 
 class TransientSource(PlotFunctionSource):

@@ -14,7 +14,8 @@ from core.model_history import HistoryStore
 
 _VIEW_KEYS = (
     "view_extruded", "show_slabs", "show_joints", "show_supports", "show_loads",
-    "show_local_axes", "show_constraints", "show_releases", "load_type_filter",
+    "show_local_axes", "show_joint_local_axes", "show_area_local_axes",
+    "show_constraints", "show_releases", "load_type_filter",
     "visible_load_patterns", "show_grid", "show_ghost_structure", "show_hinges",
     "show_opensees_sections", "opensees_section_case",
     "tributary_loads", "tributary_heatmap", "tributary_mesh",
@@ -194,6 +195,9 @@ class ModelHistoryController:
         candidate.active_project_dir = os.path.dirname(filepath)
         candidate.results = {}
         candidate.has_results = False
+        tab_mgr = getattr(window, "_tab_manager", None)
+        if tab_mgr is not None:
+            tab_mgr.on_history_checkout(candidate, filepath)
         window._solver_mesh_ctx = None
         window.solver_input_path = None
         window.solver_output_path = None
@@ -223,6 +227,10 @@ class ModelHistoryController:
         window.set_interface_state(True)
         window.model_tree.refresh()
         window.update_window_title()
+        tab_mgr = getattr(window, "_tab_manager", None)
+        if tab_mgr is not None:
+            tab_mgr.sync_tab_strip()
+            tab_mgr.update_stale_banner()
 
     def _finish_checkout(self, old_model):
         """Discard undo/dialog references only after the checkout has committed."""
@@ -243,6 +251,10 @@ class ModelHistoryController:
                 except RuntimeError:
                     pass                                                
         window.update_window_title()
+        tab_mgr = getattr(window, "_tab_manager", None)
+        if tab_mgr is not None:
+            tab_mgr.sync_tab_strip()
+            tab_mgr.update_stale_banner()
 
     def open_commit(self, commit_id, branch_name=None):
         if self._busy():

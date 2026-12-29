@@ -32,5 +32,8 @@ def case_patterns(cases, name):
         seen.add(name)
         case = by_name[name]
         patterns.update(pattern for pattern, scale in case.get("loads", []) if scale != 0)
+        for row in case.get("th_pattern_loads") or []:
+            if len(row) >= 3 and float(row[2]) != 0:
+                patterns.add(row[0])
         name = (case.get("nl_params") or {}).get("continue_from_case") or case.get("continue_from_case")
     return patterns

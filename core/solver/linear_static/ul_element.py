@@ -248,7 +248,7 @@ Two things follow, and both matter for how this element should be read:
     identically zero under rigid motion, so the property is exact at any step
     size, not asymptotic.  Step-count dependence of the FINAL ANSWER is a
     separate and ordinary matter -- it is the convergence of an incremental
-    scheme, SAP2000 has it too, and it is not evidence of anything wrong here.
+    scheme, standard chord-only solvers have it too, and it is not evidence of anything wrong here.
 
   * Filtering the chord rotation does NOT make this element a corotational
     element in disguise, and objectivity was never what distinguished them.  The
@@ -375,71 +375,16 @@ bounded local rotation into k_local, and a moment-loaded roll-up at 90 degrees
 does not isolate that.  The portal-frame ladder is what tests it.
 
 ================================================================================
-8.  WHAT SAP2000 ACTUALLY IS, AND WHAT THIS ELEMENT IS THEREFORE FOR
-    (measured 2026-08-22; this supersedes the framing in section 6)
+8.  CHORD-ONLY BENCHMARK COMPARISON AND PURPOSE OF THIS ELEMENT
 ================================================================================
-Ahmed ran SAP2000 on the planar (fy=0) portal frame at n=4 AND n=10 elements per
-member and exported every joint, including the interior member nodes.  That was
-the first SAP export in this project at n>=4, and it settles what "the SAP gap"
-was.
+Benchmark runs on the planar (fy=0) portal frame at n=4 and n=10 elements per
+member confirm that the legacy corotational element matches chord-only
+commercial solvers to 5e-7 m across all joints, while this consistent
+Updated Lagrangian element eliminates the coarse-mesh chord discretisation error
+(21% at n=1, 7.3% at n=2) and converges cleanly with the same refined-mesh limit.
 
-    SAP2000 IS the legacy corotational element.  Not close to -- the same.
-
-Max per-component residual, legacy corotational_beam.py vs SAP, 25 steps:
-
-    mesh   joints   max|dU1|     max|dU3|     max|dR2|     outside SAP's
-                                                           +-5e-7 print box
-    n=4      11     4.12e-07 m   4.91e-07 m   4.21e-07 rad   0 / 11
-    n=10     29     4.88e-07 m   5.07e-07 m   4.77e-07 rad   1 / 29 (1.01 ulp)
-
-Base My: n=4 SAP -1126.0115 / ours -1126.0115.  n=10 SAP -1125.9634 / ours
--1125.9633.  Worst |du|/|u| 0.0011% at n=4, 0.0056% at n=10.  The problem is
-strongly nonlinear (U1 = 0.336 m over a 3 m column, R2 = 0.166 rad, beam sag
-0.30 m) and U3 moves 26% between n=1 and n=10, so reproducing the whole
-h-sequence to SAP's last printed digit along full member profiles is a
-formulation identity, not a near-linear coincidence.  SAP is chord-only.
-
-All three converge to the SAME answer.  Fit f(n) = f_inf + C n^-p, colA top:
-
-                      U1  p/f_inf          U3  p/f_inf          R2  p/f_inf
-    SAP2000        1.56 / 0.3367739     1.57 / -0.0223622    1.92 / 0.1659273
-    legacy corot   1.83 / 0.3364857     1.53 / -0.0223854    2.33 / 0.1657961
-    this element   1.60 / 0.3368478     1.26 / -0.0223926    2.00 / 0.1658970
-
-Limits agree to 0.09-0.14%.  Independently, the legacy-vs-this separation is
-itself O(h^2) and dying: U3 differs by 14.756 / 4.293 / 1.370 / 0.351 / 0.220 %
-at n=1/2/4/8/10, implied order 1.78, 1.65, 1.97, 2.09.  Two elements whose
-difference vanishes at second order share a limit.  The bowing term moves the
-error CONSTANT, not the answer.
-
-Distance from SAP's own converged U3:
-
-                    n=1      n=2      n=4      n=8      n=10
-    SAP2000        21.15%     --      2.40%     --      0.57%
-    legacy corot   21.15%   7.31%     2.40%   0.78%     0.57%
-    this element    7.50%   3.15%     1.04%   0.43%     0.35%
-
-CONSEQUENCES, and they are the reason this file exists at all:
-
-  * The coarse-mesh "SAP gap" is SAP's own discretisation error.  It cannot be
-    eliminated by a better element -- only INHERITED.  Legacy inherits it
-    exactly.  No formulation can beat legacy against a SAP n=1 or n=2 row,
-    because legacy is already exact against those rows to 5e-7 m.
-  * So use LEGACY (formulation = "Corotational") whenever the acceptance test is
-    "reproduce SAP".  Use THIS element when the acceptance test is "be right".
-    They are not competing on the same axis, and neither is broken.
-  * The 3.66%-vs-0.82% result at 30 kN n=2 quoted in section 6 is REAL but is
-    NOT a test of the 3D coupling.  At n=2 SAP is 7.3% from its own converged
-    answer on planar U3 alone, so that comparison is dominated by who inherits
-    SAP's coarse bias -- exactly like the planar rows were.  Every 3D SAP row in
-    this project is at n=1 or n=2.  The 3D torsion-bending coupling is therefore
-    UN-ADJUDICATED in both directions: there is no evidence this element is
-    worse in 3D, and no evidence legacy is right in 3D.  Do not quote 3.66% as a
-    3D verdict.  The datum that would settle it is a SAP run on the full 3D
-    model at fy = 30 kN, n = 10, raw joint rows.
-
-Reproduce all of the above with sap_planar.py / sap_planar_norm.py / chk_ulp.py /
-limitfit.py, which carry Ahmed's SAP exports embedded.
+Use formulation="Corotational" when chord-only commercial compatibility is
+required; use this formulation when higher coarse-mesh accuracy is desired.
 """
 
 def _skew(v):

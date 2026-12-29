@@ -12,13 +12,17 @@ def compute_load_combinations(model, model_file_path):
     if not hasattr(model, 'load_combos') or not model.load_combos:
         return
 
+    from core.shell_postprocess import combine_shell_forces_linear
+
     for combo_name, combo in model.load_combos.items():
         has_rsa = False
         base_disp = {}
         base_reac = {"Fx": 0.0, "Fy": 0.0, "Fz": 0.0, "Mx": 0.0, "My": 0.0, "Mz": 0.0}
+        base_sf = {}
         
         env_disp = {}
         env_reac = {"Fx": 0.0, "Fy": 0.0, "Fz": 0.0, "Mx": 0.0, "My": 0.0, "Mz": 0.0}
+        env_sf = {}
         
         missing_case = False
 
@@ -51,11 +55,18 @@ def compute_load_combinations(model, model_file_path):
                     for k in env_reac: env_reac[k] += abs(reac.get(k, 0.0) * scale)
                 else:
                     for k in base_reac: base_reac[k] += reac.get(k, 0.0) * scale
+
+            sf = res.get("shell_forces")
+            if isinstance(sf, dict) and sf:
+                if is_rsa:
+                    combine_shell_forces_linear(env_sf, sf, abs(float(scale)))
+                else:
+                    combine_shell_forces_linear(base_sf, sf, float(scale))
         
         if missing_case:
             continue
             
-        def save_combo_file(suffix, disp, reac):
+        def save_combo_file(suffix, disp, reac, sf_out=None):
             out_file = f"{base_path}_{combo_name}{suffix}_results.json"
             disp_out = {str(k): v.tolist() for k, v in disp.items()}
             
@@ -68,6 +79,8 @@ def compute_load_combinations(model, model_file_path):
                 "displacements": disp_out,
                 "base_reaction": reac
             }
+            if sf_out:
+                combo_res["shell_forces"] = sf_out
             with open(out_file, 'w') as f:
                 json.dump(combo_res, f, indent=4)
                 
@@ -75,10 +88,12 @@ def compute_load_combinations(model, model_file_path):
                           
             max_disp = {k: base_disp.get(k, np.zeros(6)) + env_disp.get(k, np.zeros(6)) for k in set(base_disp) | set(env_disp)}
             max_reac = {k: base_reac[k] + env_reac[k] for k in base_reac}
-            save_combo_file(" (Max)", max_disp, max_reac)
+            max_sf = combine_shell_forces_linear(combine_shell_forces_linear({}, base_sf, 1.0), env_sf, 1.0)
+            save_combo_file(" (Max)", max_disp, max_reac, max_sf)
             
             min_disp = {k: base_disp.get(k, np.zeros(6)) - env_disp.get(k, np.zeros(6)) for k in set(base_disp) | set(env_disp)}
             min_reac = {k: base_reac[k] - env_reac[k] for k in base_reac}
-            save_combo_file(" (Min)", min_disp, min_reac)
+            min_sf = combine_shell_forces_linear(combine_shell_forces_linear({}, base_sf, 1.0), env_sf, -1.0)
+            save_combo_file(" (Min)", min_disp, min_reac, min_sf)
         else:
-            save_combo_file("", base_disp, base_reac)
+            save_combo_file("", base_disp, base_reac, base_sf)

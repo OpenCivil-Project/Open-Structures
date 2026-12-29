@@ -1,17 +1,19 @@
 import numpy as np
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, 
                              QPushButton, QLineEdit, QComboBox, QGroupBox, 
-                             QRadioButton, QGridLayout, QMessageBox)
+                             QRadioButton, QGridLayout, QMessageBox, QTabWidget, QWidget)
 from PyQt6.QtCore import Qt
 
 from core.units import unit_registry
 from app.commands import CmdAssignJointSpring
+from app.ui.theme import apply_dialog_style
 
 class AdvancedSpringDialog(QDialog):
-    """Sub-dialog to handle the 6x6 coupled stiffness matrix."""
-    def __init__(self, parent, current_matrix=None):
+    """Sub-dialog to handle the 6x6 coupled stiffness or damping matrix."""
+    def __init__(self, parent, current_matrix=None, is_damping=False):
         super().__init__(parent)
-        self.setWindowTitle("Coupled 6x6 Joint Spring")
+        apply_dialog_style(self)
+        self.setWindowTitle("Coupled 6x6 Joint Damping" if is_damping else "Coupled 6x6 Joint Spring")
         self.setModal(True)
         
         u_f = unit_registry.force_unit_name
@@ -19,7 +21,10 @@ class AdvancedSpringDialog(QDialog):
         
         layout = QVBoxLayout(self)
         
-        matrix_group = QGroupBox("Upper Stiffness Matrix - Local Coordinate System")
+        matrix_group = QGroupBox(
+            "Upper Damping Matrix - Global Coordinate System"
+            if is_damping else "Upper Stiffness Matrix - Local Coordinate System"
+        )
         grid = QGridLayout()
         
         self.inputs = {}
@@ -39,11 +44,11 @@ class AdvancedSpringDialog(QDialog):
                     le.setFixedWidth(60)
                     
                     if i < 3 and j < 3:
-                        unit_str = f"{u_f}/{u_l}"                        
+                        unit_str = f"{u_f}·s/{u_l}" if is_damping else f"{u_f}/{u_l}"
                     elif (i < 3 and j >= 3) or (i >= 3 and j < 3):
-                        unit_str = f"{u_f}/rad"                                 
+                        unit_str = f"{u_f}·s/rad" if is_damping else f"{u_f}/rad"
                     else:
-                        unit_str = f"{u_f}-{u_l}/rad"              
+                        unit_str = f"{u_f}-{u_l}·s/rad" if is_damping else f"{u_f}-{u_l}/rad"
 
                     unit_lbl = QLabel(unit_str)
                     
@@ -112,7 +117,8 @@ class AssignJointSpringDialog(QDialog):
         super().__init__(main_window)
         self.main_window = main_window
         self.model = main_window.model
-        
+
+        apply_dialog_style(self)
         self.setWindowTitle("Assign Joint Springs")
         self.resize(350, 500)
         
@@ -120,6 +126,7 @@ class AssignJointSpringDialog(QDialog):
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.WindowStaysOnTopHint)
         
         self.advanced_matrix = np.zeros((6, 6))
+        self.advanced_damping_matrix = np.zeros((6, 6))
         
         layout = QVBoxLayout(self)
 
@@ -133,43 +140,77 @@ class AssignJointSpringDialog(QDialog):
         self.btn_advanced_stiffness = QPushButton("Modify/Show Advanced Spring Stiffness...")
         self.btn_advanced_stiffness.setEnabled(False)
         self.btn_advanced_stiffness.clicked.connect(self.open_advanced_dialog)
+        self.btn_advanced_damping = QPushButton("Modify/Show Advanced Spring Damping...")
+        self.btn_advanced_damping.setEnabled(False)
+        self.btn_advanced_damping.clicked.connect(self.open_advanced_damping_dialog)
         
         self.rb_simple.toggled.connect(self.toggle_mode)
         
         type_layout.addWidget(self.rb_simple)
         type_layout.addWidget(self.rb_advanced)
         type_layout.addWidget(self.btn_advanced_stiffness)
+        type_layout.addWidget(self.btn_advanced_damping)
         type_group.setLayout(type_layout)
         layout.addWidget(type_group)
 
         coord_group = QGroupBox("Spring Coordinate System")
         coord_layout = QGridLayout()
-        coord_layout.addWidget(QLabel("Direction"), 0, 0)
+        coord_layout.addWidget(QLabel("Coordinate System:"), 0, 0)
         self.coord_combo = QComboBox()
-        self.coord_combo.addItems(["GLOBAL"])
+        self.coord_combo.addItems(["LOCAL", "GLOBAL"])
+        self.coord_combo.currentTextChanged.connect(self._update_axis_labels)
         coord_layout.addWidget(self.coord_combo, 0, 1)
         coord_group.setLayout(coord_layout)
         layout.addWidget(coord_group)
 
         u_f = unit_registry.force_unit_name
         u_l = unit_registry.length_unit_name
-        
+
+        self.prop_tabs = QTabWidget()
+        tab_k = QWidget()
+        tab_k_lay = QVBoxLayout(tab_k)
+        tab_k_lay.setContentsMargins(4, 4, 4, 4)
+
         self.simple_group = QGroupBox("Simple Spring Stiffness")
         grid = QGridLayout()
         
         self.in_ux = QLineEdit("0"); self.in_uy = QLineEdit("0"); self.in_uz = QLineEdit("0")
         self.in_rx = QLineEdit("0"); self.in_ry = QLineEdit("0"); self.in_rz = QLineEdit("0")
 
-        grid.addWidget(QLabel("Translation Global X"), 0, 0); grid.addWidget(self.in_ux, 0, 1); grid.addWidget(QLabel(f"{u_f}/{u_l}"), 0, 2)
-        grid.addWidget(QLabel("Translation Global Y"), 1, 0); grid.addWidget(self.in_uy, 1, 1); grid.addWidget(QLabel(f"{u_f}/{u_l}"), 1, 2)
-        grid.addWidget(QLabel("Translation Global Z"), 2, 0); grid.addWidget(self.in_uz, 2, 1); grid.addWidget(QLabel(f"{u_f}/{u_l}"), 2, 2)
+        self.lbl_k = [QLabel() for _ in range(6)]
+        grid.addWidget(self.lbl_k[0], 0, 0); grid.addWidget(self.in_ux, 0, 1); grid.addWidget(QLabel(f"{u_f}/{u_l}"), 0, 2)
+        grid.addWidget(self.lbl_k[1], 1, 0); grid.addWidget(self.in_uy, 1, 1); grid.addWidget(QLabel(f"{u_f}/{u_l}"), 1, 2)
+        grid.addWidget(self.lbl_k[2], 2, 0); grid.addWidget(self.in_uz, 2, 1); grid.addWidget(QLabel(f"{u_f}/{u_l}"), 2, 2)
         
-        grid.addWidget(QLabel("Rotation about Global X"), 3, 0); grid.addWidget(self.in_rx, 3, 1); grid.addWidget(QLabel(f"{u_f}-{u_l}/rad"), 3, 2)
-        grid.addWidget(QLabel("Rotation about Global Y"), 4, 0); grid.addWidget(self.in_ry, 4, 1); grid.addWidget(QLabel(f"{u_f}-{u_l}/rad"), 4, 2)
-        grid.addWidget(QLabel("Rotation about Global Z"), 5, 0); grid.addWidget(self.in_rz, 5, 1); grid.addWidget(QLabel(f"{u_f}-{u_l}/rad"), 5, 2)
+        grid.addWidget(self.lbl_k[3], 3, 0); grid.addWidget(self.in_rx, 3, 1); grid.addWidget(QLabel(f"{u_f}-{u_l}/rad"), 3, 2)
+        grid.addWidget(self.lbl_k[4], 4, 0); grid.addWidget(self.in_ry, 4, 1); grid.addWidget(QLabel(f"{u_f}-{u_l}/rad"), 4, 2)
+        grid.addWidget(self.lbl_k[5], 5, 0); grid.addWidget(self.in_rz, 5, 1); grid.addWidget(QLabel(f"{u_f}-{u_l}/rad"), 5, 2)
         
         self.simple_group.setLayout(grid)
-        layout.addWidget(self.simple_group)
+        tab_k_lay.addWidget(self.simple_group)
+
+        tab_c = QWidget()
+        tab_c_lay = QVBoxLayout(tab_c)
+        tab_c_lay.setContentsMargins(4, 4, 4, 4)
+        self.simple_damping_group = QGroupBox("Simple Viscous Damping")
+        c_grid = QGridLayout()
+        self.in_cx = QLineEdit("0"); self.in_cy = QLineEdit("0"); self.in_cz = QLineEdit("0")
+        self.in_crx = QLineEdit("0"); self.in_cry = QLineEdit("0"); self.in_crz = QLineEdit("0")
+        self.lbl_c = [QLabel() for _ in range(6)]
+        c_grid.addWidget(self.lbl_c[0], 0, 0); c_grid.addWidget(self.in_cx, 0, 1); c_grid.addWidget(QLabel(f"{u_f}·s/{u_l}"), 0, 2)
+        c_grid.addWidget(self.lbl_c[1], 1, 0); c_grid.addWidget(self.in_cy, 1, 1); c_grid.addWidget(QLabel(f"{u_f}·s/{u_l}"), 1, 2)
+        c_grid.addWidget(self.lbl_c[2], 2, 0); c_grid.addWidget(self.in_cz, 2, 1); c_grid.addWidget(QLabel(f"{u_f}·s/{u_l}"), 2, 2)
+        c_grid.addWidget(self.lbl_c[3], 3, 0); c_grid.addWidget(self.in_crx, 3, 1); c_grid.addWidget(QLabel(f"{u_f}-{u_l}·s/rad"), 3, 2)
+        c_grid.addWidget(self.lbl_c[4], 4, 0); c_grid.addWidget(self.in_cry, 4, 1); c_grid.addWidget(QLabel(f"{u_f}-{u_l}·s/rad"), 4, 2)
+        c_grid.addWidget(self.lbl_c[5], 5, 0); c_grid.addWidget(self.in_crz, 5, 1); c_grid.addWidget(QLabel(f"{u_f}-{u_l}·s/rad"), 5, 2)
+        self.simple_damping_group.setLayout(c_grid)
+        tab_c_lay.addWidget(self.simple_damping_group)
+
+        self._update_axis_labels(self.coord_combo.currentText())
+
+        self.prop_tabs.addTab(tab_k, "Linear Stiffness")
+        self.prop_tabs.addTab(tab_c, "Linear Damping")
+        layout.addWidget(self.prop_tabs)
 
         opt_group = QGroupBox("Options")
         opt_layout = QVBoxLayout()
@@ -202,23 +243,77 @@ class AssignJointSpringDialog(QDialog):
         action_btn_layout.addWidget(self.btn_apply)
         layout.addLayout(action_btn_layout)
 
+    def _update_axis_labels(self, coord_text: str):
+        is_local = str(coord_text).strip().upper() == "LOCAL"
+        texts = (
+            [
+                "Translation Local 1 (U1)",
+                "Translation Local 2 (U2)",
+                "Translation Local 3 (U3)",
+                "Rotation about Local 1 (R1)",
+                "Rotation about Local 2 (R2)",
+                "Rotation about Local 3 (R3)",
+            ]
+            if is_local
+            else [
+                "Translation Global X",
+                "Translation Global Y",
+                "Translation Global Z",
+                "Rotation about Global X",
+                "Rotation about Global Y",
+                "Rotation about Global Z",
+            ]
+        )
+        for lbl, txt in zip(self.lbl_k, texts):
+            lbl.setText(txt)
+        for lbl, txt in zip(self.lbl_c, texts):
+            lbl.setText(txt)
+
     def toggle_mode(self):
         """Switches UI states between Simple and Advanced"""
         is_simple = self.rb_simple.isChecked()
         self.simple_group.setEnabled(is_simple)
+        self.simple_damping_group.setEnabled(is_simple)
         self.btn_advanced_stiffness.setEnabled(not is_simple)
+        self.btn_advanced_damping.setEnabled(not is_simple)
 
     def open_advanced_dialog(self):
-        dlg = AdvancedSpringDialog(self, self.advanced_matrix)
+        dlg = AdvancedSpringDialog(self, self.advanced_matrix, is_damping=False)
         if dlg.exec():
             self.advanced_matrix = dlg.get_matrix()
+
+    def open_advanced_damping_dialog(self):
+        dlg = AdvancedSpringDialog(self, self.advanced_damping_matrix, is_damping=True)
+        if dlg.exec():
+            self.advanced_damping_matrix = dlg.get_matrix()
 
     def reset_form(self):
         self.in_ux.setText("0"); self.in_uy.setText("0"); self.in_uz.setText("0")
         self.in_rx.setText("0"); self.in_ry.setText("0"); self.in_rz.setText("0")
+        self.in_cx.setText("0"); self.in_cy.setText("0"); self.in_cz.setText("0")
+        self.in_crx.setText("0"); self.in_cry.setText("0"); self.in_crz.setText("0")
         self.advanced_matrix = np.zeros((6, 6))
+        self.advanced_damping_matrix = np.zeros((6, 6))
         self.rb_replace.setChecked(True)
         self.rb_simple.setChecked(True)
+
+    @staticmethod
+    def _to_si_matrix(raw_matrix):
+        si_matrix = np.zeros((6, 6))
+        f_scale = unit_registry.force_scale
+        l_scale = unit_registry.length_scale
+        for i in range(6):
+            for j in range(6):
+                val = raw_matrix[i, j]
+                if val == 0:
+                    continue
+                if i < 3 and j < 3:
+                    si_matrix[i, j] = val * (l_scale / f_scale)
+                elif (i < 3 and j >= 3) or (i >= 3 and j < 3):
+                    si_matrix[i, j] = val / f_scale
+                else:
+                    si_matrix[i, j] = val / (f_scale * l_scale)
+        return si_matrix
 
     def accept_springs(self):
         self.apply_springs()
@@ -231,8 +326,8 @@ class AssignJointSpringDialog(QDialog):
             return
 
         try:
-                                                                    
             raw_matrix = np.zeros((6, 6))
+            raw_damping = np.zeros((6, 6))
             if self.rb_simple.isChecked():
                 raw_matrix[0, 0] = float(self.in_ux.text() or 0)
                 raw_matrix[1, 1] = float(self.in_uy.text() or 0)
@@ -240,43 +335,35 @@ class AssignJointSpringDialog(QDialog):
                 raw_matrix[3, 3] = float(self.in_rx.text() or 0)
                 raw_matrix[4, 4] = float(self.in_ry.text() or 0)
                 raw_matrix[5, 5] = float(self.in_rz.text() or 0)
+                raw_damping[0, 0] = float(self.in_cx.text() or 0)
+                raw_damping[1, 1] = float(self.in_cy.text() or 0)
+                raw_damping[2, 2] = float(self.in_cz.text() or 0)
+                raw_damping[3, 3] = float(self.in_crx.text() or 0)
+                raw_damping[4, 4] = float(self.in_cry.text() or 0)
+                raw_damping[5, 5] = float(self.in_crz.text() or 0)
             else:
                 raw_matrix = self.advanced_matrix.copy()
+                raw_damping = self.advanced_damping_matrix.copy()
 
-            si_matrix = np.zeros((6, 6))
-            f_scale = unit_registry.force_scale
-            l_scale = unit_registry.length_scale
-
-            for i in range(6):
-                for j in range(6):
-                    val = raw_matrix[i, j]
-                    if val == 0: continue
-                    
-                    if i < 3 and j < 3: 
-                                                                                         
-                        si_matrix[i, j] = val * (l_scale / f_scale)
-                    elif (i < 3 and j >= 3) or (i >= 3 and j < 3):
-                                                                    
-                        si_matrix[i, j] = val / f_scale
-                    else:
-                                                                                          
-                        si_matrix[i, j] = val / (f_scale * l_scale)
+            si_matrix = self._to_si_matrix(raw_matrix)
+            si_damping = self._to_si_matrix(raw_damping)
 
             mode = "replace"
             if self.rb_add.isChecked(): mode = "add"
             elif self.rb_delete.isChecked(): mode = "delete"
 
             node_list = list(selected_nodes)
-            print(f"--- SPRING ASSIGNMENT (SI UNITS): {len(node_list)} joints, mode={mode} ---")
-            print(si_matrix)
-
-            cmd = CmdAssignJointSpring(self.model, self.main_window, node_list, si_matrix, mode)
-                                                                                                
+            coord_sys = self.coord_combo.currentText()
+            cmd = CmdAssignJointSpring(
+                self.model, self.main_window, node_list, si_matrix, mode,
+                damping_matrix_si=si_damping,
+                spring_coord_system=coord_sys,
+            )
             self.main_window.selected_node_ids = []
             self.main_window.selected_ids = []
             self.main_window.add_command(cmd)
 
-            self.main_window.status.showMessage(f"Assigned Springs to {len(node_list)} Joints.")
+            self.main_window.status.showMessage(f"Assigned Springs ({coord_sys}) to {len(node_list)} Joints.")
 
         except ValueError:
             QMessageBox.warning(self, "Input Error", "Please enter valid numeric values.")

@@ -322,6 +322,37 @@ def run_ltha_analysis(input_path, modal_results_path, model_data, output_path, c
 
     forces_min, forces_max, forces_abs = _get_envelopes(F_history)
 
+    shell_forces_min, shell_forces_max, shell_forces_abs = None, None, None
+    try:
+        from core.shell_postprocess import (
+            build_shells_from_any, build_batch_recovery_operator, format_gp_array_to_shell_forces_dict
+        )
+        _shells = build_shells_from_any(model_data)
+        if _shells:
+            _sids, _snodes, _sR, _sxyz = build_batch_recovery_operator(_shells)
+            _E = len(_sids)
+            _smin = np.full((_E, 4, 8), np.inf, dtype=np.float64)
+            _smax = np.full((_E, 4, 8), -np.inf, dtype=np.float64)
+            _chunk = 512
+            for _t0 in range(0, n_steps, _chunk):
+                _t1 = min(n_steps, _t0 + _chunk)
+                _T = _t1 - _t0
+                _U_sh = np.zeros((_T, _E, 24), dtype=np.float64)
+                for _e_i, _nids in enumerate(_snodes):
+                    for _k, _nid in enumerate(_nids):
+                        _h = U_history.get(str(_nid))
+                        if _h is not None:
+                            _U_sh[:, _e_i, 6 * _k : 6 * _k + 6] = _h[_t0:_t1, :6]
+                _gp = np.einsum("egkj,tej->tegk", _sR, _U_sh)
+                np.minimum(_smin, np.min(_gp, axis=0), out=_smin)
+                np.maximum(_smax, np.max(_gp, axis=0), out=_smax)
+            _sabs = np.maximum(np.abs(_smin), np.abs(_smax))
+            shell_forces_min = format_gp_array_to_shell_forces_dict(_sids, _smin, _sxyz)
+            shell_forces_max = format_gp_array_to_shell_forces_dict(_sids, _smax, _sxyz)
+            shell_forces_abs = format_gp_array_to_shell_forces_dict(_sids, _sabs, _sxyz)
+    except Exception:
+        pass
+
     base_reaction_history = np.zeros((n_steps, 6))
 
     for nid, hist in R_history.items():
@@ -417,6 +448,11 @@ def run_ltha_analysis(input_path, modal_results_path, model_data, output_path, c
         "history_path":           history_path,
         "accel_history":          accel_history_dict
     }
+    if shell_forces_abs is not None:
+        output_data["shell_forces"] = shell_forces_abs
+        output_data["shell_forces_min"] = shell_forces_min
+        output_data["shell_forces_max"] = shell_forces_max
+        output_data["shell_forces_abs"] = shell_forces_abs
 
     with open(output_path, 'w') as f:
         json.dump(output_data, f, indent=4)

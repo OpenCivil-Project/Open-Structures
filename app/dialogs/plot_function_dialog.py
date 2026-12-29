@@ -32,12 +32,12 @@ from PyQt6.QtGui import QColor
 
 import pyqtgraph as pg
 
-from core.units import unit_registry, UnitConverter, UNIT_SYSTEMS
+from core.units import unit_registry, UnitConverter, UNIT_SYSTEMS, stress_unit_label
 from app.ui.theme import (apply_dialog_style, COLORS, style_pyqtgraph, curve_colors, plot_color,
                           on_theme_changed, off_theme_changed)
 from core.solver.LTHA.plot_function_sources import (
     LTHACaseData, PLOT_FUNCTION_TYPES, DOF_LABELS,
-    JointResponseSource, ReactionSource, BaseReactionSource, GroundMotionSource,
+    JointResponseSource, ReactionSource, BaseReactionSource, AppliedLoadSource, GroundMotionSource,
     ElementForceSource, VirtualMeasurementSource, OpenSeesTHCaseData, OpenSeesJointSource,
     StoryShearSource, StoryDriftSource, plot_case_data, TransientSource,
 )
@@ -45,7 +45,7 @@ from core.solver.LTHA.plot_function_sources import (
 pg.setConfigOption('background', 'w')
 pg.setConfigOption('foreground', 'k')
                                                                           
-pg.setConfigOption('antialias', False)
+pg.setConfigOption('antialias', True)
 
 CURVE_COLORS = [
     "#1f3d5c", "#b5451b", "#3f6b3f", "#7a4b8a",
@@ -74,11 +74,11 @@ def discover_ltha_cases(model):
         except Exception:
             continue
 
-        from core.opensees_port.os_th_results import is_opensees_th, history_file
-        if is_opensees_th(data.get("info")):
-            h=history_file(data,path)
-            if data.get("status") in ("SUCCESS","INCOMPLETE") and h and h.is_file():
-                cases.append((data["info"]["case_name"],path))
+        from core.opensees_port.os_th_results import is_direct_th, history_file
+        if is_direct_th(data.get("info")):
+            h = history_file(data, path)
+            if data.get("status") in ("SUCCESS", "INCOMPLETE") and h and h.is_file():
+                cases.append((data["info"]["case_name"], path))
             continue
         if (data.get("info") or {}).get("type") == "Time History":
             continue
@@ -244,7 +244,7 @@ class AddPlotFunctionDialog(QDialog):
             else:
                 self.component_combo=QComboBox(); self.component_combo.addItems(["2","3"])
                 self.fields_layout.addRow("Local axis",self.component_combo)
-        elif type_name in ("Base Reaction","Base resisting force","Base damping force","Base dynamic reaction"):
+        elif type_name in ("Base Reaction", "Applied Dynamic Load", "Base resisting force", "Base damping force", "Base dynamic reaction"):
             self.component_combo = QComboBox()
             self.component_combo.addItems(FORCE_COMPONENTS)
             self.fields_layout.addRow("Component", self.component_combo)
@@ -377,6 +377,10 @@ class AddPlotFunctionDialog(QDialog):
                 sources.extend(TransientSource(k,section=key,fiber=index) for k in ("Fiber stress","Fiber strain"))
             elif type_name == "Base Reaction":
                 sources.append(BaseReactionSource(
+                    component=self.component_combo.currentText(), name=base_name
+                ))
+            elif type_name == "Applied Dynamic Load":
+                sources.append(AppliedLoadSource(
                     component=self.component_combo.currentText(), name=base_name
                 ))
             elif type_name == "Ground Motion":
@@ -602,6 +606,8 @@ class PlotFunctionDisplayDialog(QDialog):
         apply_dialog_style(self)
         style_pyqtgraph(self.plot_widget, self.legend)
         self.vline.setPen(pg.mkPen(plot_color("vline"), width=1))
+        if hasattr(self, "zero_line"):
+            self.zero_line.setPen(pg.mkPen(COLORS["border"], width=1, style=Qt.PenStyle.DashLine))
         self.warning_label.setStyleSheet(f"color: {COLORS['danger']};")
         for source, curve in self.curve_items.items():
             idx = self._curve_idx.get(source, 0)
@@ -744,7 +750,7 @@ class PlotFunctionDisplayDialog(QDialog):
         outer = QVBoxLayout(self)
 
         case_row = QHBoxLayout()
-        case_row.addWidget(QLabel("Load Case (LTHA):"))
+        case_row.addWidget(QLabel("Load Case (Time History):"))
         self.case_combo = QComboBox()
         self.case_combo.currentIndexChanged.connect(self._on_case_changed)
         case_row.addWidget(self.case_combo, 1)
@@ -806,6 +812,12 @@ class PlotFunctionDisplayDialog(QDialog):
         self.legend = self.plot_widget.addLegend(offset=(10, 10))
         style_pyqtgraph(self.plot_widget, self.legend)
 
+        self.zero_line = pg.InfiniteLine(
+            pos=0.0, angle=0, movable=False,
+            pen=pg.mkPen(COLORS["border"], width=1, style=Qt.PenStyle.DashLine),
+        )
+        self.plot_widget.addItem(self.zero_line, ignoreBounds=True)
+
         self.vline = pg.InfiniteLine(angle=90, movable=False, pen=pg.mkPen(plot_color("vline"), width=1))
         self.vline.setVisible(False)
         self.plot_widget.addItem(self.vline, ignoreBounds=True)
@@ -862,9 +874,11 @@ class PlotFunctionDisplayDialog(QDialog):
         self.time_from_spin = QDoubleSpinBox()
         self.time_from_spin.setRange(-1e9, 1e9)
         self.time_from_spin.setDecimals(4)
+        self.time_from_spin.setKeyboardTracking(False)
         self.time_to_spin = QDoubleSpinBox()
         self.time_to_spin.setRange(-1e9, 1e9)
         self.time_to_spin.setDecimals(4)
+        self.time_to_spin.setKeyboardTracking(False)
         self.time_from_spin.valueChanged.connect(self._on_range_changed)
         self.time_to_spin.valueChanged.connect(self._on_range_changed)
         time_form.addRow("From", self.time_from_spin)
@@ -898,6 +912,7 @@ class PlotFunctionDisplayDialog(QDialog):
         for w in (self.x_override_check, self.y_override_check):
             w.toggled.connect(self._on_range_changed)
         for w in (self.x_min_spin, self.x_max_spin, self.y_min_spin, self.y_max_spin):
+            w.setKeyboardTracking(False)
             w.valueChanged.connect(self._on_range_changed)
 
         layout.addWidget(axis_grp)
@@ -991,10 +1006,12 @@ class PlotFunctionDisplayDialog(QDialog):
         else:
             lo, hi = self.time_from_spin.value(), self.time_to_spin.value()
             if hi > lo:
-                self.plot_widget.setXRange(lo, hi, padding=0)
+                self.plot_widget.setXRange(lo, hi, padding=0.02)
 
         if self.y_override_check.isChecked():
             self.plot_widget.setYRange(self.y_min_spin.value(), self.y_max_spin.value(), padding=0)
+        else:
+            self.plot_widget.enableAutoRange(axis='y')
 
         self.x_min_spin.setEnabled(self.x_override_check.isChecked())
         self.x_max_spin.setEnabled(self.x_override_check.isChecked())
@@ -1013,7 +1030,11 @@ class PlotFunctionDisplayDialog(QDialog):
         if y_text:
             self.plot_widget.setLabel('left', y_text)
         else:
-            self.plot_widget.setLabel('left', 'Value')
+            active_units = getattr(self, '_active_unit_kinds', set())
+            if len(active_units) == 1:
+                self.plot_widget.setLabel('left', f"Value ({next(iter(active_units))})")
+            else:
+                self.plot_widget.setLabel('left', 'Value')
 
     def _on_grid_toggled(self, checked):
         self.plot_widget.showGrid(x=checked, y=checked, alpha=0.15)
@@ -1065,7 +1086,7 @@ class PlotFunctionDisplayDialog(QDialog):
                 self._sync_play_button_state()
         else:
             QMessageBox.information(
-                self, "No LTHA Results",
+                self, "No Time History Results",
                 "No recorded time or step histories were found for this model."
             )
 
@@ -1183,9 +1204,13 @@ class PlotFunctionDisplayDialog(QDialog):
 
     def _render_plot(self):
         self.plot_widget.clear()
+        if hasattr(self, 'zero_line'):
+            self.plot_widget.addItem(self.zero_line, ignoreBounds=True)
         self.plot_widget.addItem(self.vline, ignoreBounds=True)
         self.curve_items = {}
         self._curve_idx = {}
+        self._curve_units = {}
+        self._active_unit_kinds = set()
         self.legend.clear()
 
         if self.current_case is None:
@@ -1203,17 +1228,21 @@ class PlotFunctionDisplayDialog(QDialog):
                 continue
 
             values_disp, unit_label = self._display_series(source, values)
-            unit_kinds.add(unit_label)
+            if unit_label:
+                unit_kinds.add(unit_label)
             curve_label = f"{label} ({unit_label})" if unit_label else label
 
             color = self._curve_color(i)
-            pen = pg.mkPen(color=color, width=1.5)
-            curve = self.plot_widget.plot(t, values_disp, pen=pen, name=curve_label)
+            pen = pg.mkPen(color=color, width=2.0)
+            curve = self.plot_widget.plot(t, values_disp, pen=pen, name=curve_label, antialias=True)
                                                                          
             curve.setDownsampling(auto=True, method='peak')
             curve.setClipToView(True)
             self.curve_items[source] = curve
             self._curve_idx[source] = i
+            self._curve_units[source] = unit_label
+
+        self._active_unit_kinds = set(unit_kinds)
 
         if errors:
             self.warning_label.setText("Could not plot: " + "; ".join(errors))
@@ -1241,10 +1270,13 @@ class PlotFunctionDisplayDialog(QDialog):
         u = self.local_units
         if isinstance(source,TransientSource):
             q=source.quantity
-            if q.startswith("Energy "): return values,"J"
-            if q=="Hinge curvature": return values,"1/m"
+            if q.startswith("Energy "):
+                return values * u.force_scale * u.length_scale, f"{u.force_unit_name}\u00b7{u.length_unit_name}"
+            if q=="Hinge curvature":
+                return values / u.length_scale, f"1/{u.length_unit_name}"
             if q=="Fiber strain": return values,"strain"
-            if q=="Fiber stress": return values/1e6,"MPa"
+            if q=="Fiber stress":
+                return u.to_display_pressure(values), stress_unit_label(u.force_unit_name, u.length_unit_name)
             if q=="Monitored displacement":
                 if self.current_case.results["info"]["disp_control_dof"].startswith("R"): return values,"rad"
                 return u.to_display_length(values),u.length_unit_name
@@ -1254,6 +1286,14 @@ class PlotFunctionDisplayDialog(QDialog):
             return u.to_display_force(values),u.force_unit_name
 
         if isinstance(source, JointResponseSource):
+            is_rot = str(getattr(source, 'component', '')).upper().startswith("R")
+            if is_rot:
+                if source.vector_type == "Displ":
+                    return values, "rad"
+                elif source.vector_type == "Vel":
+                    return values, "rad/s"
+                else:
+                    return values, "rad/s\u00b2"
             if source.vector_type == "Displ":
                 return u.to_display_length(values), u.length_unit_name
             elif source.vector_type == "Vel":
@@ -1262,7 +1302,30 @@ class PlotFunctionDisplayDialog(QDialog):
             else:         
                 return u.to_display_acceleration(values), u.acceleration_unit
 
-        if isinstance(source, (ReactionSource, BaseReactionSource)):
+        if isinstance(source, VirtualMeasurementSource):
+            dofs = {
+                str(d).upper()
+                for dm in (getattr(source, 'factors', None) or {}).values()
+                for d, f in (dm or {}).items()
+                if f
+            }
+            if dofs and all(d.startswith("R") for d in dofs):
+                if source.vector_type == "Displ":
+                    return values, "rad"
+                elif source.vector_type == "Vel":
+                    return values, "rad/s"
+                else:
+                    return values, "rad/s\u00b2"
+            if dofs and all(d.startswith("U") for d in dofs):
+                if source.vector_type == "Displ":
+                    return u.to_display_length(values), u.length_unit_name
+                elif source.vector_type == "Vel":
+                    return values * u.length_scale, f"{u.length_unit_name}/s"
+                else:
+                    return u.to_display_acceleration(values), u.acceleration_unit
+            return values, ""
+
+        if isinstance(source, (ReactionSource, BaseReactionSource, AppliedLoadSource)):
             if source.component.startswith("F"):
                 return u.to_display_force(values), u.force_unit_name
             else:
@@ -1306,7 +1369,9 @@ class PlotFunctionDisplayDialog(QDialog):
             if xdata is None or len(xdata) == 0:
                 continue
             idx = int(np.clip(np.searchsorted(xdata, t), 0, len(xdata) - 1))
-            parts.append(f"{source.display_name()} = {ydata[idx]:.4g}")
+            u_lbl = getattr(self, '_curve_units', {}).get(source, "")
+            u_str = f" {u_lbl}" if u_lbl else ""
+            parts.append(f"{source.display_name()} = {ydata[idx]:.4g}{u_str}")
         self.readout_label.setText("   |   ".join(parts))
 
     def _on_mouse_clicked(self, evt):

@@ -47,8 +47,17 @@ def validate_opensees_stage(raw, stage, transition, has_prior_nonlinear=False):
     np_sec_names = {s.get("name") for s in raw.get("sections", []) if s.get("type") == "nonprismatic"}
     if np_sec_names and any(el.get("sec_name") in np_sec_names for el in raw.get("elements", [])):
         raise ValueError("OpenSees staged analysis does not support nonprismatic frame elements")
+    area_secs = {s.get("name"): s for s in raw.get("area_sections", []) if isinstance(s, dict)}
     for family in ("area_elements", "slabs", "cables", "tendons"):
-        if raw.get(family):
+        entries = raw.get(family)
+        if family == "area_elements" and entries:
+            entries = [
+                ae for ae in entries
+                if not isinstance(ae, dict)
+                or (area_secs.get(ae.get("sec_name")) or {}).get("modeling_type")
+                not in ("Tributary Area", "Code Based (TS 500)")
+            ]
+        if entries:
             raise ValueError(f"OpenSees staged analysis: {family} are not converted by the static backend")
     for pattern in raw.get("load_patterns", []):
         if pattern.get("auto_lateral", "None") != "None" or pattern.get("seismic_data"):
@@ -285,11 +294,19 @@ class OpenSeesStagedBackend:
 
     @staticmethod
     def _nodal_target(raw, nid):
+        from core.joint_axes import is_joint_rotated, joint_transform_6x6
         value = np.zeros(6)
         factors = dict(raw.get("_staged_loads", []))
+        node_data = next((n for n in raw.get("nodes", []) if n["id"] == nid), None)
+        ang = node_data.get("local_axes_angles") if node_data else None
+        T_j = joint_transform_6x6(ang) if is_joint_rotated(ang) else None
         for load in raw.get("loads", []):
             if load.get("type") == "nodal" and load["node_id"] == nid:
-                value += factors.get(load.get("pattern"), 0) * np.array([load.get(k, 0) for k in ("fx", "fy", "fz", "mx", "my", "mz")])
+                vec = np.array([load.get(k, 0) for k in ("fx", "fy", "fz", "mx", "my", "mz")], dtype=float)
+                coord = str(load.get("coord", load.get("coord_system", "GLOBAL")) or "GLOBAL").strip().upper()
+                if coord == "LOCAL" and T_j is not None:
+                    vec = T_j.T @ vec
+                value += factors.get(load.get("pattern"), 0) * vec
         return value
 
     @staticmethod

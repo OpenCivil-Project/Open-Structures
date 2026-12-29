@@ -1,5 +1,6 @@
 from PyQt6.QtGui import QUndoCommand
 import copy
+import numpy as np
 from core.loads import MemberPointLoad, GroundDisplacement, CableDistributedLoad
                                                                          
 from core.model import NodalLoad, MemberLoad
@@ -680,7 +681,7 @@ class CmdAssignJointLoad(QUndoCommand):
     Snapshot strategy: Save ALL loads for the target nodes/pattern, then restore.
     """
     def __init__(self, model, main_window, node_ids, pattern_name, 
-                 fx, fy, fz, mx, my, mz, mode="replace"):
+                 fx, fy, fz, mx, my, mz, mode="replace", coord_system="GLOBAL"):
         super().__init__("Assign Joint Load")
         self.model = model
         self.main_window = main_window
@@ -688,6 +689,7 @@ class CmdAssignJointLoad(QUndoCommand):
         self.pattern_name = pattern_name
         self.values = (fx, fy, fz, mx, my, mz)
         self.mode = mode
+        self.coord_system = str(coord_system or "GLOBAL").strip().upper()
         
         self.old_loads = []
         for load in model.loads:
@@ -699,9 +701,11 @@ class CmdAssignJointLoad(QUndoCommand):
         fx, fy, fz, mx, my, mz = self.values
         for nid in self.node_ids:
             self.model.assign_joint_load(
-                nid, self.pattern_name, fx, fy, fz, mx, my, mz, self.mode
+                nid, self.pattern_name, fx, fy, fz, mx, my, mz, self.mode,
+                coord_system=self.coord_system,
             )
-        self.main_window.draw_both_canvases()
+        if self.main_window is not None and hasattr(self.main_window, "draw_both_canvases"):
+            self.main_window.draw_both_canvases()
 
     def undo(self):
                                                         
@@ -714,7 +718,8 @@ class CmdAssignJointLoad(QUndoCommand):
         for old_load in self.old_loads:
             self.model.loads.append(copy.deepcopy(old_load))
             
-        self.main_window.draw_both_canvases()
+        if self.main_window is not None and hasattr(self.main_window, "draw_both_canvases"):
+            self.main_window.draw_both_canvases()
 
 class CmdAssignFrameLoad(QUndoCommand):
     """
@@ -1022,6 +1027,10 @@ class CmdReplicate(QUndoCommand):
 
                 orig_spring = getattr(original_node, 'spring_matrix', None)
                 new_node.spring_matrix = orig_spring.copy() if orig_spring is not None else None
+                orig_damp = getattr(original_node, 'spring_damping_matrix', None)
+                new_node.spring_damping_matrix = orig_damp.copy() if orig_damp is not None else None
+                new_node.local_axes_angles = tuple(getattr(original_node, 'local_axes_angles', (0.0, 0.0, 0.0)))
+                new_node.spring_coord_system = getattr(original_node, 'spring_coord_system', "LOCAL")
                 orig_mass = getattr(original_node, 'mass', None)
                 new_node.mass = list(orig_mass) if orig_mass is not None else None
 
@@ -1032,14 +1041,16 @@ class CmdReplicate(QUndoCommand):
                                 new_node.id, old_load.pattern_name,
                                 old_load.ux, old_load.uy, old_load.uz,
                                 old_load.rx, old_load.ry, old_load.rz,
-                                mode="add"
+                                mode="add",
+                                coord_system=getattr(old_load, "coord_system", "GLOBAL"),
                             )
                         elif hasattr(old_load, 'fx'):
                             self.model.assign_joint_load(
                                 new_node.id, old_load.pattern_name,
                                 old_load.fx, old_load.fy, old_load.fz,
                                 old_load.mx, old_load.my, old_load.mz,
-                                mode="add"
+                                mode="add",
+                                coord_system=getattr(old_load, "coord_system", "GLOBAL"),
                             )
 
             for eid in self.elem_ids_src:
@@ -1112,7 +1123,12 @@ class CmdReplicate(QUndoCommand):
                     if self._shell_exists(mapped_nodes):
                         continue
 
-                    new_ae = self.model.add_area_element(mapped_nodes, orig_ae.section)
+                    new_ae = self.model.add_area_element(
+                        mapped_nodes,
+                        orig_ae.section,
+                        local_axis_angle=getattr(orig_ae, 'local_axis_angle', 0.0),
+                        reverse_local_3=getattr(orig_ae, 'reverse_local_3', False),
+                    )
                     new_ae.insertion_offset = getattr(orig_ae, 'insertion_offset', 0.0)
                     self.created_area_elem_ids.append(new_ae.id)
 
@@ -1158,13 +1174,16 @@ class CmdReplicate(QUndoCommand):
                     new_link_id = getattr(self.model, '_link_counter', 1)
                     self.model._link_counter = new_link_id + 1
 
-                    self.model.links[new_link_id] = {
+                    new_link = {
                         "id": new_link_id,
                         "prop_name": orig_link['prop_name'],
                         "nodes": mapped_ids,
                         "beta": orig_link.get('beta', 0.0),
                         "type": orig_link.get('type', 'link_2j')
                     }
+                    if orig_link.get('color') is not None:
+                        new_link['color'] = copy.deepcopy(orig_link['color'])
+                    self.model.links[new_link_id] = new_link
                     self.created_link_ids.append(new_link_id)
 
         if self.delete_original and self.delete_cmd:
@@ -1453,7 +1472,7 @@ class CmdAssignJointDisplacement(QUndoCommand):
     Snapshot strategy: Save ALL ground displacements for the target nodes/pattern, then restore.
     """
     def __init__(self, model, main_window, node_ids, pattern_name, 
-                 ux, uy, uz, rx, ry, rz, mode="replace"):
+                 ux, uy, uz, rx, ry, rz, mode="replace", coord_system="GLOBAL"):
         super().__init__("Assign Joint Displacement")
         self.model = model
         self.main_window = main_window
@@ -1461,6 +1480,7 @@ class CmdAssignJointDisplacement(QUndoCommand):
         self.pattern_name = pattern_name
         self.values = (ux, uy, uz, rx, ry, rz)
         self.mode = mode
+        self.coord_system = str(coord_system or "GLOBAL").strip().upper()
         
         self.old_disps = []
                                                                                         
@@ -1474,9 +1494,11 @@ class CmdAssignJointDisplacement(QUndoCommand):
         for nid in self.node_ids:
                                                         
             self.model.assign_ground_displacement(
-                nid, self.pattern_name, ux, uy, uz, rx, ry, rz, self.mode
+                nid, self.pattern_name, ux, uy, uz, rx, ry, rz, self.mode,
+                coord_system=self.coord_system,
             )
-        self.main_window.draw_both_canvases()
+        if self.main_window is not None and hasattr(self.main_window, "draw_both_canvases"):
+            self.main_window.draw_both_canvases()
 
     def undo(self):
                                                                                         
@@ -1489,24 +1511,34 @@ class CmdAssignJointDisplacement(QUndoCommand):
         for old_disp in self.old_disps:
             self.model.loads.append(copy.deepcopy(old_disp))
             
-        self.main_window.draw_both_canvases()
+        if self.main_window is not None and hasattr(self.main_window, "draw_both_canvases"):
+            self.main_window.draw_both_canvases()
 
 class CmdAssignJointSpring(QUndoCommand):
     """
-    Command to Assign, Add, or Delete 6x6 Joint Springs.
+    Command to Assign, Add, or Delete 6x6 Joint Springs (stiffness and optional viscous damping).
     """
-    def __init__(self, model, main_window, node_ids, matrix_si, mode, description="Assign Joint Springs"):
+    def __init__(self, model, main_window, node_ids, matrix_si, mode, description="Assign Joint Springs",
+                 damping_matrix_si=None, spring_coord_system="LOCAL"):
         super().__init__(description)
         self.model = model
         self.main_window = main_window
         self.node_ids = node_ids
         self.matrix = matrix_si
+        self.damping_matrix = damping_matrix_si
         self.mode = mode
+        self.spring_coord_system = str(spring_coord_system or "LOCAL").strip().upper()
         
         self.previous_states = {}
+        self.previous_damping_states = {}
+        self.previous_coord_systems = {}
 
     def redo(self):
-        self.main_window._supports_only_refresh = True
+        if self.main_window is not None:
+            self.main_window._supports_only_refresh = True
+        has_damp_arg = self.damping_matrix is not None
+        has_nonzero_damp = has_damp_arg and bool(np.any(np.asarray(self.damping_matrix) != 0.0))
+        from core.joint_axes import joint_transform_6x6
         for nid in self.node_ids:
             node = self.model.nodes[nid]
             
@@ -1515,22 +1547,58 @@ class CmdAssignJointSpring(QUndoCommand):
             else:
                 self.previous_states[nid] = None
 
+            if getattr(node, 'spring_damping_matrix', None) is not None:
+                self.previous_damping_states[nid] = node.spring_damping_matrix.copy()
+            else:
+                self.previous_damping_states[nid] = None
+
+            old_cs = str(getattr(node, 'spring_coord_system', 'LOCAL') or 'LOCAL').strip().upper()
+            self.previous_coord_systems[nid] = old_cs
+
             if self.mode == "replace":
                 node.spring_matrix = self.matrix.copy()
+                node.spring_coord_system = self.spring_coord_system
+                if has_damp_arg:
+                    node.spring_damping_matrix = self.damping_matrix.copy() if has_nonzero_damp else None
             elif self.mode == "add":
-                if getattr(node, 'spring_matrix', None) is not None:
-                    node.spring_matrix += self.matrix
+                existing = getattr(node, 'spring_matrix', None)
+                if existing is not None:
+                    base_mat = existing.copy()
+                    if old_cs != self.spring_coord_system and getattr(node, 'is_rotated', False):
+                        T_j = joint_transform_6x6(node.local_axes_angles)
+                        if old_cs == "LOCAL" and self.spring_coord_system == "GLOBAL":
+                            base_mat = T_j.T @ base_mat @ T_j
+                        elif old_cs == "GLOBAL" and self.spring_coord_system == "LOCAL":
+                            base_mat = T_j @ base_mat @ T_j.T
+                    node.spring_matrix = base_mat + self.matrix
                 else:
                     node.spring_matrix = self.matrix.copy()
+                node.spring_coord_system = self.spring_coord_system
+                if has_nonzero_damp:
+                    existing_c = getattr(node, 'spring_damping_matrix', None)
+                    if existing_c is not None:
+                        base_c = existing_c.copy()
+                        if old_cs != self.spring_coord_system and getattr(node, 'is_rotated', False):
+                            T_j = joint_transform_6x6(node.local_axes_angles)
+                            if old_cs == "LOCAL" and self.spring_coord_system == "GLOBAL":
+                                base_c = T_j.T @ base_c @ T_j
+                            elif old_cs == "GLOBAL" and self.spring_coord_system == "LOCAL":
+                                base_c = T_j @ base_c @ T_j.T
+                        node.spring_damping_matrix = base_c + self.damping_matrix
+                    else:
+                        node.spring_damping_matrix = self.damping_matrix.copy()
             elif self.mode == "delete":
                 node.spring_matrix = None
+                node.spring_damping_matrix = None
 
     def undo(self):
-        self.main_window._supports_only_refresh = True
+        if self.main_window is not None:
+            self.main_window._supports_only_refresh = True
         for nid in self.node_ids:
             node = self.model.nodes[nid]
-                                              
             node.spring_matrix = self.previous_states.get(nid)
+            node.spring_damping_matrix = self.previous_damping_states.get(nid)
+            node.spring_coord_system = self.previous_coord_systems.get(nid, "LOCAL")
 
 
 class CmdAssignJointMass(QUndoCommand):
@@ -1910,7 +1978,7 @@ class CmdDivideFrame(QUndoCommand):
 class CmdJoinFrames(QUndoCommand):
     """
     Joins two or more connected, collinear frame elements into a single frame
-    (SAP2000-style "Join Frames" — acts directly on the current selection,
+    ("Join Frames" — acts directly on the current selection,
     no dialog). keep_props_from_id picks which selected frame's section /
     beta / offsets / cardinal point / rigid-zone-factor the merged frame
     inherits.
@@ -2216,3 +2284,212 @@ class CmdAssignSection(QUndoCommand):
             if el is not None:
                 el.section = old_sec
         self._refresh()
+
+
+class CmdAssignAreaLocalAxes(QUndoCommand):
+    """Undoable assignment of per-element Area local_axis_angle and reverse_local_3."""
+
+    def __init__(
+        self,
+        model,
+        area_ids,
+        angle_deg: float = 0.0,
+        reverse_local_3: bool = False,
+        relative: bool = False,
+        main_window=None,
+    ):
+        super().__init__("Assign Area Local Axes")
+        self.model = model
+        self.main_window = main_window
+        self.area_ids = list(area_ids)
+        self.angle_deg = float(angle_deg or 0.0)
+        self.reverse_local_3 = bool(reverse_local_3)
+        self.relative = bool(relative)
+
+        areas = getattr(model, "area_elements", {})
+        self.old_state = {
+            aid: (
+                float(getattr(areas[aid], "local_axis_angle", 0.0) or 0.0),
+                bool(getattr(areas[aid], "reverse_local_3", False)),
+            )
+            for aid in self.area_ids
+            if aid in areas
+        }
+        self.new_state = {
+            aid: (
+                (old_ang + self.angle_deg) if self.relative else self.angle_deg,
+                self.reverse_local_3,
+            )
+            for aid, (old_ang, _old_rev) in self.old_state.items()
+        }
+
+    def _apply(self, state_map):
+        areas = getattr(self.model, "area_elements", {})
+        for aid, (ang, rev3) in state_map.items():
+            ae = areas.get(aid)
+            if ae is not None:
+                ae.local_axis_angle = float(ang)
+                ae.reverse_local_3 = bool(rev3)
+        mw = self.main_window
+        if mw is not None:
+            for attr in ("canvas", "canvas2"):
+                cvs = getattr(mw, attr, None)
+                if cvs is not None and hasattr(cvs, "invalidate_area_vbo"):
+                    cvs.invalidate_area_vbo()
+            if hasattr(mw, "update_yield_lines"):
+                try:
+                    mw.update_yield_lines()
+                except Exception:
+                    pass
+            if hasattr(mw, "_on_model_changed"):
+                try:
+                    mw._on_model_changed()
+                except Exception:
+                    pass
+            if hasattr(mw, "draw_both_canvases"):
+                mw.draw_both_canvases()
+            elif hasattr(mw, "refresh_canvas"):
+                mw.refresh_canvas()
+
+    def redo(self):
+        self._apply(self.new_state)
+
+    def undo(self):
+        self._apply(self.old_state)
+
+
+class CmdAssignJointLocalAxes(QUndoCommand):
+    """Undoable assignment of per-joint Z-Y'-X'' local_axes_angles (a, b, c)."""
+
+    def __init__(
+        self,
+        model,
+        node_ids,
+        angles=(0.0, 0.0, 0.0),
+        reset: bool = False,
+        main_window=None,
+    ):
+        super().__init__("Assign Joint Local Axes")
+        from core.joint_axes import normalize_joint_angles
+
+        self.model = model
+        self.main_window = main_window
+        self.node_ids = list(node_ids)
+        self.new_angles = (0.0, 0.0, 0.0) if reset else normalize_joint_angles(angles)
+        self.old_angles = {
+            nid: normalize_joint_angles(getattr(model.nodes[nid], "local_axes_angles", (0.0, 0.0, 0.0)))
+            for nid in self.node_ids
+            if nid in model.nodes
+        }
+
+    def _apply(self, angles_map):
+        for nid, ang in angles_map.items():
+            node = self.model.nodes.get(nid)
+            if node is not None:
+                node.local_axes_angles = tuple(ang)
+        mw = self.main_window
+        if mw is not None:
+            for attr in ("canvas", "canvas2"):
+                cvs = getattr(mw, attr, None)
+                if cvs is not None:
+                    cvs._boundary_node_cache = None
+                    cvs._last_support_rebuild_scale = None
+            if hasattr(mw, "draw_both_canvases"):
+                mw.draw_both_canvases()
+            elif hasattr(mw, "refresh_canvas"):
+                mw.refresh_canvas()
+
+    def redo(self):
+        self._apply({nid: self.new_angles for nid in self.old_angles})
+
+    def undo(self):
+        self._apply(self.old_angles)
+
+
+class CmdAssignLinkColor(QUndoCommand):
+    """Undoable assignment of a custom display color to one or more link elements."""
+
+    _UNSET = object()
+
+    def __init__(self, model, link_ids, color_rgba, main_window=None):
+        super().__init__("Assign Link Color")
+        from core.properties import normalize_link_color
+
+        self.model = model
+        self.main_window = main_window
+        self.link_ids = [lid for lid in link_ids if lid in getattr(model, "links", {})]
+        self.new_color = None if color_rgba is None else normalize_link_color(color_rgba)
+        self.old_colors = {}
+        for lid in self.link_ids:
+            link = model.links[lid]
+            self.old_colors[lid] = copy.deepcopy(link["color"]) if "color" in link else self._UNSET
+
+    def _refresh(self):
+        mw = self.main_window
+        if mw is None:
+            return
+        for attr in ("canvas", "canvas2"):
+            cvs = getattr(mw, attr, None)
+            if cvs is not None:
+                cvs._last_support_rebuild_scale = None
+        if hasattr(mw, "draw_both_canvases"):
+            mw.draw_both_canvases()
+        elif hasattr(mw, "refresh_canvas"):
+            mw.refresh_canvas()
+        if hasattr(mw, "model_tree") and mw.model_tree is not None:
+            mw.model_tree.refresh()
+
+    def redo(self):
+        for lid in self.link_ids:
+            link = self.model.links.get(lid)
+            if link is None:
+                continue
+            if self.new_color is None:
+                link.pop("color", None)
+            else:
+                link["color"] = list(self.new_color)
+        self._refresh()
+
+    def undo(self):
+        for lid, prev in self.old_colors.items():
+            link = self.model.links.get(lid)
+            if link is None:
+                continue
+            if prev is self._UNSET:
+                link.pop("color", None)
+            else:
+                link["color"] = copy.deepcopy(prev)
+        self._refresh()
+
+
+class CmdUpdateLinkProperties(QUndoCommand):
+    """Undoable snapshot command for Link/Support Properties edits (including display colors)."""
+
+    def __init__(self, model, old_props, new_props, main_window=None):
+        super().__init__("Update Link Properties")
+        self.model = model
+        self.main_window = main_window
+        self.old_props = copy.deepcopy(old_props)
+        self.new_props = copy.deepcopy(new_props)
+
+    def _apply(self, props_map):
+        self.model.link_properties = copy.deepcopy(props_map)
+        mw = self.main_window
+        if mw is None:
+            return
+        for attr in ("canvas", "canvas2"):
+            cvs = getattr(mw, attr, None)
+            if cvs is not None:
+                cvs._last_support_rebuild_scale = None
+        if hasattr(mw, "draw_both_canvases"):
+            mw.draw_both_canvases()
+        elif hasattr(mw, "refresh_canvas"):
+            mw.refresh_canvas()
+        if hasattr(mw, "model_tree") and mw.model_tree is not None:
+            mw.model_tree.refresh()
+
+    def redo(self):
+        self._apply(self.new_props)
+
+    def undo(self):
+        self._apply(self.old_props)

@@ -8,6 +8,8 @@ from core.nonprismatic import is_nonprismatic_section, sample_nonprismatic_profi
 class CrossSectionViewerDialog(QDialog):
     def __init__(self, model, main_canvas, selected_elements, parent=None):
         super().__init__(parent)
+        from app.ui.theme import apply_dialog_style
+        apply_dialog_style(self)
         self.setWindowTitle("2D Section Viewer")
         self.resize(500, 550)
         self.model = model

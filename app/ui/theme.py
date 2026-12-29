@@ -52,9 +52,13 @@ _SVG_UP   = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 6 4"><polygon 
 _SVG_DOWN = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 6 4"><polygon points="0,0 6,0 3,4" fill="#555555"/></svg>'
 
 LIGHT_COLORS = {
-    "accent":               "#0078D7",
-    "accent_hover":         "#005A9E",
-    "accent_pressed":       "#004275",
+    "accent":               "#4A7FB0",
+    "accent_hover":         "#3B6B96",
+    "accent_pressed":       "#2E567A",
+    "accent_bg":            "#D6E4F0",
+    "accent_bg_hover":      "#C4D8EA",
+    "accent_bg_pressed":    "#B3CCE6",
+    "accent_border":        "#9BBCD8",
     "danger":               "#555555",
     "danger_hover":         "#333333",
     "danger_bg_hover":      "#EBEBEB",
@@ -68,20 +72,20 @@ LIGHT_COLORS = {
     "bg_btn_pressed":       "#E0E0E0",
     "bg_disabled":          "#F5F5F5",
     "border":               "#D0D0D0",
-    "border_focus":         "#0078D7",
+    "border_focus":         "#7EA8CE",
     "border_light":         "#E8E8E8",
     "text_primary":         "#1A1A1A",
     "text_secondary":       "#555555",
     "text_disabled":        "#AAAAAA",
-    "text_on_accent":       "#FFFFFF",
-    "selection_bg":         "#CCE4F7",
+    "text_on_accent":       "#1A1A1A",
+    "selection_bg":         "#D6E4F0",
     "selection_text":       "#1A1A1A",
     "border_hover":         "#AAAAAA",
     "icon":                 "#555555",
     "bg_input_solid":       "#FFFFFF",
     "border_input":         "#A8A8A8",
     "bg_btn":               "#F3F3F3",
-    "bg_btn_hover_solid":   "#E6F0FA",
+    "bg_btn_hover_solid":   "#EBF2F8",
     "border_btn":           "#8C8C8C",
     "btn_edge":             "#C4C4C4",
     "danger_fill":          "#D93025",
@@ -89,12 +93,17 @@ LIGHT_COLORS = {
     "skeleton_base":        "#E4E6EA",
     "skeleton_highlight":   "#F4F6F9",
     "toggle_track_off":     "#C8CCD2",
+    "toggle_track_on":      "#7FAAD4",
 }
 
 DARK_COLORS = {
-    "accent":               "#4A9EFF",
-    "accent_hover":         "#5BA6FF",
-    "accent_pressed":       "#0D7BFF",
+    "accent":               "#7FAAD4",
+    "accent_hover":         "#94BAE0",
+    "accent_pressed":       "#6492BF",
+    "accent_bg":            "#263849",
+    "accent_bg_hover":      "#30475E",
+    "accent_bg_pressed":    "#1E2D3B",
+    "accent_border":        "#3B5B7A",
     "danger":               "#FF5555",
     "danger_hover":         "#FF3333",
     "danger_bg_hover":      "#331111",
@@ -108,20 +117,20 @@ DARK_COLORS = {
     "bg_btn_pressed":       "#404040",
     "bg_disabled":          "#2D2D2D",
     "border":               "#404040",
-    "border_focus":         "#4A9EFF",
+    "border_focus":         "#4E7496",
     "border_light":         "#333333",
     "text_primary":         "#FFFFFF",
     "text_secondary":       "#AAAAAA",
     "text_disabled":        "#666666",
     "text_on_accent":       "#FFFFFF",
-    "selection_bg":         "#404040",
-    "selection_text":       "#4A9EFF",
+    "selection_bg":         "#263849",
+    "selection_text":       "#FFFFFF",
     "border_hover":         "#777777",
     "icon":                 "#BBBBBB",
     "bg_input_solid":       "#2E2E2E",
     "border_input":         "#5A5A5A",
     "bg_btn":               "#3C3C3C",
-    "bg_btn_hover_solid":   "#4A4A4A",
+    "bg_btn_hover_solid":   "#2B3947",
     "border_btn":           "#8A8A8A",
     "btn_edge":             "#2A2A2A",
     "danger_fill":          "#E5484D",
@@ -129,6 +138,7 @@ DARK_COLORS = {
     "skeleton_base":        "#32343A",
     "skeleton_highlight":   "#454852",
     "toggle_track_off":     "#4A4D55",
+    "toggle_track_on":      "#3B5B7A",
 }
 
 SIZES = {
@@ -150,6 +160,7 @@ SIZES = {
     "row_height":           24,
 }
 
+from PyQt6.QtCore import QLocale
 from PyQt6.QtGui import QPalette, QColor
 from PyQt6.QtWidgets import QApplication
 import tempfile
@@ -284,6 +295,22 @@ def _menu_qss() -> str:
     radius = _blur.CORNER_RADIUS if glass else 0
     border = _rgba(_C["border"], 200) if glass else _C["border"]
     return f"""
+QMenuBar {{
+    background-color: {_C["bg_dialog"]};
+    color: {_C["text_primary"]};
+}}
+QMenuBar::item {{
+    background: transparent;
+    padding: 4px 8px;
+    border-radius: 4px;
+}}
+QMenuBar::item:selected, QMenuBar::item:pressed {{
+    background-color: {_C["selection_bg"]};
+    color: {_C["selection_text"]};
+}}
+QMenuBar::item:disabled {{
+    color: {_C["text_disabled"]};
+}}
 QMenu {{
     background-color: {_glass("bg_panel", glass_alpha("menu"))};
     color: {_C["text_primary"]};
@@ -301,9 +328,6 @@ QMenu::item:selected {{
     color: {_C["selection_text"]};
 }}
 QMenu::item:disabled {{
-    color: {_C["text_disabled"]};
-}}
-QMenuBar::item:disabled {{
     color: {_C["text_disabled"]};
 }}
 QMenu::separator {{
@@ -349,18 +373,19 @@ def _build_palette() -> QPalette:
     p.setColor(R.Button, q("bg_table_header"))
     p.setColor(R.ButtonText, q("text_primary"))
     p.setColor(R.Link, q("accent"))
-    p.setColor(R.Highlight, q("accent"))
-    p.setColor(R.HighlightedText, q("text_on_accent"))
+    p.setColor(R.Highlight, q("selection_bg"))
+    p.setColor(R.HighlightedText, q("selection_text"))
     for role in (R.WindowText, R.Text, R.ButtonText):
         p.setColor(G.Disabled, role, q("text_disabled"))
     return p
 
 def _app_stylesheet() -> str:
     return f"""
-        QPushButton#primary {{ background-color: {_C["accent"]}; color: {_C["text_on_accent"]}; font-weight: bold; border-radius: {_S["border_radius"]}px; padding: 5px 10px; border: 1px solid {_C["accent_hover"]}; border-bottom: 2px solid {_C["accent_pressed"]}; }}
-        QPushButton#primary:hover {{ background-color: {_C["accent_hover"]}; }}
+        QPushButton#primary {{ background-color: {_C["accent_bg"]}; color: {_C["text_on_accent"]}; font-weight: bold; border-radius: {_S["border_radius"]}px; padding: 5px 10px; border: 1px solid {_C["accent_border"]}; border-bottom: 2px solid {_C["accent_border"]}; }}
+        QPushButton#primary:hover {{ background-color: {_C["accent_bg_hover"]}; border: 1px solid {_C["accent"]}; border-bottom: 2px solid {_C["accent"]}; }}
+        QPushButton#primary:pressed {{ background-color: {_C["accent_bg_pressed"]}; }}
         QPushButton#secondary {{ background-color: {_C["bg_btn"]}; border: 1px solid {_C["border_btn"]}; border-bottom: 2px solid {_C["btn_edge"]}; border-radius: {_S["border_radius"]}px; padding: 5px 10px; }}
-        QPushButton#secondary:hover {{ background-color: {_C["bg_btn_hover_solid"]}; border: 1px solid {_C["accent"]}; border-bottom: 2px solid {_C["accent"]}; }}
+        QPushButton#secondary:hover {{ background-color: {_C["bg_btn_hover_solid"]}; border: 1px solid {_C["accent_border"]}; border-bottom: 2px solid {_C["accent_border"]}; }}
         QPushButton[progressMorph="true"] {{ color: transparent; background-color: transparent; border-color: transparent; }}
         QCheckBox[toggleSquash="true"]::indicator {{ width: 28px; height: 16px; border: none; background: transparent; image: none; }}
     """ + _menu_qss()
@@ -378,6 +403,8 @@ def set_theme(name, app=None) -> str:
     Persisting the choice (ui_theme in the prefs file) stays the caller's job.
     """
     global _CURRENT_THEME
+    QLocale.setDefault(QLocale.c())
+    _interactions.install_spinbox_patches()
     _CURRENT_THEME = "Dark" if str(name).strip().lower() == "dark" else "Light"
     COLORS.update(DARK_COLORS if _CURRENT_THEME == "Dark" else LIGHT_COLORS)
     _write_icons()
@@ -662,13 +689,13 @@ QCheckBox::indicator {{
     border-radius: {_S["border_radius"]}px;
 }}
 QCheckBox::indicator:checked {{
-    background-color: {_C["accent"]};
-    border-color: {_C["accent"]};
+    background-color: {_C["toggle_track_on"]};
+    border-color: {_C["toggle_track_on"]};
     image: url({_CHECK_TICK});
 }}
 QCheckBox::indicator:checked:hover {{
-    background-color: {_C["accent_hover"]};
-    border-color: {_C["accent_hover"]};
+    background-color: {_C["accent"]};
+    border-color: {_C["accent"]};
 }}
 QCheckBox::indicator:checked:disabled {{
     background-color: {_C["text_disabled"]};
@@ -721,16 +748,16 @@ QPushButton {{
 }}
 QPushButton:hover {{
     background-color: {_C["bg_btn_hover_solid"]};
-    border: 1px solid {_C["accent"]};
-    border-bottom: 2px solid {_C["accent"]};
+    border: 1px solid {_C["accent_border"]};
+    border-bottom: 2px solid {_C["accent_border"]};
 }}
 QPushButton:focus {{
-    border: 1px solid {_C["accent"]};
-    border-bottom: 2px solid {_C["accent"]};
+    border: 1px solid {_C["accent_border"]};
+    border-bottom: 2px solid {_C["accent_border"]};
 }}
 QPushButton:pressed {{
     background-color: {_C["bg_btn_pressed"]};
-    border-bottom: 1px solid {_C["accent"]};
+    border-bottom: 1px solid {_C["accent_border"]};
 }}
 QPushButton:disabled {{
     color: {_C["text_disabled"]};
@@ -739,24 +766,24 @@ QPushButton:disabled {{
 }}
 
 QPushButton#primary {{
-    background-color: {_C["accent"]};
+    background-color: {_C["accent_bg"]};
     color: {_C["text_on_accent"]};
-    border: 1px solid {_C["accent_hover"]};
-    border-bottom: 2px solid {_C["accent_pressed"]};
+    border: 1px solid {_C["accent_border"]};
+    border-bottom: 2px solid {_C["accent_border"]};
     font-weight: bold;
 }}
 QPushButton#primary:hover {{
-    background-color: {_C["accent_hover"]};
-    border: 1px solid {_C["text_on_accent"]};
-    border-bottom: 2px solid {_C["accent_pressed"]};
+    background-color: {_C["accent_bg_hover"]};
+    border: 1px solid {_C["accent"]};
+    border-bottom: 2px solid {_C["accent"]};
 }}
 QPushButton#primary:pressed {{
-    background-color: {_C["accent_pressed"]};
+    background-color: {_C["accent_bg_pressed"]};
 }}
 QPushButton#primary:disabled {{
-    background-color: {_C["text_disabled"]};
-    color: {_C["text_on_accent"]};
-    border: 1px solid {_C["text_disabled"]};
+    background-color: {_C["bg_disabled"]};
+    color: {_C["text_disabled"]};
+    border: 1px solid {_C["border_light"]};
 }}
 
 QPushButton#danger {{
@@ -800,15 +827,15 @@ QTabBar::tab {{
     font-size: {_S["font_size_heading"]}pt;
 }}
 QTabBar::tab:selected {{
-    background: {_C["accent"]};
+    background: {_C["accent_bg"]};
     color: {_C["text_on_accent"]};
     font-weight: bold;
-    border-color: {_C["accent"]};
+    border-color: {_C["accent_border"]};
 }}
 QTabBar[tabPillGlide="true"]::tab:selected {{
     background: transparent;
     border-color: transparent;
-    color: {_C["accent"]};
+    color: {_C["text_on_accent"]};
     font-weight: bold;
 }}
 QTabBar::tab:hover:!selected {{
@@ -831,7 +858,7 @@ QProgressBar {{
     border-radius: 2px;
 }}
 QProgressBar::chunk {{
-    background-color: {_C["accent"]};
+    background-color: {_C["toggle_track_on"]};
     border-radius: 1px;
 }}
 """
@@ -921,6 +948,8 @@ QDockWidget::close-button:hover, QDockWidget::float-button:hover {{
 
 def _init_theme():
     global _CURRENT_THEME, _GLASS_STRENGTH, _GLASS_TRANSPARENCY
+    QLocale.setDefault(QLocale.c())
+    _interactions.install_spinbox_patches()
     _CURRENT_THEME = _read_theme_pref()
     _GLASS_STRENGTH = _read_glass_pref()
     _GLASS_TRANSPARENCY = _read_glass_transparency_pref()

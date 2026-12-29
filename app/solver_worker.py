@@ -119,6 +119,14 @@ def _format_th_result(output_path, name, ok):
     return ok, outcome, message + ". " + (result.get("error") or "")
 
 
+def _native_th(worker, output, name, progress):
+    from core.solver.LTHA.native_th_engine import run_native_time_history
+    ok = run_native_time_history(
+        worker.input_path, output, name, progress, cancel_check=worker.isInterruptionRequested
+    )
+    return _format_th_result(output, name, ok)
+
+
 def _opensees_th(worker, output, name, progress):
     from core.opensees_port.os_time_history import run_opensees_time_history
     with open(worker.input_path, encoding="utf-8-sig") as stream:
@@ -273,7 +281,13 @@ class SolverWorker(QThread):
             self.batch_case_failures = []
             if self.case_type == "Time History":
                 from progress import make_callback
-                ok, outcome, message = _opensees_th(self,self.output_path,self.case_name,make_callback(self.signal_progress.emit))
+                with open(self.input_path, encoding="utf-8-sig") as stream:
+                    eng = (json.load(stream).get("info") or {}).get("analysis_engine", "native")
+                cb = make_callback(self.signal_progress.emit)
+                if eng == "opensees":
+                    ok, outcome, message = _opensees_th(self, self.output_path, self.case_name, cb)
+                else:
+                    ok, outcome, message = _native_th(self, self.output_path, self.case_name, cb)
                 # The first signal argument tells the desktop whether it can open results.
                 self.signal_finished.emit(ok or outcome in ("incomplete", "collapse_limit_reached", "cancelled"), message)
                 return
@@ -360,6 +374,21 @@ class SolverWorker(QThread):
                             raise RuntimeError(f"Staged sequence '{base_case_name}' stopped; later batch cases were not run.")
 
                     elif c_type == "Time History":
+                        if getattr(temp_model, "analysis_engine", "native") != "opensees":
+                            ok, outcome, message = _native_th(self, case_output_path, base_case_name, cb)
+                            self.batch_case_details[base_case_name] = {"status": outcome, "message": message}
+                            excluded_from_combos[base_case_name] = f"{base_case_name}: transient case"
+                            if not ok:
+                                self.batch_case_failures.append({
+                                    "case": base_case_name,
+                                    "message": message,
+                                    "transient_history": outcome in ("incomplete", "cancelled"),
+                                })
+                            cb(message, progress_val)
+                            if outcome == "cancelled":
+                                self.signal_finished.emit(True, message)
+                                return
+                            continue
                         if base_case_name in completed_th:
                             continue
                         batch_chain = [base_case_name]
@@ -544,6 +573,7 @@ class SolverWorker(QThread):
                             engine = RSAEngine(modal_output_path, temp_model.__dict__)
                             shear_results, disp_results, summary_items = [], [], []
                             reac_results = []
+                            shell_force_results = []
                             rsa_detailed_tables = {}
                             fx_results, fy_results, fz_results = [], [], []
                             mx_results, my_results, mz_results = [], [], []
@@ -571,6 +601,8 @@ class SolverWorker(QThread):
                                         
                                         if "reactions_max" in res_dict:
                                             reac_results.append(res_dict["reactions_max"])
+                                        if res_dict.get("shell_forces"):
+                                            shell_force_results.append(res_dict["shell_forces"])
                                         
                                         if "detailed_table" in res_dict: 
                                             rsa_detailed_tables[direction] = res_dict["detailed_table"]
@@ -646,6 +678,13 @@ class SolverWorker(QThread):
                                         "rsa_detailed": rsa_detailed_tables,
                                         "rsa_summary": summary_items
                                     }
+                                    if shell_force_results:
+                                        from core.shell_postprocess import combine_shell_forces_directional, negate_shell_forces
+                                        sf_comb = combine_shell_forces_directional(shell_force_results, method=method)
+                                        full_data["shell_forces"] = sf_comb
+                                        full_data["shell_forces_max"] = sf_comb
+                                        full_data["shell_forces_min"] = negate_shell_forces(sf_comb)
+                                        full_data["shell_forces_abs"] = sf_comb
                                     
                                     with open(case_output_path, 'w') as f:
                                         json.dump(full_data, f, indent=4)
@@ -787,8 +826,15 @@ class SolverWorker(QThread):
                             env_accum = {}
                             max_env_accum = {}
                             min_env_accum = {}
+                            sf_static_accum = {}
+                            sf_env_accum = {}
+                            sf_max_env_accum = {}
+                            sf_min_env_accum = {}
                             constant_data = {}
                             math_keys = ["displacements", "reactions", "base_reaction", "element_forces"]
+                            from core.shell_postprocess import (
+                                combine_shell_forces_linear, combine_shell_forces_envelope
+                            )
 
                             for raw_base_name, scale in combo_obj.cases:
                                 base_case_clean = str(raw_base_name).strip()
@@ -818,7 +864,21 @@ class SolverWorker(QThread):
                                         res["reactions"] = res.pop("reactions_max")
                                     
                                     for key, value in res.items():
-                                        if key in math_keys:
+                                        if key == "shell_forces" and isinstance(value, dict):
+                                            if c_type == "Linear Add":
+                                                if is_rsa:
+                                                    combine_shell_forces_linear(sf_env_accum, value, abs(float(f_scale)))
+                                                else:
+                                                    combine_shell_forces_linear(sf_static_accum, value, float(f_scale))
+                                            elif c_type == "Envelope":
+                                                if is_rsa:
+                                                    combine_shell_forces_envelope(sf_max_env_accum, sf_min_env_accum, value, float(f_scale))
+                                                    combine_shell_forces_envelope(sf_max_env_accum, sf_min_env_accum, value, -float(f_scale))
+                                                else:
+                                                    combine_shell_forces_envelope(sf_max_env_accum, sf_min_env_accum, value, float(f_scale))
+                                        elif key in ("shell_forces_max", "shell_forces_min", "shell_forces_abs"):
+                                            continue
+                                        elif key in math_keys:
                                             if c_type == "Linear Add":
                                                 if is_rsa:
                                                     env_accum[key] = add_math(env_accum.get(key, {}), value, f_scale, is_abs=True)
@@ -837,7 +897,7 @@ class SolverWorker(QThread):
                                             if key not in constant_data:
                                                 constant_data[key] = copy.deepcopy(value)
 
-                            def save_combo_file(suffix, data_dict):
+                            def save_combo_file(suffix, data_dict, sf_data=None):
                                 out_file = f"{base_path}_{combo_name_clean}{suffix}_results.json"
                                 final_res = copy.deepcopy(constant_data)
                                 final_res["status"] = "SUCCESS"
@@ -848,13 +908,15 @@ class SolverWorker(QThread):
                                 for mk in math_keys:
                                     if mk in data_dict:
                                         final_res[mk] = data_dict[mk]
+                                if sf_data:
+                                    final_res["shell_forces"] = sf_data
 
                                 with open(out_file, 'w') as f:
                                     json.dump(final_res, f, indent=4)
 
                             if c_type == "Envelope":
-                                save_combo_file(" (Max)", max_env_accum)
-                                save_combo_file(" (Min)", min_env_accum)
+                                save_combo_file(" (Max)", max_env_accum, sf_max_env_accum)
+                                save_combo_file(" (Min)", min_env_accum, sf_min_env_accum)
                             else:             
                                 def compile_linear(sign):
                                     res = {}
@@ -864,12 +926,20 @@ class SolverWorker(QThread):
                                         if d_stat or d_env:
                                             res[mk] = combine_envs(d_stat, d_env, sign)
                                     return res
+
+                                def compile_linear_sf(sign):
+                                    out_sf = {}
+                                    if sf_static_accum:
+                                        combine_shell_forces_linear(out_sf, sf_static_accum, 1.0)
+                                    if sf_env_accum:
+                                        combine_shell_forces_linear(out_sf, sf_env_accum, float(sign))
+                                    return out_sf
                                     
                                 if has_rsa:
-                                    save_combo_file(" (Max)", compile_linear(1))
-                                    save_combo_file(" (Min)", compile_linear(-1))
+                                    save_combo_file(" (Max)", compile_linear(1), compile_linear_sf(1))
+                                    save_combo_file(" (Min)", compile_linear(-1), compile_linear_sf(-1))
                                 else:
-                                    save_combo_file("", compile_linear(1))
+                                    save_combo_file("", compile_linear(1), compile_linear_sf(1))
 
                             import shutil
                             if combo_obj.cases:
@@ -973,6 +1043,7 @@ class SolverWorker(QThread):
                     shear_results = [] 
                     disp_results = []
                     reac_results = []
+                    shell_force_results = []
                     rsa_detailed_tables = {} 
                     summary_items = []
                                                                 
@@ -985,6 +1056,7 @@ class SolverWorker(QThread):
                     shear_results = [] 
                     disp_results = []
                     reac_results = []
+                    shell_force_results = []
                     rsa_detailed_tables = {} 
                     summary_items = []
 
@@ -1028,6 +1100,8 @@ class SolverWorker(QThread):
                                 
                                 if "reactions_max" in res_dict:
                                     reac_results.append(res_dict["reactions_max"])
+                                if res_dict.get("shell_forces"):
+                                    shell_force_results.append(res_dict["shell_forces"])
                                 
                                 if "detailed_table" in res_dict:
                                     rsa_detailed_tables[direction] = res_dict["detailed_table"]
@@ -1129,6 +1203,13 @@ class SolverWorker(QThread):
                             full_data["rsa_summary"] = summary_items
                             full_data["reactions_max"] = final_reactions
                             full_data["restrained_nodes"] = list(final_reactions.keys())
+                            if shell_force_results:
+                                from core.shell_postprocess import combine_shell_forces_directional, negate_shell_forces
+                                sf_comb = combine_shell_forces_directional(shell_force_results, method=method)
+                                full_data["shell_forces"] = sf_comb
+                                full_data["shell_forces_max"] = sf_comb
+                                full_data["shell_forces_min"] = negate_shell_forces(sf_comb)
+                                full_data["shell_forces_abs"] = sf_comb
                             
                             with open(self.output_path, 'w') as f:
                                 json.dump(full_data, f, indent=4)

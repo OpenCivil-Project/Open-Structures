@@ -282,6 +282,8 @@ class AnalysisResultsDialog(QDialog):
             self.results["displacements"] = state["displacements"]
             self.results["reactions"] = state["reactions"]
             self.results["base_reaction"] = state["base_reaction"]
+            if "shell_forces" in state:
+                self.results["shell_forces"] = state["shell_forces"]
 
     def on_step_dropdown_changed(self, index):
         if index < 0: return
@@ -652,6 +654,7 @@ class AnalysisResultsDialog(QDialog):
             )
             self.tabs.addTab(self.tab_buckling_shapes, "Mode Shape Summary")
 
+        self._add_shell_results_tabs(units, nl=nl)
         self._add_hinge_state_tabs(units)
 
         if "error" in self.results:
@@ -718,6 +721,138 @@ class AnalysisResultsDialog(QDialog):
         if isinstance(state, dict) and state.get("step") in tables.step_numbers:
             return state["step"]
         return tables.step_numbers[-1]
+
+    def _add_shell_results_tabs(self, units, nl=None):
+        """Expose unit-aware Shell Forces & Shell Stresses tabs outside Staged Analysis."""
+        sf_dict = (
+            self.results.get("shell_forces")
+            or self.results.get("shell_forces_abs")
+            or self.results.get("shell_forces_max")
+        )
+        if not isinstance(sf_dict, dict) or not sf_dict:
+            return
+
+        from core.shell_postprocess import (
+            evaluate_gp_record_stresses,
+            extract_section_thickness_props,
+        )
+
+        case_name = (self.results.get("info") or {}).get("case_name", "Result")
+        sf = units.force_scale
+        sl = units.length_scale
+        s_f = sf / sl if sl else 1.0
+        s_m = sf
+        s_p = sf / (sl * sl) if sl else 1.0
+        uf = units.force_unit_name
+        ul = units.length_unit_name
+        up = units.pressure_unit
+
+        area_map = dict(getattr(self.model, "area_elements", None) or {})
+        if (self.results.get("info") or {}).get("solver_mesh") and getattr(self.model, "file_path", None):
+            try:
+                from app.solver_mesh_remap import load_mesh_context
+                ctx = load_mesh_context(self.model.file_path)
+                if ctx:
+                    area_map.update(ctx[0].area_elements)
+            except Exception:
+                pass
+
+        def _sort_aid(k):
+            s = str(k)
+            return (0, int(s)) if s.isdigit() else (1, s)
+
+        force_rows = []
+        stress_rows = []
+        for aid_key in sorted(sf_dict.keys(), key=_sort_aid):
+            gp_list = sf_dict.get(aid_key)
+            if not isinstance(gp_list, list):
+                continue
+            ae = area_map.get(int(aid_key)) if str(aid_key).isdigit() else area_map.get(aid_key)
+            if ae is None:
+                ae = area_map.get(str(aid_key))
+            sec = getattr(ae, "section", None) if ae is not None else None
+            tm, tb, has_m, has_b = extract_section_thickness_props(sec)
+
+            for g_idx, rec in enumerate(gp_list, start=1):
+                if not isinstance(rec, dict):
+                    continue
+                xyz = rec.get("xyz") or [0.0, 0.0, 0.0]
+                frow = {
+                    "area": str(aid_key),
+                    "case": nl["case"] if nl else case_name,
+                    "gp": f"GP-{g_idx}",
+                    "x": float(xyz[0]) * sl if len(xyz) > 0 else 0.0,
+                    "y": float(xyz[1]) * sl if len(xyz) > 1 else 0.0,
+                    "z": float(xyz[2]) * sl if len(xyz) > 2 else 0.0,
+                    "F11": float(rec.get("F11", 0.0)) * s_f,
+                    "F22": float(rec.get("F22", 0.0)) * s_f,
+                    "F12": float(rec.get("F12", 0.0)) * s_f,
+                    "M11": float(rec.get("M11", 0.0)) * s_m,
+                    "M22": float(rec.get("M22", 0.0)) * s_m,
+                    "M12": float(rec.get("M12", 0.0)) * s_m,
+                    "V13": float(rec.get("V13", 0.0)) * s_f,
+                    "V23": float(rec.get("V23", 0.0)) * s_f,
+                }
+                if nl:
+                    frow.update(case_type=nl["case_type"], step=nl["step"], step_frac=nl["step_frac"])
+                force_rows.append(frow)
+
+                st_top = evaluate_gp_record_stresses(
+                    rec, face="Top", tm=tm, tb=tb, has_membrane=has_m, has_bending=has_b
+                )
+                st_bot = evaluate_gp_record_stresses(
+                    rec, face="Bottom", tm=tm, tb=tb, has_membrane=has_m, has_bending=has_b
+                )
+                srow = {
+                    "area": str(aid_key),
+                    "case": nl["case"] if nl else case_name,
+                    "gp": f"GP-{g_idx}",
+                    "s11_t": st_top["S11"] * s_p,
+                    "s22_t": st_top["S22"] * s_p,
+                    "s12_t": st_top["S12"] * s_p,
+                    "svm_t": st_top["SVM"] * s_p,
+                    "s11_b": st_bot["S11"] * s_p,
+                    "s22_b": st_bot["S22"] * s_p,
+                    "s12_b": st_bot["S12"] * s_p,
+                    "svm_b": st_bot["SVM"] * s_p,
+                }
+                if nl:
+                    srow.update(case_type=nl["case_type"], step=nl["step"], step_frac=nl["step_frac"])
+                stress_rows.append(srow)
+
+        if force_rows:
+            f_headers = [
+                "Area", "OutputCase" if nl else "Load Case",
+            ] + (["CaseType", "Step", "StepFrac"] if nl else []) + [
+                "Point",
+                f"X ({ul})", f"Y ({ul})", f"Z ({ul})",
+                f"F11 ({uf}/{ul})", f"F22 ({uf}/{ul})", f"F12 ({uf}/{ul})",
+                f"M11 ({uf}\u00b7{ul}/{ul})", f"M22 ({uf}\u00b7{ul}/{ul})", f"M12 ({uf}\u00b7{ul}/{ul})",
+                f"V13 ({uf}/{ul})", f"V23 ({uf}/{ul})",
+            ]
+            f_keys = (
+                ["area", "case"]
+                + (["case_type", "step", "step_frac"] if nl else [])
+                + ["gp", "x", "y", "z", "F11", "F22", "F12", "M11", "M22", "M12", "V13", "V23"]
+            )
+            self.tab_shell_forces = self.create_table(f_headers, force_rows, f_keys)
+            self.tabs.addTab(self.tab_shell_forces, "Shell Forces")
+
+        if stress_rows:
+            s_headers = [
+                "Area", "OutputCase" if nl else "Load Case",
+            ] + (["CaseType", "Step", "StepFrac"] if nl else []) + [
+                "Point",
+                f"S11 Top ({up})", f"S22 Top ({up})", f"S12 Top ({up})", f"SVM Top ({up})",
+                f"S11 Bot ({up})", f"S22 Bot ({up})", f"S12 Bot ({up})", f"SVM Bot ({up})",
+            ]
+            s_keys = (
+                ["area", "case"]
+                + (["case_type", "step", "step_frac"] if nl else [])
+                + ["gp", "s11_t", "s22_t", "s12_t", "svm_t", "s11_b", "s22_b", "s12_b", "svm_b"]
+            )
+            self.tab_shell_stresses = self.create_table(s_headers, stress_rows, s_keys)
+            self.tabs.addTab(self.tab_shell_stresses, "Shell Stresses")
 
     def _add_hinge_state_tabs(self, units):
         self._hinge_available = False

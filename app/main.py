@@ -2,7 +2,7 @@ import sys
 import os
 
 # Update the release version here. Window titles, splash and About dialog share it.
-APP_VERSION = "0.8.40"
+APP_VERSION = "0.8.60"
 APP_TITLE = f"Open//Structures v{APP_VERSION}"
 
 if getattr(sys, 'frozen', False):
@@ -54,7 +54,7 @@ from PyQt6.QtWidgets import (QApplication, QMainWindow, QVBoxLayout, QWidget,
                              QComboBox, QProgressDialog, QSplitter, QSizePolicy, QFrame, QCheckBox, QApplication, QFileDialog, QScrollArea)
 from PyQt6.QtWidgets import QMenu
 from PyQt6.QtGui import QCursor
-from PyQt6.QtGui import QUndoStack  
+from PyQt6.QtGui import QUndoGroup, QUndoStack  
 from PyQt6.QtGui import QUndoCommand
 
 class CmdAnalysisOptionsChanged(QUndoCommand):
@@ -87,6 +87,8 @@ from app.model_history_controller import ModelHistoryController
 from app.project_session import (VIEW_SETTING_KEYS as _VIEW_SETTING_KEYS,
                                  apply_project_view_settings, can_change_project,
                                  clear_project_session, project_canvases)
+from app.project_tabs import ProjectTabController, SELECTION_ATTRS as _SELECTION_ATTRS
+from app.autosave import AutosaveManager
 
 
 def has_ltha_results(model):
@@ -183,7 +185,7 @@ from PyQt6.QtGui import QPixmap
 
 PLANE_STATE_COLORS = {
     0: '#6c757d',                             
-    1: '#0d6efd',                                             
+    1: '#4A7FB0',                                             
     2: '#fd7e14',                                                    
     3: '#198754',                                           
 }
@@ -258,9 +260,15 @@ class MainWindow(QMainWindow):
         self.model = None 
         self._history_controller = ModelHistoryController(self)
 
-        self.undo_stack = QUndoStack(self)
-        self.undo_stack.indexChanged.connect(self._on_model_changed)
-        self.undo_stack.cleanChanged.connect(self.update_window_title)
+        self.undo_group = QUndoGroup(self)
+        self._empty_undo_stack = QUndoStack(self)
+        self.undo_stack = self._empty_undo_stack
+        self._switching_document = False
+        self._prev_selection = None
+        self._last_repeatable_action = None
+        self.undo_group.indexChanged.connect(self._on_model_changed)
+        self.undo_group.cleanChanged.connect(self.update_window_title)
+        self.setAcceptDrops(True)
 
         self.graphics_settings = {
             "background_color": (1.0, 1.0, 1.0, 1.0), 
@@ -357,6 +365,7 @@ class MainWindow(QMainWindow):
         self.cmd_palette = None
                                      
         self.init_ui()
+        self._autosave_manager = AutosaveManager(self)
         QApplication.instance().applicationStateChanged.connect(self._on_app_state_changed)
         self.set_interface_state(False)
         self._startup_progress = None
@@ -426,9 +435,14 @@ class MainWindow(QMainWindow):
 
         file_menu.addSeparator()
 
-        self.action_close_project = QAction(qta.icon('fa5s.times', color='#c77873'), "Close Project", self)
+        self.action_close_project = QAction(qta.icon('fa5s.times', color='#c77873'), "Close Tab", self)
+        self.action_close_project.setShortcut("Ctrl+F4")
         self.action_close_project.triggered.connect(self.on_close_project)
         file_menu.addAction(self.action_close_project)
+
+        self.action_close_all_projects = QAction(qta.icon('fa5s.times-circle', color='#c77873'), "Close All Tabs", self)
+        self.action_close_all_projects.triggered.connect(self.on_close_all_projects)
+        file_menu.addAction(self.action_close_all_projects)
 
         file_menu.addSeparator()
 
@@ -449,7 +463,7 @@ class MainWindow(QMainWindow):
 
         self.action_model_history = QAction(qta.icon('fa5s.code-branch', color='#6c757d'), "Model History...", self)
         self.action_model_history.setShortcut("Ctrl+Alt+H")
-        self.action_model_history.triggered.connect(self._history_controller.show_dialog)
+        self.action_model_history.triggered.connect(self._on_show_model_history)
         file_menu.addAction(self.action_model_history)
 
         file_menu.addSeparator()
@@ -473,13 +487,19 @@ class MainWindow(QMainWindow):
         self.redo_action.triggered.connect(self._perform_redo)
         self.menu_edit.addAction(self.redo_action)
         
-        self.undo_stack.canUndoChanged.connect(self.undo_action.setEnabled)
-        self.undo_stack.canRedoChanged.connect(self.redo_action.setEnabled)
+        self.action_repeat_last = QAction(qta.icon('fa5s.redo-alt', color='#6c757d', disabled_color='#cccccc'), "Repeat Last Command", self)
+        self.action_repeat_last.setToolTip("Repeat the last Define, Draw, Assign, or Modify command (Space or Enter on canvas)")
+        self.action_repeat_last.setEnabled(False)
+        self.action_repeat_last.triggered.connect(self.repeat_last_command)
+        self.menu_edit.addAction(self.action_repeat_last)
+
+        self.undo_group.canUndoChanged.connect(self.undo_action.setEnabled)
+        self.undo_group.canRedoChanged.connect(self.redo_action.setEnabled)
         self.undo_action.setEnabled(False)
         self.redo_action.setEnabled(False)
         
-        self.undo_stack.undoTextChanged.connect(lambda t: self.undo_action.setText(f"Undo {t}" if t else "Undo"))
-        self.undo_stack.redoTextChanged.connect(lambda t: self.redo_action.setText(f"Redo {t}" if t else "Redo"))
+        self.undo_group.undoTextChanged.connect(lambda t: self.undo_action.setText(f"Undo {t}" if t else "Undo"))
+        self.undo_group.redoTextChanged.connect(lambda t: self.redo_action.setText(f"Redo {t}" if t else "Redo"))
         
         self._menu_header(self.menu_edit, "Labels")
 
@@ -534,6 +554,17 @@ class MainWindow(QMainWindow):
         join_frames_action = QAction(qta.icon('fa5s.link', color='#6c757d', disabled_color='#cccccc'), "Join Frames", self)
         join_frames_action.triggered.connect(self.on_edit_join_frames)
         self.menu_edit_lines.addAction(join_frames_action)
+
+        self.menu_edit_areas = self.menu_edit.addMenu(qta.icon('fa5s.vector-square', color='#6c757d', disabled_color='#cccccc'), "Edit Areas")
+
+        divide_areas_action = QAction(qta.icon('fa5s.th', color='#6c757d', disabled_color='#cccccc'), "Divide / Mesh Areas...", self)
+        divide_areas_action.triggered.connect(self.on_assign_area_mesh)
+        self.menu_edit_areas.addAction(divide_areas_action)
+
+        self._edit_repeatable_actions = [
+            relabel_action, reset_labels_action, move_action, rep_action,
+            merge_action, divide_frames_action, join_frames_action, divide_areas_action,
+        ]
 
         self._menu_header(self.menu_edit, "Cursor & Snap")
 
@@ -639,28 +670,6 @@ class MainWindow(QMainWindow):
         self.toolbar.setMovable(False)
         self.toolbar.setIconSize(QSize(20, 20))
 
-        self.toolbar.setStyleSheet("""
-            QToolButton {
-                border: 1px solid transparent;
-                border-radius: 4px;
-                padding: 3px;
-            }
-            QToolButton:hover:!disabled {
-                background-color: #e9ecef; /* Soft grey on hover */
-            }
-            QToolButton:checked:!disabled {
-                background-color: #d6e4f0; /* Professional light blue when toggled ON */
-                border: 1px solid #b3cce6;
-            }
-            QToolButton:pressed:!disabled {
-                background-color: #ced4da;
-            }
-            QToolButton:disabled {
-                background-color: transparent;
-                border: none;
-            }
-        """)
-
         act_new = QAction(qta.icon('fa5s.file-medical', color='#6c757d', disabled_color='#cccccc'), "New Model", self)
         act_new.setToolTip("New Model  (Ctrl+N)")
         act_new.triggered.connect(self.on_new_model)
@@ -717,6 +726,11 @@ class MainWindow(QMainWindow):
         self.btn_pan.triggered.connect(self._toggle_pan)
         self.toolbar.addAction(self.btn_pan)
 
+        self.btn_refresh_scale = QAction(qta.icon('fa5s.sync-alt', color='#6c757d', disabled_color='#cccccc'), "Refresh Screen", self)
+        self.btn_refresh_scale.setToolTip("Refresh Screen")
+        self.btn_refresh_scale.triggered.connect(self._toolbar_refresh_visual_scale)
+        self.toolbar.addAction(self.btn_refresh_scale)
+
         self.toolbar.addSeparator()
         self.toolbar.addSeparator()
         self.toolbar.addSeparator()
@@ -771,7 +785,8 @@ class MainWindow(QMainWindow):
         self.toolbar.addSeparator()
         self.toolbar.addSeparator()
 
-        self.run_action = QAction(qta.icon('fa5s.play', color="#0078D7"), "Run Analysis...", self)
+        from app.ui.theme import COLORS as _THEME_COLORS
+        self.run_action = QAction(qta.icon('fa5s.play', color=_THEME_COLORS["accent"]), "Run Analysis...", self)
         self.run_action.setToolTip("Run Analysis Setup (F5)")
         self.run_action.setShortcut("F5") 
         self.run_action.triggered.connect(self.on_run_analysis_dialog)
@@ -865,8 +880,10 @@ class MainWindow(QMainWindow):
         self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, self.sidebar)
         self.sidebar.setMovable(False)
         self.sidebar.setIconSize(QSize(20, 20))
-        
-        self.sidebar.setStyleSheet(self.toolbar.styleSheet())
+
+        self._apply_main_window_theme()
+        from app.ui.theme import on_theme_changed as _on_theme_changed
+        _on_theme_changed(self._apply_main_window_theme)
 
         self.draw_action_group = QActionGroup(self)
         self.draw_action_group.setExclusive(True)
@@ -962,6 +979,18 @@ class MainWindow(QMainWindow):
         self.canvas_splitter.setSizes([600, 600])
         self.canvas_splitter.setChildrenCollapsible(False)
 
+        self._tab_manager = ProjectTabController(self)
+        self.tab_strip = self._tab_manager.tab_strip
+        self.stale_results_banner = self._tab_manager.stale_banner
+        self.layout.addWidget(self.tab_strip)
+        self.layout.addWidget(self.stale_results_banner)
+
+        for _tab_seq, _tab_step in (("Ctrl+Tab", 1), ("Ctrl+Shift+Tab", -1)):
+            _tab_act = QAction(self)
+            _tab_act.setShortcut(_tab_seq)
+            _tab_act.triggered.connect(lambda _=False, s=_tab_step: self._tab_manager.cycle_tabs(s))
+            self.addAction(_tab_act)
+
         self.splitter = QSplitter(Qt.Orientation.Vertical)
         self.splitter.addWidget(self.canvas_splitter)
         self.splitter.setChildrenCollapsible(False)
@@ -1022,6 +1051,11 @@ class MainWindow(QMainWindow):
             qta.icon('fa5s.crosshairs', color='#6c757d', disabled_color='#cccccc'), "Insertion Point...", self)
         self.action_area_insertion.triggered.connect(self.on_assign_area_insertion_point)
         self.menu_assign_area.addAction(self.action_area_insertion)
+
+        self.action_area_local_axes = QAction(
+            qta.icon('fa5s.location-arrow', color='#6c757d', disabled_color='#cccccc'), "Local Axes...", self)
+        self.action_area_local_axes.triggered.connect(self.on_assign_area_local_axes)
+        self.menu_assign_area.addAction(self.action_area_local_axes)
         
         self.menu_select = menubar.addMenu("Select")
 
@@ -1039,6 +1073,17 @@ class MainWindow(QMainWindow):
         none_action.setShortcut("Escape")
         none_action.triggered.connect(self.on_select_none)
         self.menu_select.addAction(none_action)
+
+        self.action_select_previous = QAction(
+            qta.icon('fa5s.history', color='#6c757d', disabled_color='#cccccc'),
+            "Get Previous Selection",
+            self,
+        )
+        self.action_select_previous.setShortcut("Ctrl+Shift+P")
+        self.action_select_previous.setToolTip("Restore the previous selection (Ctrl+Shift+P)")
+        self.action_select_previous.setEnabled(False)
+        self.action_select_previous.triggered.connect(self.on_select_previous)
+        self.menu_select.addAction(self.action_select_previous)
 
         self.menu_select.addSeparator()
 
@@ -1095,6 +1140,10 @@ class MainWindow(QMainWindow):
         mass_action = QAction(qta.icon('fa5s.weight-hanging', color='#6c757d', disabled_color='#cccccc'), "Joint Masses...", self)
         mass_action.triggered.connect(self.on_assign_joint_masses)
         joint_menu.addAction(mass_action)
+
+        joint_local_axis_action = QAction(qta.icon('fa5s.location-arrow', color='#6c757d', disabled_color='#cccccc'), "Local Axes...", self)
+        joint_local_axis_action.triggered.connect(self.on_assign_joint_local_axes)
+        joint_menu.addAction(joint_local_axis_action)
 
         self._menu_header(joint_menu, "Loads & Displacements")
 
@@ -1159,6 +1208,13 @@ class MainWindow(QMainWindow):
         tendon_load_action.triggered.connect(self.on_assign_tendon_load)
         tendon_menu.addAction(tendon_load_action)
 
+        link_menu = self.menu_assign.addMenu("Link")
+        link_menu.setIcon(qta.icon('fa5s.link', color='#6c757d', disabled_color='#cccccc'))
+
+        link_color_action = QAction(qta.icon('fa5s.palette', color='#6c757d', disabled_color='#cccccc'), "Display Color...", self)
+        link_color_action.triggered.connect(self.on_assign_link_color)
+        link_menu.addAction(link_color_action)
+
         self._menu_header(self.menu_assign, "Area Elements")
         self.menu_assign.addMenu(self.menu_assign_area)
 
@@ -1192,6 +1248,15 @@ class MainWindow(QMainWindow):
         self.action_display_forces.setEnabled(False)                               
         self.action_display_forces.triggered.connect(self.on_display_frame_forces)
         self.menu_analyze.addAction(self.action_display_forces)
+
+        self.action_display_shell_forces = QAction(
+            qta.icon('fa5s.layer-group', color='#6c757d', disabled_color='#cccccc'),
+            "Display Shell Forces / Stresses...",
+            self
+        )
+        self.action_display_shell_forces.setEnabled(False)
+        self.action_display_shell_forces.triggered.connect(self.on_display_shell_forces)
+        self.menu_analyze.addAction(self.action_display_shell_forces)
 
         self.action_display_reactions = QAction(
             qta.icon('fa5s.anchor', color='#6c757d', disabled_color='#cccccc'),
@@ -1301,6 +1366,7 @@ class MainWindow(QMainWindow):
         self.nav_hint = NavHintOverlay(
             self.canvas_frame1, watch=self.canvas,
             extra_hint=("Type", "Run a command"))
+        self._wire_repeatable_actions()
 
     def on_toggle_nav_hint(self):
         """F1 / ? button: toggle the on-canvas chip."""
@@ -1350,8 +1416,201 @@ class MainWindow(QMainWindow):
                     dlg.show()
             self._hidden_dialogs = []
 
+    def _on_show_model_history(self):
+        if getattr(self, '_history_controller', None) is not None:
+            self._history_controller.show_dialog()
+
+    def _wire_repeatable_actions(self):
+        """Connect repeatable Define/Draw/Assign/Modify actions to repeat-last tracking."""
+        seen = set()
+
+        def _hook_action(act):
+            if act is None or act in seen or act.isSeparator() or act.menu() is not None:
+                return
+            if isinstance(act, QWidgetAction):
+                return
+            seen.add(act)
+            act.triggered.connect(lambda _=False, a=act: self._record_repeatable_action(a))
+
+        def _walk_menu(menu):
+            if menu is None:
+                return
+            for act in menu.actions():
+                sub = act.menu()
+                if sub is not None:
+                    _walk_menu(sub)
+                else:
+                    _hook_action(act)
+
+        for menu in (getattr(self, 'menu_define', None),
+                     getattr(self, 'menu_draw', None),
+                     getattr(self, 'menu_assign', None)):
+            _walk_menu(menu)
+
+        for act in getattr(self, '_edit_repeatable_actions', []):
+            _hook_action(act)
+
+        for act in (getattr(self, 'act_draw_frame', None),
+                    getattr(self, 'act_quick_beam', None),
+                    getattr(self, 'act_quick_brace', None),
+                    getattr(self, 'act_quick_area', None),
+                    getattr(self, 'act_draw_link2', None),
+                    getattr(self, 'act_draw_link1', None)):
+            _hook_action(act)
+
+    @staticmethod
+    def _clean_action_label(action):
+        return (action.text() or "").replace("&&", "&").strip().rstrip(".").strip()
+
+    def _record_repeatable_action(self, action):
+        if action is None:
+            return
+        self._last_repeatable_action = action
+        label = self._clean_action_label(action)
+        if hasattr(self, 'action_repeat_last'):
+            self.action_repeat_last.setText(f"Repeat: {label}" if label else "Repeat Last Command")
+            self.action_repeat_last.setEnabled(True)
+
+    def repeat_last_command(self):
+        if self.model is None or getattr(self, 'is_locked', False):
+            return False
+        act = getattr(self, '_last_repeatable_action', None)
+        if act is None or not act.isEnabled():
+            return False
+        act.trigger()
+        return True
+
+    def _any_interactive_tool_active(self):
+        return any(
+            getattr(self, attr, False)
+            for attr in (
+                'draw_mode_active', 'draw_area_mode_active',
+                'draw_link1_mode_active', 'draw_link2_mode_active',
+                'quick_area_mode_active', 'cross_brace_mode_active',
+                'beam_col_mode_active', 'picking_replicate', 'picking_move',
+            )
+        )
+
+    def dragEnterEvent(self, event):
+        mime = event.mimeData()
+        if mime is not None and mime.hasUrls():
+            for url in mime.urls():
+                if url.isLocalFile():
+                    path = url.toLocalFile()
+                    if path.lower().endswith('.mf') and os.path.isfile(path):
+                        event.acceptProposedAction()
+                        return
+        event.ignore()
+
+    def dropEvent(self, event):
+        mime = event.mimeData()
+        if mime is None or not mime.hasUrls():
+            event.ignore()
+            return
+        valid_paths = []
+        for url in mime.urls():
+            if url.isLocalFile():
+                path = url.toLocalFile()
+                if path.lower().endswith('.mf') and os.path.isfile(path):
+                    valid_paths.append(path)
+        if not valid_paths:
+            event.ignore()
+            return
+        if not can_change_project(self):
+            event.ignore()
+            return
+        event.acceptProposedAction()
+        QTimer.singleShot(0, lambda paths=valid_paths: self._open_dropped_files(paths))
+
+    def _open_dropped_files(self, paths):
+        for path in paths:
+            self.on_open_model(filepath=path)
+
+    def _current_selection_snapshot(self):
+        return {attr: list(getattr(self, attr, [])) for attr in _SELECTION_ATTRS}
+
+    @staticmethod
+    def _selection_is_nonempty(snap):
+        return bool(snap) and any(snap.get(attr) for attr in _SELECTION_ATTRS)
+
+    def _get_prev_selection_store(self):
+        tab_mgr = getattr(self, '_tab_manager', None)
+        if tab_mgr is not None and tab_mgr.active_doc is not None:
+            return tab_mgr.active_doc.prev_selection
+        return getattr(self, '_prev_selection', None)
+
+    def _set_prev_selection_store(self, snap):
+        tab_mgr = getattr(self, '_tab_manager', None)
+        if tab_mgr is not None and tab_mgr.active_doc is not None:
+            tab_mgr.active_doc.prev_selection = snap
+        else:
+            self._prev_selection = snap
+
+    def _record_previous_selection(self):
+        snap = self._current_selection_snapshot()
+        if not self._selection_is_nonempty(snap):
+            return
+        if snap != self._get_prev_selection_store():
+            self._set_prev_selection_store(snap)
+
+    def on_select_previous(self):
+        if not self.model:
+            return
+        prev = self._get_prev_selection_store()
+        if not self._selection_is_nonempty(prev):
+            self.status.showMessage("No previous selection available.")
+            return
+
+        kind_map = (
+            ('frame', 'selected_ids', 'elements'),
+            ('node', 'selected_node_ids', 'nodes'),
+            ('area', 'selected_area_ids', 'area_elements'),
+            ('link', 'selected_link_ids', 'links'),
+            ('tendon', 'selected_tendon_ids', 'tendons'),
+            ('cable', 'selected_cable_ids', 'cables'),
+        )
+        restored = {}
+        for kind, attr, model_attr in kind_map:
+            collection = getattr(self.model, model_attr, None) or {}
+            existing = [item_id for item_id in prev.get(attr, []) if item_id in collection]
+            restored[attr] = self._filter_pickable(kind, existing)
+
+        if not self._selection_is_nonempty(restored):
+            self.status.showMessage("Previous selection objects no longer exist.")
+            return
+
+        current = self._current_selection_snapshot()
+        if self._selection_is_nonempty(current) and current != restored:
+            self._set_prev_selection_store(current)
+
+        for attr in _SELECTION_ATTRS:
+            setattr(self, attr, list(restored[attr]))
+
+        for cvs in [getattr(self, 'canvas', None), getattr(self, 'canvas2', None)]:
+            if cvs is not None:
+                cvs.selected_tendon_ids = list(self.selected_tendon_ids)
+                cvs.selected_cable_ids = list(self.selected_cable_ids)
+
+        self._refresh_selection_overlay()
+        if hasattr(self, 'model_tree'):
+            self.model_tree.sync_selection(
+                sel_nodes=self.selected_node_ids,
+                sel_elems=self.selected_ids,
+                sel_areas=self.selected_area_ids,
+                sel_links=self.selected_link_ids,
+                sel_tendons=self.selected_tendon_ids,
+                sel_cables=self.selected_cable_ids,
+            )
+        self.status.showMessage(
+            f"Restored Previous Selection: {len(self.selected_ids)} Frames, "
+            f"{len(self.selected_node_ids)} Joints, "
+            f"{len(self.selected_area_ids)} Areas, "
+            f"{len(self.selected_link_ids)} Links"
+        )
+
     def on_select_all(self):
         if not self.model: return
+        self._record_previous_selection()
         self.selected_ids = self._filter_pickable('frame', self.model.elements.keys())
         self.selected_node_ids = self._filter_pickable('node', self.model.nodes.keys())
         self.selected_area_ids = self._filter_pickable('area', self.model.area_elements.keys()) if hasattr(self.model, 'area_elements') else []
@@ -1367,6 +1626,7 @@ class MainWindow(QMainWindow):
     def on_select_none(self):
         if not self.model:
             return
+        self._record_previous_selection()
         self.selected_ids = []
         self.selected_node_ids = []
         self.selected_area_ids = []
@@ -1388,6 +1648,7 @@ class MainWindow(QMainWindow):
     def on_invert_selection(self):
         if not self.model:
             return
+        self._record_previous_selection()
         all_eids = set(self.model.elements.keys())
         all_nids = set(self.model.nodes.keys())
         self.selected_ids = self._filter_pickable('frame', all_eids - set(self.selected_ids))
@@ -1425,6 +1686,12 @@ class MainWindow(QMainWindow):
         """Zoom out button — simulates a scroll-down at canvas centre."""
         w, h = self.active_canvas.width(), self.active_canvas.height()
         self.active_canvas.camera.zoom(-120, w / 2, h / 2, w, h)
+
+    def _toolbar_refresh_visual_scale(self):
+        """Refresh Visual Scale button — snapshots current zoom level for all glyphs, loads, and text."""
+        if hasattr(self.active_canvas, 'refresh_visual_scale'):
+            self.active_canvas.refresh_visual_scale()
+            self.status.showMessage("Visual scale refreshed to current zoom level.")
 
     def _toolbar_toggle_animation(self):
         """▶ Animate button — toggles play/pause directly."""
@@ -1684,8 +1951,8 @@ class MainWindow(QMainWindow):
                 continue
 
             info_type = meta["type"]
-            os_th = meta.get("engine") == "opensees" and info_type == "Time History"
-            if os_th and meta.get("status") not in ("SUCCESS", "INCOMPLETE"):
+            direct_th = info_type == "Time History" and meta.get("engine") in ("opensees", "native")
+            if direct_th and meta.get("status") not in ("SUCCESS", "INCOMPLETE"):
                 continue
 
             if info_type in ["Modal Analysis", "Buckling Analysis"]:
@@ -1701,10 +1968,10 @@ class MainWindow(QMainWindow):
                 if meta["has_rsa"]:
                     display_name += " (RSA Envelope)"
                 elif info_type == "Linear Time History Analysis":
-                    display_name += " (LTHA Envelope)"
+                    display_name += " (Time History Envelope)"
                 elif info_type == "Nonlinear Static":
                     display_name += f" ({meta['geom']})"
-                elif os_th:
+                elif direct_th:
                     display_name += " (Time History, incomplete)" if meta["status"] == "INCOMPLETE" else " (Time History)"
 
                 mode_for_item = "LTHA_LIVE" if is_nl_multistep else "MAIN"
@@ -1712,11 +1979,7 @@ class MainWindow(QMainWindow):
                 if case_name == current_case_name:
                     target_idx = combo.count() - 1
 
-                if info_type == "Linear Time History Analysis":
-                    add_item(f"{case_name} - LTHA Live", {"path": path, "mode": "LTHA_LIVE"})
-                    if case_name == current_case_name and getattr(self.canvas, 'ltha_mode', False):
-                        target_idx = combo.count() - 1
-                elif os_th:
+                if info_type == "Linear Time History Analysis" or direct_th:
                     add_item(f"{case_name} - Time History Live", {"path": path, "mode": "LTHA_LIVE"})
                     if case_name == current_case_name and getattr(self.canvas, 'ltha_mode', False):
                         target_idx = combo.count() - 1
@@ -1890,65 +2153,37 @@ class MainWindow(QMainWindow):
         branding.setAlignment(Qt.AlignmentFlag.AlignLeft)
         branding.setTextFormat(Qt.TextFormat.RichText)
         branding.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        branding.setText(
-            f"<div style='font-family: \"Segoe UI\", sans-serif;'>"
-            f"<div style='font-size: 26px; font-weight: 300; color: {COLORS['text_primary']}; letter-spacing: 1px;'>"
-            f"Open<span style='font-weight: 700; color: #005A9E;'>//Structures</span></div>"
-            f"<div style='font-size: 11px; color: {COLORS['text_secondary']}; margin-top: 4px; font-weight: 600; letter-spacing: 1px;'>"
-            f"STRUCTURAL ANALYSIS PROGRAM</div>"
-            f"<div style='margin-top: 24px; font-size: 13px; color: {COLORS['text_primary']};'>Status: Ready. No model loaded.</div>"
-            f"<div style='margin-top: 12px; font-size: 12px; color: {COLORS['text_primary']};'>"
-            f"<span style='color: #005A9E; font-family: Consolas, monospace; font-weight: 600;'>Ctrl+N</span> New Model "
-            f"&nbsp;&nbsp;&nbsp;&nbsp; "
-            f"<span style='color: #005A9E; font-family: Consolas, monospace; font-weight: 600;'>Ctrl+O</span> Open File"
-            f"&nbsp;&nbsp;&nbsp;&nbsp; "
-            f"<span style='color: #005A9E; font-family: Consolas, monospace; font-weight: 600;'>F1</span> Viewport Controls"
-            f"</div></div>"
-        )
+        self._welcome_branding = branding
         root_layout.addWidget(branding)
 
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet(f"background-color: {COLORS['border']}; max-height: 1px; margin-top: 20px; margin-bottom: 16px;")
+        self._welcome_sep = sep
         root_layout.addWidget(sep)
 
         whats_new_lbl = QLabel("SYSTEM LOG // RELEASE NOTES")
-        whats_new_lbl.setStyleSheet(
-            f"font-family: 'Segoe UI'; font-size: 10px; font-weight: 700; color: {COLORS['text_secondary']}; letter-spacing: 1.5px; margin-bottom: 8px;"
-        )
+        self._welcome_notes_hdr = whats_new_lbl
         root_layout.addWidget(whats_new_lbl)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        
-        scroll.setStyleSheet(f"""
-            QScrollArea {{ background: transparent; border: none; }}
-            QWidget#notes_container {{ background: transparent; }}
-            QScrollBar:vertical {{
-                background: {COLORS["bg_dialog"]}; width: 10px; margin: 0px;
-            }}
-            QScrollBar::handle:vertical {{
-                background: {COLORS["border"]}; min-height: 20px; border-radius: 5px;
-            }}
-            QScrollBar::handle:vertical:hover {{
-                background: {COLORS["text_disabled"]};
-            }}
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; }}
-        """)
+        self._welcome_scroll = scroll
 
-        from app.ui.release_notes_html import build_release_notes_html
         notes_container = QWidget()
         notes_container.setObjectName("notes_container")
         notes_layout = QVBoxLayout(notes_container)
         notes_layout.setContentsMargins(0, 0, 16, 0)
-        notes = QLabel(build_release_notes_html(NOTICES, RELEASE_NOTES, COLORS))
+        notes = QLabel()
         notes.setTextFormat(Qt.TextFormat.RichText)
         notes.setWordWrap(True)
+        self._welcome_notes_lbl = notes
         notes_layout.addWidget(notes)
         notes_layout.addStretch()
         scroll.setWidget(notes_container)
         root_layout.addWidget(scroll, 1)
+
+        self._refresh_welcome_overlay_theme()
 
         _opacity_effect = QGraphicsOpacityEffect(self.welcome_overlay)
         _opacity_effect.setOpacity(1.0)
@@ -1958,6 +2193,103 @@ class MainWindow(QMainWindow):
         self.welcome_overlay.raise_()
         self.welcome_overlay.show()
         self._reposition_welcome_overlay()
+
+    def _refresh_welcome_overlay_theme(self):
+        if not hasattr(self, 'welcome_overlay'):
+            return
+        from app.ui.theme import COLORS
+        from app.ui.release_notes_html import build_release_notes_html
+        accent = COLORS["accent"]
+        self.welcome_overlay.setStyleSheet(f"""
+            #welcome_overlay_root {{
+                background-color: {COLORS["bg_panel"]};
+                border: 1px solid {COLORS["border"]};
+                border-radius: 4px;
+            }}
+        """)
+        if hasattr(self, '_welcome_branding'):
+            self._welcome_branding.setText(
+                f"<div style='font-family: \"Segoe UI\", sans-serif;'>"
+                f"<div style='font-size: 26px; font-weight: 300; color: {COLORS['text_primary']}; letter-spacing: 1px;'>"
+                f"Open<span style='font-weight: 700; color: {accent};'>//Structures</span></div>"
+                f"<div style='font-size: 11px; color: {COLORS['text_secondary']}; margin-top: 4px; font-weight: 600; letter-spacing: 1px;'>"
+                f"STRUCTURAL ANALYSIS PROGRAM</div>"
+                f"<div style='margin-top: 24px; font-size: 13px; color: {COLORS['text_primary']};'>Status: Ready. No model loaded.</div>"
+                f"<div style='margin-top: 12px; font-size: 12px; color: {COLORS['text_primary']};'>"
+                f"<span style='color: {accent}; font-family: Consolas, monospace; font-weight: 600;'>Ctrl+N</span> New Model "
+                f"&nbsp;&nbsp;&nbsp;&nbsp; "
+                f"<span style='color: {accent}; font-family: Consolas, monospace; font-weight: 600;'>Ctrl+O</span> Open File"
+                f"&nbsp;&nbsp;&nbsp;&nbsp; "
+                f"<span style='color: {accent}; font-family: Consolas, monospace; font-weight: 600;'>F1</span> Viewport Controls"
+                f"</div></div>"
+            )
+        if hasattr(self, '_welcome_sep'):
+            self._welcome_sep.setStyleSheet(
+                f"background-color: {COLORS['border']}; max-height: 1px; margin-top: 20px; margin-bottom: 16px;"
+            )
+        if hasattr(self, '_welcome_notes_hdr'):
+            self._welcome_notes_hdr.setStyleSheet(
+                f"font-family: 'Segoe UI'; font-size: 10px; font-weight: 700; color: {COLORS['text_secondary']}; letter-spacing: 1.5px; margin-bottom: 8px;"
+            )
+        if hasattr(self, '_welcome_scroll'):
+            self._welcome_scroll.setStyleSheet(f"""
+                QScrollArea {{ background: transparent; border: none; }}
+                QWidget#notes_container {{ background: transparent; }}
+                QScrollBar:vertical {{
+                    background: {COLORS["bg_dialog"]}; width: 10px; margin: 0px;
+                }}
+                QScrollBar::handle:vertical {{
+                    background: {COLORS["border"]}; min-height: 20px; border-radius: 5px;
+                }}
+                QScrollBar::handle:vertical:hover {{
+                    background: {COLORS["text_disabled"]};
+                }}
+                QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; }}
+            """)
+        if hasattr(self, '_welcome_notes_lbl'):
+            self._welcome_notes_lbl.setText(build_release_notes_html(NOTICES, RELEASE_NOTES, COLORS))
+
+    def _apply_main_window_theme(self, _theme_name=None):
+        try:
+            from app.ui.theme import COLORS
+            tb_qss = f"""
+                QToolButton {{
+                    border: 1px solid transparent;
+                    border-radius: 4px;
+                    padding: 3px;
+                }}
+                QToolButton:hover:!disabled {{
+                    background-color: {COLORS["bg_btn_hover"]};
+                }}
+                QToolButton:checked:!disabled {{
+                    background-color: {COLORS["accent_bg"]};
+                    border: 1px solid {COLORS["accent_border"]};
+                }}
+                QToolButton:pressed:!disabled {{
+                    background-color: {COLORS["bg_btn_pressed"]};
+                }}
+                QToolButton:disabled {{
+                    background-color: transparent;
+                    border: none;
+                }}
+            """
+            if hasattr(self, 'toolbar') and self.toolbar is not None:
+                self.toolbar.setStyleSheet(tb_qss)
+            if hasattr(self, 'sidebar') and self.sidebar is not None:
+                self.sidebar.setStyleSheet(tb_qss)
+            if hasattr(self, 'run_action') and self.run_action is not None:
+                self.run_action.setIcon(qta.icon('fa5s.play', color=COLORS["accent"]))
+            if hasattr(self, 'canvas_frame1') and hasattr(self, 'canvas2_visible'):
+                self._update_active_border()
+            self._refresh_welcome_overlay_theme()
+            if _theme_name is not None:
+                app = QApplication.instance()
+                if app is not None:
+                    app.setProperty("os_ui_theme", _theme_name)
+                if self.isVisible():
+                    apply_windows_titlebar_theme(self)
+        except RuntimeError:
+            pass
 
     def _reposition_welcome_overlay(self):
         if not hasattr(self, 'welcome_overlay'):
@@ -2145,6 +2477,21 @@ class MainWindow(QMainWindow):
         joint_mass_dlg = getattr(self, 'joint_mass_dlg', None)
         if joint_mass_dlg is not None and joint_mass_dlg.isVisible():
             joint_mass_dlg._update_unit_labels()
+
+        shell_dlg = getattr(self, 'shell_forces_dialog', None)
+        if shell_dlg is not None:
+            try:
+                shell_dlg.refresh_units()
+            except RuntimeError:
+                self.shell_forces_dialog = None
+        for cvs in [self.canvas, getattr(self, 'canvas2', None)]:
+            if cvs is not None and getattr(cvs, 'shell_contour_active', False):
+                cvs.invalidate_area_vbo()
+                if getattr(cvs, 'ltha_mode', False):
+                    cvs._ltha_vbo_built = False
+                    cvs._needs_ltha_vbo_update = True
+                    cvs._ltha_pending_t = getattr(cvs, 'ltha_current_step', 0)
+                cvs.update()
                     
     def set_view_3d(self):
         self._reset_plane_buttons()
@@ -2299,6 +2646,9 @@ class MainWindow(QMainWindow):
         self.btn_play_anim.setEnabled(False)
         self.action_deform_opts.setEnabled(False)
         self.action_display_forces.setEnabled(False)
+        _act_sh = getattr(self, 'action_display_shell_forces', None)
+        if _act_sh is not None:
+            _act_sh.setEnabled(False)
         self.action_display_reactions.setEnabled(False)
         self.action_plot_functions.setEnabled(False)
         self.action_pushover_curve.setEnabled(False)
@@ -2312,6 +2662,8 @@ class MainWindow(QMainWindow):
             if cvs is not None:
                 if hasattr(cvs, 'clear_force_diagrams'):
                     cvs.clear_force_diagrams()
+                if hasattr(cvs, 'clear_shell_contour'):
+                    cvs.clear_shell_contour()
                 if hasattr(cvs, 'clear_reaction_diagram'):
                     cvs.clear_reaction_diagram(self.model)
                 cvs.view_deflected = False
@@ -2323,77 +2675,90 @@ class MainWindow(QMainWindow):
                 if hasattr(cvs, 'clear_ltha_history'):
                     cvs.clear_ltha_history()
 
+    def _build_new_model(self, dialog):
+        data = dialog.grid_data
+        candidate = StructuralModel(dialog.project_name)
+
+        try:
+            from core.properties import Material, RectangularSection, ISection
+
+            mat_conc = Material("C30", 3.2e10, 0.2, 24000.0, "Concrete", 0.0, 0.0)
+            candidate.add_material(mat_conc)
+
+            mat_steel = Material("S275", 2.0e11, 0.3, 78500.0, "Steel", 275e6, 430e6)
+            candidate.add_material(mat_steel)
+
+            default_color = (0.259, 0.110, 0.749, 1.0)
+
+            sec_beam = RectangularSection("B30x50", mat_conc, 0.3, 0.5)
+            sec_beam.color = default_color
+            candidate.add_section(sec_beam)
+
+            sec_col = ISection("IPE300", mat_steel, 0.300, 0.150, 0.0107, 0.150, 0.0107, 0.0071)
+            sec_col.color = default_color
+            candidate.add_section(sec_col)
+
+            print("> GUI: Default materials and sections loaded successfully.")
+        except Exception as e:
+            print(f"> GUI Error: {e}")
+
+        if not hasattr(candidate, 'mass_sources') or not isinstance(candidate.mass_sources, dict):
+            candidate.mass_sources = {}
+        if not candidate.mass_sources:
+            from core.model import MassSource
+            def_ms = MassSource("MSSSRC1")
+            candidate.mass_sources["MSSSRC1"] = def_ms
+            candidate.active_mass_source = "MSSSRC1"
+
+        candidate.file_path = None
+        candidate.saved_unit_system = dialog.selected_units
+        candidate.grid.create_uniform('x', 0.0, data['x_num'] - 1, data['x_dist'])
+        candidate.grid.create_uniform('y', 0.0, data['y_num'] - 1, data['y_dist'])
+        candidate.grid.create_uniform('z', 0.0, data['z_num'] - 1, data['z_dist'])
+
+        candidate.functions = {
+            "FUNC1": {
+                "name": "FUNC1", "type": "TSC-2018",
+                "Ss": 1.5, "S1": 0.4, "SiteClass": "ZC",
+                "R": 8.0, "D": 3.0, "I": 1.0, "TL": 6.0
+            }
+        }
+
+        rsa_case = LoadCase("RSA_X", "Response Spectrum")
+        rsa_case.function = "FUNC1"
+        rsa_case.direction = "X"
+        candidate.load_cases["RSA_X"] = rsa_case
+        return candidate
+
     def on_new_model(self):
         if not can_change_project(self):
             return
-        if not self._check_unsaved_changes():
+        tab_mgr = getattr(self, '_tab_manager', None)
+        if tab_mgr is None and not self._check_unsaved_changes():
             return
         from app.dialogs.new_model_dialog import NewModelDialog
         dialog = NewModelDialog(self)
         if dialog.exec(): 
             if dialog.accepted_data:
+                candidate = self._build_new_model(dialog)
+                if tab_mgr is not None:
+                    tab_mgr.create_new_document(candidate, dialog.selected_units, mark_dirty=False)
+                    self.status.showMessage(f"Created: {self.model.name}. Units: {dialog.selected_units}")
+                    return
+
                 clear_project_session(self)
                 self._purge_results_and_visuals()                
-                data = dialog.grid_data
-                self.model = StructuralModel(dialog.project_name)
+                self.model = candidate
                 apply_project_view_settings(self, self.model.graphics_settings)
                 self._history_controller.reset()
                 self.terminal_panel.set_model(self.model)
                 self.undo_stack.clear()
 
-                try:
-                    from core.properties import Material, RectangularSection, ISection
-                    
-                    mat_conc = Material("C30", 3.2e10, 0.2, 24000.0, "Concrete", 0.0, 0.0)
-                    self.model.add_material(mat_conc)
-
-                    mat_steel = Material("S275", 2.0e11, 0.3, 78500.0, "Steel", 275e6, 430e6)
-                    self.model.add_material(mat_steel)
-
-                    default_color = (0.259, 0.110, 0.749, 1.0)
-
-                    sec_beam = RectangularSection("B30x50", mat_conc, 0.3, 0.5)
-                    sec_beam.color = default_color                       
-                    self.model.add_section(sec_beam)
-                    
-                    sec_col = ISection("IPE300", mat_steel, 0.300, 0.150, 0.0107, 0.150, 0.0107, 0.0071)
-                    sec_col.color = default_color                       
-                    self.model.add_section(sec_col)
-                    
-                    print("> GUI: Default materials and sections loaded successfully.")
-                except Exception as e:
-                    print(f"> GUI Error: {e}")
-
-                if not hasattr(self.model, 'mass_sources') or not isinstance(self.model.mass_sources, dict):
-                    self.model.mass_sources = {}
-                if not self.model.mass_sources:
-                    from core.model import MassSource
-                    def_ms = MassSource("MSSSRC1")
-                    self.model.mass_sources["MSSSRC1"] = def_ms
-                    self.model.active_mass_source = "MSSSRC1"
-                    
-                self.model.file_path = None
-                self.model.grid.create_uniform('x', 0.0, data['x_num'] - 1, data['x_dist'])
-                self.model.grid.create_uniform('y', 0.0, data['y_num'] - 1, data['y_dist'])
-                self.model.grid.create_uniform('z', 0.0, data['z_num'] - 1, data['z_dist'])   
                 self.combo_units.blockSignals(True)
                 self.combo_units.setCurrentText(dialog.selected_units)
                 self.combo_units.blockSignals(False)
 
                 self.on_units_changed(0) 
-
-                self.model.functions = {
-                    "FUNC1": {
-                        "name": "FUNC1", "type": "TSC-2018", 
-                        "Ss": 1.5, "S1": 0.4, "SiteClass": "ZC", 
-                        "R": 8.0, "D": 3.0, "I": 1.0, "TL": 6.0
-                    }
-                }
-                
-                rsa_case = LoadCase("RSA_X", "Response Spectrum")
-                rsa_case.function = "FUNC1"
-                rsa_case.direction = "X"
-                self.model.load_cases["RSA_X"] = rsa_case
 
                 self.set_interface_state(True)
                 
@@ -2424,7 +2789,21 @@ class MainWindow(QMainWindow):
     
         if not filename.endswith(".mf"):
             filename += ".mf"
+
+        tab_mgr = getattr(self, '_tab_manager', None)
+        if tab_mgr is not None:
+            conflict_idx = tab_mgr.find_by_path(filename)
+            if conflict_idx >= 0 and tab_mgr.documents[conflict_idx] is not tab_mgr.active_doc:
+                QMessageBox.warning(
+                    self,
+                    "File Already Open",
+                    f"'{os.path.basename(filename)}' is currently open in another tab.\n"
+                    "Close that tab first or choose a different file name.",
+                )
+                return False
     
+        pre_save_preview = self._grab_canvas_thumbnail(self.model)
+
         dlg = ModelIODialog("Saving the Project...", filename, parent=self)
         dlg.show()
         QApplication.processEvents()
@@ -2437,6 +2816,8 @@ class MainWindow(QMainWindow):
             self.graphics_settings['show_supports']        = self.canvas.show_supports
             self.graphics_settings['show_loads']           = self.canvas.show_loads
             self.graphics_settings['show_local_axes']      = self.canvas.show_local_axes
+            self.graphics_settings['show_joint_local_axes'] = getattr(self.canvas, 'show_joint_local_axes', False)
+            self.graphics_settings['show_area_local_axes']  = getattr(self.canvas, 'show_area_local_axes', False)
             self.graphics_settings['show_constraints']     = self.canvas.show_constraints
             self.graphics_settings['show_releases']        = self.canvas.show_releases
             self.graphics_settings['load_type_filter']     = self.canvas.load_type_filter
@@ -2479,11 +2860,14 @@ class MainWindow(QMainWindow):
             self.model.file_path        = filename
             self.model.active_model_path = filename
             self.undo_stack.setClean()
+            tab_mgr = getattr(self, '_tab_manager', None)
+            if tab_mgr is not None:
+                tab_mgr.on_active_saved(filename)
             self.status.showMessage(f"Saved: {filename}")
             self.update_window_title()
             QApplication.processEvents()
 
-            self._record_recent_project(filename, saved=True)
+            self._record_recent_project(filename, model=self.model, saved=True, image=pre_save_preview)
             self._history_controller.note_saved(filename)
     
             dlg.finish(success=True)
@@ -2523,75 +2907,13 @@ class MainWindow(QMainWindow):
         message.exec()
         return True
 
-    def on_export_sap2000(self):
-        from app.dialogs.model_io_dialog import ModelIODialog
-        from core.model_s2k import export_sap2000
-        if not self.model:
-            return False
-
-        from PyQt6.QtWidgets import QInputDialog
-
-        sap_version_map = {
-            "24": "24.0.0",
-            "23": "23.0.0",
-            "22": "22.2.0",
-            "21": "21.2.0",
-            "20": "20.2.0",
-        }
-        version_choice, ok = QInputDialog.getItem(
-            self, "Export to SAP2000", "SAP2000 version:", list(sap_version_map.keys()), 0, False
-        )
-        if not ok or not version_choice:
-            return False
-        version = sap_version_map[version_choice]
-
-        filename, selected_filter = QFileDialog.getSaveFileName(
-            self, "Export to SAP2000", "",
-            "SAP2000 Text File (*.s2k);;SAP2000 Interactive Database (*.$2k)"
-        )
-        if not filename:
-            return False
-
-        ext = ".$2k" if "$2k" in selected_filter else ".s2k"
-        if not (filename.endswith(".s2k") or filename.endswith(".$2k")):
-            filename += ext
-
-        dlg = ModelIODialog("Exporting to SAP2000...", filename, parent=self)
-        dlg.show()
-        QApplication.processEvents()
-
-        try:
-            dlg.stage("Writing SAP2000 tables...")
-            QApplication.processEvents()
-
-            export_sap2000(
-                self.model,
-                filepath=filename,
-                sap_version=version,
-                target_units=unit_registry.current_unit_label,
-                project_info={"Model Name": getattr(self.model, "name", "")},
-            )
-
-            dlg.stage("Finalizing...")
-            self.status.showMessage(f"Exported to SAP2000: {filename}")
-            QApplication.processEvents()
-
-            dlg.finish(success=True)
-            return True
-
-        except Exception as e:
-            dlg.keep_open()
-            dlg.stage(f"Error: {str(e)[:80]}")
-            dlg.finish(success=False)
-            QMessageBox.critical(self, "Export Error", str(e))
-            return False
-
     def on_open_model(self, filepath=False):
                                 
         from app.dialogs.model_io_dialog import ModelIODialog
         if not can_change_project(self):
             return
-        if not self._check_unsaved_changes():
+        tab_mgr = getattr(self, '_tab_manager', None)
+        if tab_mgr is None and not self._check_unsaved_changes():
             return 
             
         if isinstance(filepath, str) and filepath:
@@ -2604,6 +2926,10 @@ class MainWindow(QMainWindow):
             )
             
         if not filename:
+            return
+
+        if tab_mgr is not None and tab_mgr.focus_if_already_open(filename):
+            self._record_recent_project(filename)
             return
     
         dlg = ModelIODialog("Opening the Project...", filename, parent=self)
@@ -2623,6 +2949,15 @@ class MainWindow(QMainWindow):
             # A failed read must leave the active model, results and Undo intact.
             candidate = StructuralModel("Loaded Project")
             candidate.load_from_file(filename, progress=_report)
+
+            if tab_mgr is not None:
+                dlg.stage("Adopting project tab...")
+                tab_mgr.open_loaded_model(candidate, filename, progress=_report)
+                self.status.showMessage(f"Loaded: {filename}")
+                self._record_recent_project(filename)
+                QApplication.processEvents()
+                dlg.finish(success=True)
+                return
 
             for canvas in project_canvases(self):
                 suspended_canvases.append((canvas, canvas.updatesEnabled()))
@@ -2714,6 +3049,7 @@ class MainWindow(QMainWindow):
         from app.dialogs.area_section_dialog import AreaSectionsManagerDialog
         dialog = AreaSectionsManagerDialog(self.model, self)
         dialog.exec()
+        self.update_yield_lines()
         self.draw_both_canvases()
 
     def on_define_rebar_sizes(self):
@@ -2775,14 +3111,85 @@ class MainWindow(QMainWindow):
             if getattr(self, 'draw_link1_dialog', None): self.draw_link1_dialog.hide()
             self.on_draw_link1_finished()
 
+    @staticmethod
+    def _link_props_equal(a, b):
+        import numpy as _np
+        if set(a.keys()) != set(b.keys()):
+            return False
+        for k, pa in a.items():
+            pb = b[k]
+            if not isinstance(pa, dict) or not isinstance(pb, dict):
+                if pa != pb:
+                    return False
+                continue
+            if set(pa.keys()) != set(pb.keys()):
+                return False
+            for fk, va in pa.items():
+                vb = pb[fk]
+                if isinstance(va, _np.ndarray) or isinstance(vb, _np.ndarray):
+                    if not _np.array_equal(_np.asarray(va), _np.asarray(vb)):
+                        return False
+                elif va != vb:
+                    return False
+        return True
+
     def on_define_link_properties(self):
         if not self.model: return
+        import copy
         from app.dialogs.define_link_dialog import LinkManagerDialog
-        
+        from app.commands import CmdUpdateLinkProperties
+
+        if not hasattr(self.model, 'link_properties') or self.model.link_properties is None:
+            self.model.link_properties = {}
+        before = copy.deepcopy(self.model.link_properties)
+
         dialog = LinkManagerDialog(self.model, self)
         dialog.exec()
-        
+
+        after = copy.deepcopy(self.model.link_properties)
+        if not self._link_props_equal(before, after):
+            self.model.link_properties = before
+            cmd = CmdUpdateLinkProperties(self.model, before, after, main_window=self)
+            self.add_command(cmd)
+        else:
+            self.draw_both_canvases()
+            self.model_tree.refresh()
+
+        if getattr(self, 'draw_link2_dialog', None) is not None:
+            self.draw_link2_dialog.refresh_properties()
+        if getattr(self, 'draw_link1_dialog', None) is not None:
+            self.draw_link1_dialog.refresh_properties()
+
         self.status.showMessage("Link Properties updated.")
+
+    def on_assign_link_color(self, checked=False, link_ids=None):
+        if not self.model:
+            return
+        if getattr(self, 'is_locked', False):
+            self.status.showMessage("Cannot modify model while locked. Unlock first.")
+            return
+        targets = list(link_ids) if link_ids is not None else list(getattr(self, 'selected_link_ids', []) or [])
+        targets = [lid for lid in targets if lid in getattr(self.model, 'links', {})]
+        if not targets:
+            QMessageBox.information(self, "Selection Required", "Please select at least one Link element.")
+            return
+
+        from PyQt6.QtWidgets import QColorDialog
+        from core.properties import resolve_link_color
+        from app.commands import CmdAssignLinkColor
+
+        first_link = self.model.links[targets[0]]
+        first_prop = getattr(self.model, 'link_properties', {}).get(first_link.get('prop_name'))
+        rgba = resolve_link_color(first_link, first_prop)
+        initial = QColor(int(round(rgba[0] * 255)), int(round(rgba[1] * 255)), int(round(rgba[2] * 255)))
+
+        chosen = QColorDialog.getColor(initial, self, "Select Link Color")
+        if not chosen.isValid():
+            return
+        new_rgba = [chosen.redF(), chosen.greenF(), chosen.blueF(), 1.0]
+        cmd = CmdAssignLinkColor(self.model, targets, new_rgba, main_window=self)
+        self.add_command(cmd)
+        self.status.showMessage(f"Updated display color for {len(targets)} Link(s).")
 
     def on_draw_link2(self):
         if self.quick_area_mode_active:
@@ -2933,6 +3340,19 @@ class MainWindow(QMainWindow):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             if getattr(self, 'draw_area_mode_active', False):
                 self._finalize_poly_area()
+                return
+
+        if not has_modifiers and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            from PyQt6.QtWidgets import QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox
+            focused = QApplication.focusWidget()
+            is_text_input = isinstance(focused, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox, QComboBox))
+            palette_visible = self.cmd_palette is not None and self.cmd_palette.isVisible()
+            if (not is_text_input and not palette_visible and self.model is not None
+                    and not getattr(self, 'is_locked', False)
+                    and not self._any_interactive_tool_active()
+                    and getattr(self, '_last_repeatable_action', None) is not None
+                    and self._last_repeatable_action.isEnabled()):
+                self.repeat_last_command()
                 return
 
         if event.key() == Qt.Key.Key_Escape:
@@ -3468,7 +3888,15 @@ class MainWindow(QMainWindow):
             return
 
         menu = QMenu(self)
-        hit_something = False 
+        hit_something = False
+
+        if (self.model is not None and not getattr(self, 'is_locked', False)
+                and getattr(self, '_last_repeatable_action', None) is not None
+                and self._last_repeatable_action.isEnabled()):
+            rep_label = self._clean_action_label(self._last_repeatable_action)
+            rep_action = menu.addAction(f"Repeat: {rep_label}" if rep_label else "Repeat Last Command")
+            rep_action.triggered.connect(self.repeat_last_command)
+            menu.addSeparator()
 
         target_area_id = getattr(self.canvas, 'hovered_area_id', None)
         if target_area_id is None and len(getattr(self, 'selected_area_ids', [])) == 1:
@@ -3656,6 +4084,16 @@ class MainWindow(QMainWindow):
             if target_link_id is not None:
                 link_obj = getattr(self.model, 'links', {}).get(target_link_id)
                 if link_obj is not None:
+                    color_targets = (
+                        list(getattr(self, 'selected_link_ids', []))
+                        if target_link_id in getattr(self, 'selected_link_ids', [])
+                        else [target_link_id]
+                    )
+                    link_color_ctx_action = menu.addAction("Link Color...")
+                    link_color_ctx_action.triggered.connect(
+                        lambda checked=False, lids=color_targets: self.on_assign_link_color(link_ids=lids)
+                    )
+                    hit_something = True
                     link_nodes = link_obj.get('nodes', []) if isinstance(link_obj, dict) else getattr(link_obj, 'nodes', [])
                     if len(link_nodes) == 1:
                         del_link_action = menu.addAction("Delete 1D Link")
@@ -3664,10 +4102,8 @@ class MainWindow(QMainWindow):
                             if getattr(self, 'is_locked', False):
                                 self.status.showMessage("⚠️ Cannot delete objects while Analysis Results are active. Unlock model first.")
                                 return
-                            print(f"DEBUG: about to delete link {lid}", flush=True)
                             cmd = CmdDeleteSelection(self.model, self, [], [], area_elem_ids=[], link_ids=[lid])
                             self.add_command(cmd)
-                            print(f"DEBUG: link {lid} still in model.links? {lid in self.model.links}", flush=True)
                                                                                          
                             self.selected_link_ids = [l for l in getattr(self, 'selected_link_ids', []) if l != lid]
                             if target_node_id in self.selected_node_ids:
@@ -3958,6 +4394,7 @@ class MainWindow(QMainWindow):
             area_ids = filtered_ids
                                                                   
         if is_deselect:
+            self._record_previous_selection()
             drop = set(area_ids)
             self.selected_area_ids[:] = [a for a in self.selected_area_ids if a not in drop]
         elif is_additive:
@@ -3969,7 +4406,7 @@ class MainWindow(QMainWindow):
         else:
             hit_something = len(area_ids) > 0
             if hit_something:
-                                                                                             
+                self._record_previous_selection()
                 self.selected_area_ids = list(area_ids)
 
         n_areas = len(self.selected_area_ids)
@@ -4006,6 +4443,7 @@ class MainWindow(QMainWindow):
             self.selected_tendon_ids = list(set(getattr(self, 'selected_tendon_ids', []) + tendon_ids))
             self.selected_cable_ids = list(set(getattr(self, 'selected_cable_ids', []) + cable_ids))
         elif is_deselect:
+            self._record_previous_selection()
             self.selected_node_ids = [n for n in self.selected_node_ids if n not in node_ids]
             self.selected_ids = [e for e in self.selected_ids if e not in elem_ids]
             self.selected_link_ids = [l for l in getattr(self, 'selected_link_ids', []) if l not in link_ids]
@@ -4014,6 +4452,7 @@ class MainWindow(QMainWindow):
         else:
             hit_something = bool(node_ids or elem_ids or link_ids or tendon_ids or cable_ids)
             if hit_something:
+                self._record_previous_selection()
                 self.selected_node_ids = list(node_ids)
                 self.selected_ids = list(elem_ids)
                 self.selected_link_ids = list(link_ids)
@@ -4179,6 +4618,20 @@ class MainWindow(QMainWindow):
         else: 
             self.joint_disp_dlg.raise_()
 
+    def on_assign_joint_local_axes(self):
+        """Assign > Joint > Local Axes..."""
+        if not self.model:
+            return
+        dlg = getattr(self, '_joint_local_axes_dlg', None)
+        if dlg is None or not dlg.isVisible():
+            from app.dialogs.assign_joint_local_axis_dialog import AssignJointLocalAxisDialog
+            self._joint_local_axes_dlg = AssignJointLocalAxisDialog(self)
+            self._joint_local_axes_dlg.show()
+        else:
+            dlg.get_from_selected()
+            dlg.raise_()
+            dlg.activateWindow()
+
     def on_assign_frame_load(self):
         if not hasattr(self, 'frame_load_dlg') or not self.frame_load_dlg.isVisible():
             from app.dialogs.assign_member_load_dialog import AssignFrameLoadDialog
@@ -4202,6 +4655,10 @@ class MainWindow(QMainWindow):
 
     def _update_select_menu_state(self):
         self.deselect_menu.setEnabled(bool(self.selected_ids) or bool(self.selected_area_ids))
+        if hasattr(self, 'action_select_previous'):
+            self.action_select_previous.setEnabled(
+                self.model is not None and self._selection_is_nonempty(self._get_prev_selection_store())
+            )
 
     def on_select_by_area_section(self):
         if not self.model:
@@ -4286,6 +4743,8 @@ class MainWindow(QMainWindow):
         cvs.show_tributary_heatmap = settings.get('tributary_heatmap', False)
         cvs.show_tributary_mesh    = settings.get('tributary_mesh', False)
         cvs.show_local_axes      = settings.get('axes', False)
+        cvs.show_joint_local_axes = settings.get('joint_axes', False)
+        cvs.show_area_local_axes  = settings.get('area_axes', False)
         cvs.load_type_filter     = settings.get('load_type', 'both')
         cvs.visible_load_patterns = settings.get('visible_patterns', [])
 
@@ -5080,6 +5539,9 @@ class MainWindow(QMainWindow):
 
         self.unlock_model()
         self.set_interface_state(True)
+        tab_mgr = getattr(self, '_tab_manager', None)
+        if tab_mgr is not None:
+            tab_mgr.set_locked(False)
         self.status.showMessage("Analysis stopped. Returned to normal modeling phase.")
 
     def start_analysis_sequence(self, case_name, show_log=True):
@@ -5098,6 +5560,9 @@ class MainWindow(QMainWindow):
 
         print(f"Main: Starting analysis for case '{case_name}'...")
 
+        tab_mgr = getattr(self, '_tab_manager', None)
+        if tab_mgr is not None:
+            tab_mgr.set_locked(True)
         self.set_interface_state(False)
         self.status.showMessage(f"Running Analysis: {case_name}... Please Wait.")
 
@@ -5153,6 +5618,9 @@ class MainWindow(QMainWindow):
                 validate_staged_batch_preparation(self.model)
             except ValueError as error:
                 self.set_interface_state(True)
+                tab_mgr = getattr(self, '_tab_manager', None)
+                if tab_mgr is not None:
+                    tab_mgr.set_locked(False)
                 self.status.showMessage("Mixed batch preparation is unsupported.")
                 QMessageBox.warning(self, "Run cases separately", str(error))
                 return
@@ -5236,6 +5704,9 @@ class MainWindow(QMainWindow):
 
         if hasattr(self, '_progress_timer'):
             self._progress_timer.stop()
+        tab_mgr = getattr(self, '_tab_manager', None)
+        if tab_mgr is not None:
+            tab_mgr.set_locked(False)
 
         failed_steps = []
         if getattr(self, 'last_run_mode', '') == "Batch Run" and hasattr(self, 'worker'):
@@ -5308,6 +5779,8 @@ class MainWindow(QMainWindow):
                 self.status.showMessage("Analysis Complete.")
             if data is not None and getattr(self, 'last_run_mode', '') != "Batch Run":
                 failed_steps = (data.get("info") or {}).get("failed_steps", [])
+            if data is not None and tab_mgr is not None:
+                tab_mgr.on_analysis_completed()
             if progress_dialog is not None:
                 progress_dialog.update_stage(
                     f"Result preparation: {time.perf_counter() - preparation_start:.3f} sec", 99)
@@ -5456,12 +5929,18 @@ class MainWindow(QMainWindow):
             lambda ok, msg: self._finish_buckling(ok, msg, buckling_out, case_name)
             if session_token == getattr(self, '_project_session_token', 0) else None
         )
+        tab_mgr = getattr(self, '_tab_manager', None)
+        if tab_mgr is not None:
+            tab_mgr.set_locked(True)
         self._buckling_thread.start()
 
     def _finish_buckling(self, success: bool, message: str,
                          buckling_out: str, case_name: str):
         """Called when the buckling thread finishes."""
         QApplication.restoreOverrideCursor()
+        tab_mgr = getattr(self, '_tab_manager', None)
+        if tab_mgr is not None:
+            tab_mgr.set_locked(False)
         self.set_interface_state(True)                                             
         progress_dialog = getattr(self, '_progress_dialog', None)
 
@@ -5517,6 +5996,9 @@ class MainWindow(QMainWindow):
 
         self.btn_deform.setEnabled(True)
         self.action_display_forces.setEnabled(True)
+        _act_sh = getattr(self, 'action_display_shell_forces', None)
+        if _act_sh is not None:
+            _act_sh.setEnabled(True)
         self.action_display_reactions.setEnabled(True)
         self.btn_deform.setChecked(True)
         self.canvas.view_deflected = True
@@ -5528,6 +6010,8 @@ class MainWindow(QMainWindow):
         else:
             self.draw_both_canvases()
 
+        if tab_mgr is not None:
+            tab_mgr.on_analysis_completed()
         finish_messages(True)
 
     def load_analysis_results(self):
@@ -5557,6 +6041,9 @@ class MainWindow(QMainWindow):
                 self.btn_deform.blockSignals(False)
                 self.btn_deform.setEnabled(self.model.has_results)
                 self.action_display_forces.setEnabled(self.model.has_results)
+                _act_sh = getattr(self, 'action_display_shell_forces', None)
+                if _act_sh is not None:
+                    _act_sh.setEnabled(self.model.has_results)
                 self.action_display_reactions.setEnabled(self.model.has_results)
                 self._teardown_ltha_playback()
                 self.lock_model()
@@ -5605,6 +6092,9 @@ class MainWindow(QMainWindow):
 
             self.btn_deform.setEnabled(True)
             self.action_display_forces.setEnabled(True)
+            _act_sh = getattr(self, 'action_display_shell_forces', None)
+            if _act_sh is not None:
+                _act_sh.setEnabled(True)
             self.action_display_reactions.setEnabled(True)
             self.action_plot_functions.setEnabled(has_ltha_results(self.model))
 
@@ -5680,10 +6170,8 @@ class MainWindow(QMainWindow):
                     self._warn_fiber_hinge_mechanism(_mech)
                     
             elif info_type == "Linear Time History Analysis":
-                                             
                 self.switch_modal_view("LTHA_LIVE")
-                
-            elif is_opensees_th(info) and data.get("history_path"):
+            elif info_type == "Time History" and data.get("history_path"):
                 self.switch_modal_view("LTHA_LIVE")
             elif info_type == "Nonlinear Static":
                 if "saved_states" in data:
@@ -5762,6 +6250,476 @@ class MainWindow(QMainWindow):
         self.forces_dialog.apply_forces_signal.connect(self.apply_force_diagrams_from_dialog)
         self.forces_dialog.show()
 
+    def on_display_shell_forces(self):
+        if self.model and (self.model.results or {}).get("info", {}).get("type") == "Staged Analysis":
+            self.on_show_staged_results()
+            return
+        import glob
+        from app.dialogs.display_shell_forces_dialog import DisplayShellForcesDialog
+
+        if not self.model or not getattr(self.model, 'file_path', None):
+            return
+
+        base_name = os.path.splitext(self.model.file_path)[0]
+        result_files = getattr(self.model, 'valid_result_paths', [])
+        if not result_files:
+            result_files = glob.glob(f"{base_name}_*_results.json")
+        available_cases = []
+        for path in sorted(result_files):
+            fname = os.path.basename(path)
+            prefix = os.path.basename(base_name) + "_"
+            suffix = fname[len(prefix):].replace("_results.json", "")
+            if suffix:
+                available_cases.append(suffix)
+
+        self.shell_forces_dialog = DisplayShellForcesDialog(
+            self.model, self,
+            available_cases=available_cases,
+            base_path=base_name,
+        )
+        self.shell_forces_dialog.apply_shell_forces_signal.connect(self.apply_shell_forces_from_dialog)
+        self.shell_forces_dialog.clear_shell_forces_signal.connect(self.clear_shell_forces_display)
+        self.shell_forces_dialog.show()
+
+    def _stop_shell_forces_playback(self, close_dialog: bool = False):
+        """Stop (and optionally close) the shell forces step-player timer cleanly."""
+        dlg = getattr(self, "shell_forces_dialog", None)
+        if dlg is None:
+            return
+        try:
+            if hasattr(dlg, "stop_step_playback"):
+                dlg.stop_step_playback()
+            if close_dialog:
+                dlg.close()
+        except RuntimeError:
+            self.shell_forces_dialog = None
+
+    def clear_shell_forces_display(self):
+        self._stop_shell_forces_playback(close_dialog=False)
+        self._active_shell_contour_case = None
+        for cvs in (self.canvas, getattr(self, 'canvas2', None)):
+            if cvs is not None and hasattr(cvs, 'clear_shell_contour'):
+                cvs.clear_shell_contour()
+        if self.model:
+            self.draw_both_canvases()
+        self.status.showMessage("Shell force / stress contour cleared.")
+
+    def _get_shell_step_cache(self, res_path, case_data, geom_model):
+        """Build/reuse an in-memory tensor + batch recovery cache for fast step-wise shell contours."""
+        import numpy as np
+        from core.opensees_port.os_th_results import history_file, is_opensees_th
+        from core.shell_postprocess import (
+            build_batch_recovery_operator,
+            build_joint_averaging_map,
+            build_shells_from_model,
+            extract_section_thickness_props,
+        )
+
+        info = (case_data.get("info") or {}) if isinstance(case_data, dict) else {}
+        ctype = info.get("type", "")
+        is_th = ctype in ("Linear Time History Analysis", "Time History") or is_opensees_th(info)
+        h_path = None
+        if is_th:
+            h_path = history_file(case_data, res_path) if res_path else case_data.get("history_path")
+            h_path = str(h_path) if h_path else None
+        saved_states = case_data.get("saved_states") or []
+
+        mtime = 0
+        key_file = h_path if (h_path and os.path.exists(h_path)) else (res_path if (res_path and os.path.exists(res_path)) else "")
+        if key_file:
+            try:
+                mtime = os.stat(key_file).st_mtime_ns
+            except OSError:
+                mtime = 0
+        cache_key = (
+            res_path or "",
+            h_path or "",
+            mtime,
+            id(geom_model),
+            len(saved_states),
+            id(saved_states) if saved_states else 0,
+        )
+        prev = getattr(self, "_shell_step_cache", None)
+        if isinstance(prev, dict) and prev.get("key") == cache_key:
+            return prev
+
+        shells_map = build_shells_from_model(geom_model)
+        shells_list = list(shells_map.values())
+        if not shells_list:
+            return None
+
+        shell_ids, shell_node_ids, R_batch64, gp_xyz = build_batch_recovery_operator(shells_list)
+        E = len(shells_list)
+        inv_tm = np.zeros((E, 1), dtype=np.float32)
+        inv_zb = np.zeros((E, 1), dtype=np.float32)
+        descs = []
+        area_elements = getattr(geom_model, "area_elements", None) or {}
+        for e_i, (sid, sh) in enumerate(zip(shell_ids, shells_list)):
+            ae = area_elements.get(sid)
+            sec = getattr(ae, "section", None) if ae is not None else None
+            tm, tb, hm, hb = extract_section_thickness_props(sec)
+            inv_tm[e_i, 0] = (1.0 / tm) if (hm and tm > 1e-12) else 0.0
+            inv_zb[e_i, 0] = (6.0 / (tb * tb)) if (hb and tb > 1e-12) else 0.0
+            descs.append({
+                "node_ids": list(shell_node_ids[e_i]),
+                "sec_name": getattr(sec, "name", ""),
+                "e1": sh.R[0],
+                "e3": sh.R[2],
+            })
+        gids, gcounts, ngroups = build_joint_averaging_map(descs) if E > 1 else (None, None, 0)
+
+        all_nids = sorted({str(nid) for nids in shell_node_ids for nid in nids} | {str(nid) for nid in getattr(geom_model, "nodes", {}).keys()})
+        node_idx_map = {nid: idx for idx, nid in enumerate(all_nids)}
+        N_nodes = len(all_nids)
+        u_tensor = None
+        n_steps = 0
+
+        if is_th and h_path and os.path.exists(h_path):
+            try:
+                with np.load(h_path, allow_pickle=False) as npz:
+                    for key in npz.files:
+                        if key.startswith("node_"):
+                            arr = npz[key]
+                            if arr.ndim == 2 and arr.shape[0] > 0:
+                                n_steps = arr.shape[0]
+                                break
+                    if n_steps > 0:
+                        u_tensor = np.zeros((N_nodes, n_steps, 6), dtype=np.float32)
+                        for key in npz.files:
+                            if not key.startswith("node_"):
+                                continue
+                            nid_s = key[5:]
+                            n_i = node_idx_map.get(nid_s)
+                            if n_i is None:
+                                continue
+                            arr = npz[key]
+                            cols = min(6, arr.shape[1]) if arr.ndim == 2 else 0
+                            rows = min(n_steps, arr.shape[0]) if arr.ndim == 2 else 0
+                            if rows > 0 and cols > 0:
+                                u_tensor[n_i, :rows, :cols] = arr[:rows, :cols]
+            except Exception as exc:
+                print(f"[ShellContour] Could not cache TH history '{h_path}': {exc}")
+
+        if u_tensor is None and saved_states:
+            n_steps = len(saved_states)
+            u_tensor = np.zeros((N_nodes, n_steps, 6), dtype=np.float32)
+            for s_i, st in enumerate(saved_states):
+                dmap = st.get("displacements") or {}
+                for nid_s, n_i in node_idx_map.items():
+                    vec = dmap.get(nid_s)
+                    if vec is None:
+                        try:
+                            vec = dmap.get(int(nid_s))
+                        except (TypeError, ValueError):
+                            vec = None
+                    if vec is not None:
+                        u_tensor[n_i, s_i, : min(6, len(vec))] = vec[:6]
+
+        if u_tensor is None or n_steps <= 0:
+            return None
+
+        elem_node_idx = np.zeros((E, 4), dtype=np.int32)
+        for e_i, nids in enumerate(shell_node_ids):
+            for k in range(4):
+                elem_node_idx[e_i, k] = node_idx_map[str(nids[k])]
+
+        cache = {
+            "key": cache_key,
+            "is_th": is_th,
+            "n_steps": n_steps,
+            "all_nids": all_nids,
+            "u_tensor": u_tensor,
+            "shell_ids": shell_ids,
+            "elem_node_idx": elem_node_idx,
+            "R_batch": R_batch64.astype(np.float32),
+            "gp_xyz": gp_xyz,
+            "inv_tm": inv_tm,
+            "inv_zb": inv_zb,
+            "gids": gids,
+            "gcounts": gcounts,
+            "ngroups": ngroups,
+            "saved_states": saved_states,
+            "range_map": {},
+        }
+        self._shell_step_cache = cache
+        return cache
+
+    def _get_cached_global_shell_range(self, cache, component, face, averaging):
+        """Steady display-unit (c_min, c_max) across sampled steps so colorbar never flickers."""
+        import numpy as np
+        from core.shell_postprocess import (
+            NONNEGATIVE_COMPONENTS,
+            apply_joint_averaging,
+            evaluate_gp_component_array,
+            extrapolate_gp_to_corners,
+            shell_component_unit_info,
+        )
+
+        rkey = (str(component), str(face), bool(averaging), unit_registry.current_unit_label)
+        cached = cache["range_map"].get(rkey)
+        if cached is not None:
+            return cached
+
+        scale_disp, _ = shell_component_unit_info(component, unit_registry)
+        n_steps = int(cache["n_steps"])
+        sample_ts = np.unique(np.linspace(0, max(0, n_steps - 1), min(n_steps, 48), dtype=int))
+        u_tensor = cache["u_tensor"]
+        elem_node_idx = cache["elem_node_idx"]
+        R_batch = cache["R_batch"]
+        E = R_batch.shape[0]
+        inv_tm = cache["inv_tm"]
+        inv_zb = cache["inv_zb"]
+        gids = cache["gids"]
+        gcounts = cache["gcounts"]
+        ngroups = cache["ngroups"]
+
+        c_lo, c_hi = float("inf"), float("-inf")
+        for ts_i in sample_ts:
+            u_e24 = u_tensor[elem_node_idx, ts_i, :6].reshape(E, 24)
+            gp_v = np.einsum("egkj,ej->egk", R_batch, u_e24)
+            sc_v = evaluate_gp_component_array(
+                gp_v, component, face=face, inv_tm=inv_tm, inv_zb=inv_zb
+            ) * float(scale_disp)
+            cn_v = extrapolate_gp_to_corners(sc_v, component=component)
+            if averaging and gids is not None and ngroups > 0:
+                cn_v = apply_joint_averaging(cn_v, gids, gcounts, ngroups)
+                if component in NONNEGATIVE_COMPONENTS:
+                    cn_v = np.maximum(0.0, cn_v)
+            c_lo = min(c_lo, float(np.min(cn_v)))
+            c_hi = max(c_hi, float(np.max(cn_v)))
+
+        if not (np.isfinite(c_lo) and np.isfinite(c_hi)):
+            c_lo, c_hi = 0.0, 1.0
+        if abs(c_hi - c_lo) < 1e-12:
+            pad = max(abs(c_hi) * 0.05, 1e-6)
+            c_lo -= pad
+            c_hi += pad
+        out = (float(c_lo), float(c_hi))
+        cache["range_map"][rkey] = out
+        return out
+
+    def apply_shell_forces_from_dialog(self, settings):
+        import json
+        import numpy as np
+        from core.result_file_cache import get_cached_json
+        from core.shell_postprocess import (
+            build_shells_from_model,
+            format_gp_array_to_shell_forces_dict,
+            recover_shell_forces_from_disp_map,
+            shell_component_display_label,
+            shell_component_unit_info,
+        )
+        from core.opensees_port.os_th_results import is_opensees_th
+
+        if not self.model or not self.active_canvas:
+            return
+        settings = dict(settings)
+        is_fast_step = bool(settings.pop("_fast_step", False))
+        load_case = settings.get("load_case", "")
+        base_path = settings.get("base_path", "")
+        if not load_case:
+            return
+        res_path = f"{base_path}_{load_case}_results.json" if base_path else ""
+        case_data = None
+        if res_path and os.path.exists(res_path):
+            try:
+                case_data = get_cached_json(res_path)
+                if case_data is None:
+                    with open(res_path, "r", encoding="utf-8") as fh:
+                        case_data = json.load(fh)
+            except Exception as exc:
+                self.status.showMessage(f"Could not load shell results for '{load_case}': {exc}")
+                return
+        elif isinstance(getattr(self.model, "results", None), dict):
+            case_data = self.model.results
+
+        if not isinstance(case_data, dict):
+            self.status.showMessage(f"No results found for '{load_case}'.")
+            return
+
+        if (case_data.get("info") or {}).get("type") == "Staged Analysis":
+            self.on_show_staged_results(case_data)
+            return
+
+        view_data = dict(case_data)
+        info = view_data.get("info") or {}
+        ctype = info.get("type", "")
+        is_th = ctype in ("Linear Time History Analysis", "Time History") or is_opensees_th(info)
+        has_saved_states = bool(case_data.get("saved_states"))
+
+        # Resolve model geometry (using solver_mesh model if active) for on-demand recovery.
+        geom_model = self.model
+        if info.get("solver_mesh") and getattr(self.model, "file_path", None):
+            try:
+                from app.solver_mesh_remap import load_mesh_context
+                ctx = load_mesh_context(self.model.file_path)
+                if ctx:
+                    geom_model = ctx[0]
+            except Exception:
+                pass
+
+        cvs = self.active_canvas
+        step_idx = max(0, int(settings.get("step_number", 1)) - 1)
+        is_envelope = bool(settings.get("is_envelope", True))
+        want_deflected = bool(settings.get("deformed", False))
+        is_stepwise = (is_th or has_saved_states) and not is_envelope
+        eff_settings = dict(settings)
+
+        # Fast GPU LTHA_LIVE path when playing/scrubbing a step-wise case on the deformed shape
+        if is_stepwise and want_deflected and hasattr(self, "sync_canvas_to_case"):
+            mgr = getattr(self.canvas, "animation_manager", None)
+            if is_fast_step and mgr is not None and getattr(mgr, "is_running", False):
+                mgr.stop_animation()
+            synced = self.sync_canvas_to_case(load_case, step_idx)
+            if synced:
+                self._active_shell_contour_case = load_case
+                for target_cvs in (self.canvas, getattr(self, "canvas2", None)):
+                    if target_cvs is None:
+                        continue
+                    target_cvs.contour_active = False
+                    target_cvs.view_shadow = bool(settings.get("wire_shadow", True))
+                    prev_sig = getattr(target_cvs, "_shell_contour_sig", None)
+                    prev_active = bool(getattr(target_cvs, "shell_contour_active", False))
+                    if hasattr(target_cvs, "set_shell_contour"):
+                        target_cvs.set_shell_contour(eff_settings)
+                    new_sig = getattr(target_cvs, "_shell_contour_sig", None)
+                    if not (prev_active and prev_sig == new_sig):
+                        if hasattr(target_cvs, "refresh_deformed_playback"):
+                            target_cvs.refresh_deformed_playback()
+                lbl = shell_component_display_label(settings.get("component", "M11"), settings.get("face", "Top"))
+                _, u_lbl = shell_component_unit_info(settings.get("component", "M11"), unit_registry)
+                self.status.showMessage(
+                    f"Shell Contour (Live): {lbl} [{u_lbl}] \u00b7 {load_case} \u00b7 Step {step_idx + 1}"
+                )
+                return
+
+        if is_stepwise:
+            step_cache = self._get_shell_step_cache(res_path, case_data, geom_model)
+            if step_cache is not None:
+                n_total = step_cache["n_steps"]
+                idx_use = min(step_idx, max(0, n_total - 1))
+                u_step = step_cache["u_tensor"][:, idx_use, :]
+                view_data["displacements"] = {
+                    nid_s: u_step[i].tolist() for i, nid_s in enumerate(step_cache["all_nids"])
+                }
+                states = step_cache["saved_states"]
+                if not is_th and idx_use < len(states):
+                    st = states[idx_use]
+                    if st.get("reactions"):
+                        view_data["reactions"] = st["reactions"]
+                    if st.get("base_reaction"):
+                        view_data["base_reaction"] = st["base_reaction"]
+                    if st.get("shell_forces"):
+                        view_data["shell_forces"] = st["shell_forces"]
+                if not view_data.get("shell_forces"):
+                    E = step_cache["R_batch"].shape[0]
+                    u_e24 = u_step[step_cache["elem_node_idx"], :6].reshape(E, 24)
+                    gp_vals = np.einsum("egkj,ej->egk", step_cache["R_batch"], u_e24)
+                    view_data["shell_forces"] = format_gp_array_to_shell_forces_dict(
+                        step_cache["shell_ids"], gp_vals, step_cache["gp_xyz"]
+                    )
+                if bool(settings.get("auto_range", True)):
+                    eff_settings["_locked_auto_range"] = self._get_cached_global_shell_range(
+                        step_cache,
+                        settings.get("component", "M11"),
+                        settings.get("face", "Top"),
+                        bool(settings.get("averaging", True)),
+                    )
+            elif not is_th and has_saved_states:
+                states = case_data["saved_states"]
+                st = states[min(step_idx, len(states) - 1)]
+                view_data["displacements"] = st.get("displacements", view_data.get("displacements", {}))
+                if st.get("shell_forces"):
+                    view_data["shell_forces"] = st["shell_forces"]
+                else:
+                    shells_map = build_shells_from_model(geom_model)
+                    if shells_map:
+                        dmap = view_data["displacements"]
+                        view_data["shell_forces"] = recover_shell_forces_from_disp_map(
+                            list(shells_map.values()),
+                            lambda nid: dmap.get(str(nid), dmap.get(nid)),
+                        )
+        elif not (
+            view_data.get("shell_forces")
+            or view_data.get("shell_forces_abs")
+            or view_data.get("shell_forces_max")
+        ):
+            shells_map = build_shells_from_model(geom_model)
+            dmap = view_data.get("displacements") or {}
+            if shells_map and dmap:
+                view_data["shell_forces"] = recover_shell_forces_from_disp_map(
+                    list(shells_map.values()),
+                    lambda nid: dmap.get(str(nid), dmap.get(nid)),
+                )
+
+        if res_path:
+            self.solver_output_path = res_path
+        self.model.results = view_data
+        self.model.has_results = True
+
+        can_fast_undeformed = (
+            is_fast_step
+            and is_stepwise
+            and not want_deflected
+            and getattr(cvs, "shell_contour_active", False)
+            and not getattr(cvs, "view_deflected", False)
+            and getattr(self, "_active_shell_contour_case", None) == load_case
+        )
+        if can_fast_undeformed:
+            for target_cvs in (self.canvas, getattr(self, "canvas2", None)):
+                if target_cvs is None:
+                    continue
+                if hasattr(target_cvs, "set_shell_contour"):
+                    target_cvs.set_shell_contour(eff_settings)
+                if hasattr(target_cvs, "invalidate_area_vbo"):
+                    target_cvs.invalidate_area_vbo()
+                target_cvs.update()
+            lbl = shell_component_display_label(settings.get("component", "M11"), settings.get("face", "Top"))
+            _, u_lbl = shell_component_unit_info(settings.get("component", "M11"), unit_registry)
+            self.status.showMessage(
+                f"Shell Contour: {lbl} [{u_lbl}] \u00b7 {load_case} \u00b7 Step {step_idx + 1}"
+            )
+            return
+
+        self._active_shell_contour_case = load_case
+        if hasattr(cvs, "clear_force_diagrams"):
+            cvs.clear_force_diagrams()
+        if hasattr(cvs, "clear_reaction_diagram"):
+            cvs.clear_reaction_diagram(self.model)
+        cvs.contour_active = False
+
+        if not want_deflected:
+            for target_cvs in (self.canvas, getattr(self, "canvas2", None)):
+                if target_cvs is None:
+                    continue
+                mgr = getattr(target_cvs, "animation_manager", None)
+                if mgr is not None and getattr(mgr, "is_running", False):
+                    mgr.stop_animation()
+                target_cvs.view_deflected = False
+        else:
+            cvs.view_deflected = True
+            if not getattr(cvs, "ltha_mode", False):
+                cvs.anim_factor = 1.0
+        cvs.view_shadow = bool(settings.get("wire_shadow", True))
+
+        self.btn_deform.blockSignals(True)
+        self.btn_deform.setChecked(want_deflected)
+        self.btn_deform.blockSignals(False)
+
+        for target_cvs in (self.canvas, getattr(self, "canvas2", None)):
+            if target_cvs is not None and hasattr(target_cvs, "set_shell_contour"):
+                target_cvs.set_shell_contour(eff_settings)
+
+        self.draw_both_canvases()
+
+        lbl = shell_component_display_label(settings.get("component", "M11"), settings.get("face", "Top"))
+        _, u_lbl = shell_component_unit_info(settings.get("component", "M11"), unit_registry)
+        avg_txt = "Joint Avg" if settings.get("averaging", True) else "Unaveraged"
+        ref_n = int(settings.get("refinement", 2))
+        self.status.showMessage(
+            f"Shell Contour: {lbl} [{u_lbl}] \u00b7 {load_case} \u00b7 {avg_txt} \u00b7 {ref_n}\u00d7{ref_n}"
+        )
+
     def on_display_joint_reactions(self):
         if self.model and (self.model.results or {}).get("info", {}).get("type") == "Staged Analysis":
             self.on_show_staged_results()
@@ -5811,10 +6769,16 @@ class MainWindow(QMainWindow):
         if not self.model or not self.active_canvas:
             return
 
+        _stop_sh = getattr(self, "_stop_shell_forces_playback", None)
+        if _stop_sh is not None:
+            _stop_sh(close_dialog=False)
+
         load_case = settings['load_case']
         base_path = settings.get('base_path', '')
         display_type = settings.get('display_type', 'arrows')
-        envelope = settings.get('envelope', 'max')                                 
+        envelope = str(settings.get('envelope', 'max')).strip().lower()
+        if 'abs' in envelope:
+            envelope = 'abs'
 
         res_path = f"{base_path}_{load_case}_results.json"
 
@@ -5824,32 +6788,40 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"No results on disk for '{load_case}'. Run that case first.")
             return
 
-        with open(res_path, 'r') as f:
+        with open(res_path, 'r', encoding='utf-8') as f:
             case_data = json.load(f)
 
         if case_data.get("info", {}).get("type") == "Staged Analysis":
             self.on_show_staged_results(case_data)
             return
 
-        if "reactions" not in case_data:
-            target_key = f"reactions_{envelope}"
-            case_data["reactions"] = case_data.get(target_key, {})
+        env_reactions = case_data.get(f"reactions_{envelope}")
+        if env_reactions:
+            case_data["reactions"] = env_reactions
+        elif not case_data.get("reactions"):
+            case_data["reactions"] = (
+                case_data.get("reactions_max")
+                or case_data.get("reactions_abs")
+                or case_data.get("reactions_min")
+                or {}
+            )
 
         self.model.results = case_data
         self.model.has_results = True
 
-        if hasattr(self.model, 'load_combos') and load_case in self.model.load_combos:
+        if (
+            not case_data.get("reactions")
+            and hasattr(self.model, 'load_combos')
+            and load_case in self.model.load_combos
+        ):
             combo_reactions = {}
             for base_case, scale in self.model.load_combos[load_case].cases:
                 bc_path = f"{base_path}_{base_case}_results.json"
                 if os.path.exists(bc_path):
-                    with open(bc_path, 'r') as bcf:
+                    with open(bc_path, 'r', encoding='utf-8') as bcf:
                         bc_data = json.load(bcf)
                         
-                        bc_reactions = bc_data.get("reactions", {})
-                        if not bc_reactions:
-                            target_key = f"reactions_{envelope}"
-                            bc_reactions = bc_data.get(target_key, {})
+                        bc_reactions = bc_data.get(f"reactions_{envelope}") or bc_data.get("reactions", {})
 
                         for nid, dofs in bc_reactions.items():
                             if nid not in combo_reactions:
@@ -5872,20 +6844,33 @@ class MainWindow(QMainWindow):
             dlg.exec()
             return
 
-        restrained = set(case_data.get("restrained_nodes", []))
+        restrained = {str(x) for x in (case_data.get("restrained_nodes") or [])}
         reaction_data = {}
-        for nid, dofs in case_data.get("reactions", {}).items():
-            if restrained and nid not in restrained:
+        for nid, dofs in (case_data.get("reactions") or {}).items():
+            nid_s = str(nid)
+            if restrained and nid_s not in restrained:
                 continue
             if not restrained and max(abs(v) for v in dofs) < 1e-6:
                 continue
-            reaction_data[nid] = dofs
+            reaction_data[nid_s] = dofs
 
         sign_conv = settings.get('sign_convention', 'ground_on_structure')
 
+        if getattr(self.canvas, 'ltha_mode', False):
+            _td = getattr(self, "_teardown_ltha_playback", None)
+            if _td is not None:
+                _td()
+        for target_cvs in (self.canvas, getattr(self, 'canvas2', None)):
+            if target_cvs is not None and getattr(target_cvs, 'shell_contour_active', False):
+                target_cvs.clear_shell_contour()
+        if hasattr(self, 'btn_deform'):
+            self.btn_deform.blockSignals(True)
+            self.btn_deform.setChecked(False)
+            self.btn_deform.blockSignals(False)
+
         success = self.active_canvas.show_reaction_diagram(self.model, reaction_data, sign_convention=sign_conv)
 
-        if success:
+        if success and reaction_data:
             self.statusBar().showMessage(f"[{load_case}]  Joint Reactions ({envelope.upper()})  —  {len(reaction_data)} joint(s)")
         else:
             self.statusBar().showMessage(f"No {envelope} reaction data found for this case.")
@@ -5909,6 +6894,9 @@ class MainWindow(QMainWindow):
         from core.result_file_cache import get_cached_json
         if not self.model or not self.canvas:
             return
+        _stop_sh = getattr(self, "_stop_shell_forces_playback", None)
+        if _stop_sh is not None:
+            _stop_sh(close_dialog=False)
         self._force_result_request_token = getattr(self, '_force_result_request_token', 0) + 1
         self._pending_force_result_load = None
         settings = dict(settings)
@@ -5981,6 +6969,8 @@ class MainWindow(QMainWindow):
         load_case = settings['load_case']
         base_path = settings.get('base_path', '')
         mat_path = f"{base_path}_{load_case}_matrices.json"
+        if hasattr(canvas, 'clear_shell_contour'):
+            canvas.clear_shell_contour()
 
         self._set_force_view_results(case_data)
         self.model.has_results = True
@@ -6065,11 +7055,19 @@ class MainWindow(QMainWindow):
                         manager.invalidate_prerender()
 
     def unlock_model(self):
-                                                       
+        _stop_sh = getattr(self, "_stop_shell_forces_playback", None)
+        if _stop_sh is not None:
+            _stop_sh(close_dialog=True)
+        _td_ltha = getattr(self, "_teardown_ltha_playback", None)
+        if _td_ltha is not None:
+            _td_ltha()
         self._hide_statusbar_results_widgets()
         self.btn_deform.setEnabled(False)
         self.btn_deform.setChecked(False)  
         self.action_display_forces.setEnabled(False)  
+        _act_sh = getattr(self, 'action_display_shell_forces', None)
+        if _act_sh is not None:
+            _act_sh.setEnabled(False)
         self.action_display_reactions.setEnabled(False)                 
         self.action_plot_functions.setEnabled(False)
         self.action_pushover_curve.setEnabled(False)
@@ -6080,6 +7078,10 @@ class MainWindow(QMainWindow):
             self.canvas.clear_force_diagrams()
         if hasattr(self, 'canvas2') and hasattr(self.canvas2, 'clear_force_diagrams'):
             self.canvas2.clear_force_diagrams()
+        if hasattr(self.canvas, 'clear_shell_contour'):
+            self.canvas.clear_shell_contour()
+        if hasattr(self, 'canvas2') and hasattr(self.canvas2, 'clear_shell_contour'):
+            self.canvas2.clear_shell_contour()
             
         if hasattr(self.canvas, 'clear_reaction_diagram'):
             self.canvas.clear_reaction_diagram(self.model)
@@ -6219,14 +7221,22 @@ class MainWindow(QMainWindow):
     def update_window_title(self):
         """Show the model's project name separately from its filename."""
         title = APP_TITLE
+        tab_mgr = getattr(self, '_tab_manager', None)
         if self.model:
             title += f" - {self.model.name}"
             path = getattr(self.model, 'file_path', None)
             if path:
                 title += f" [{os.path.basename(path)}]"
-            if not self.undo_stack.isClean():
+            is_dirty = (
+                tab_mgr.active_doc.is_dirty()
+                if (tab_mgr is not None and tab_mgr.active_doc is not None)
+                else not self.undo_stack.isClean()
+            )
+            if is_dirty:
                 title += " *"
         self.setWindowTitle(title)
+        if tab_mgr is not None:
+            tab_mgr.sync_tab_strip()
 
     def add_command(self, command):
         """
@@ -6239,6 +7249,8 @@ class MainWindow(QMainWindow):
             self.status.showMessage("⚠️ Cannot modify model while locked. Unlock first.")
             return
 
+        if hasattr(self, '_record_previous_selection'):
+            self._record_previous_selection()
         self.undo_stack.push(command)
 
     def _perform_undo(self):
@@ -6600,7 +7612,7 @@ class MainWindow(QMainWindow):
         from post.deformation_scale import (compute_deformation_scale,
                                            LTHA_NORMALIZED_VISUAL_INTENSITY)
         results = getattr(self.model, 'results', None) or {}
-        if (results.get('info') or {}).get('type') == 'Linear Time History Analysis':
+        if (results.get('info') or {}).get('type') in ('Linear Time History Analysis', 'Time History'):
             target_fraction *= LTHA_NORMALIZED_VISUAL_INTENSITY
         return compute_deformation_scale(
             self.model, displacements, target_fraction=target_fraction,
@@ -6643,6 +7655,8 @@ class MainWindow(QMainWindow):
         cvs.shadow_color = shadow_color
 
         cvs.contour_active = contour_enabled and is_visible
+        if cvs.contour_active and hasattr(cvs, 'clear_shell_contour'):
+            cvs.clear_shell_contour()
         cvs.contour_component = contour_component
                                                                        
         cvs.contour_range_auto = contour_range_auto
@@ -6907,7 +7921,9 @@ class MainWindow(QMainWindow):
         is_ltha = getattr(self.active_canvas, 'ltha_mode', False)
 
         if start:
-                                                                           
+            _stop_sh = getattr(self, "_stop_shell_forces_playback", None)
+            if _stop_sh is not None:
+                _stop_sh(close_dialog=False)
             if hasattr(self.active_canvas, 'clear_force_diagrams'):
                 self.active_canvas.clear_force_diagrams()
             if hasattr(self.active_canvas, 'clear_reaction_diagram'):
@@ -7010,6 +8026,13 @@ class MainWindow(QMainWindow):
                     self._deformed_dlg.update_scrubber(t_index)
             except RuntimeError:
                 self._deformed_dlg = None
+
+        if hasattr(self, 'shell_forces_dialog') and self.shell_forces_dialog is not None:
+            try:
+                if self.shell_forces_dialog.isVisible() and hasattr(self.shell_forces_dialog, 'sync_external_step'):
+                    self.shell_forces_dialog.sync_external_step(int(t_index) + 1)
+            except RuntimeError:
+                self.shell_forces_dialog = None
                 
         if getattr(self, '_is_syncing_forces', False):
             return
@@ -7211,8 +8234,8 @@ class MainWindow(QMainWindow):
         """Status-bar text for the loaded result, driven by the result type (not the view path)."""
         case_name = (self.model.results.get("info", {}) or {}).get("case_name", "")
         suffix = f" — {case_name}" if case_name else ""
-        if info_type == "Linear Time History Analysis":
-            return f"Displaying: Linear Time History{suffix} (live playback)"
+        if info_type in ("Linear Time History Analysis", "Time History"):
+            return f"Displaying: Time History{suffix} (live playback)"
         if info_type == "Nonlinear Static":
             return f"Displaying: Nonlinear Static{suffix} (step playback)"
         return f"Displaying: {info_type or 'Results'}{suffix}"
@@ -7222,13 +8245,16 @@ class MainWindow(QMainWindow):
         
         target_data = {}
         info_type = self.model.results.get("info", {}).get("type", "")
-        from core.opensees_port.os_th_results import is_opensees_th
-        os_th = is_opensees_th(self.model.results.get("info"))
+        from core.opensees_port.os_th_results import is_direct_th
+        os_th = is_direct_th(self.model.results.get("info"))
 
         if mode_key == "MAIN_RESULT" and info_type == "Nonlinear Static" and self.model.results.get("saved_states"):
             mode_key = "LTHA_LIVE"
 
         if mode_key != "LTHA_LIVE":
+            _stop_sh = getattr(self, "_stop_shell_forces_playback", None)
+            if _stop_sh is not None:
+                _stop_sh(close_dialog=False)
             self._teardown_ltha_playback()
 
         self._active_mode_key = mode_key if str(mode_key).startswith("Mode") else None
@@ -7352,8 +8378,8 @@ class MainWindow(QMainWindow):
             else:
                 target_data = self.model.results.get("_base_displacements", self.model.results.get("displacements", {}))
             
-            if info_type == "Linear Time History Analysis" and mode_key == "MAIN_RESULT":
-                self.status.showMessage(f"Displaying: Linear Time History — {self.model.results.get('info', {}).get('case_name', '')} (envelope)")
+            if info_type in ("Linear Time History Analysis", "Time History") and mode_key == "MAIN_RESULT":
+                self.status.showMessage(f"Displaying: Time History — {self.model.results.get('info', {}).get('case_name', '')} (envelope)")
             else:
                 self.status.showMessage(self._results_status_text(info_type))
 
@@ -7503,8 +8529,18 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(150, lambda: apply_windows_titlebar_theme(self))
 
     def closeEvent(self, event):
-        """Intercepts the window close request to check for unsaved changes."""
-        
+        """Intercepts the window close request to check for unsaved changes across all tabs."""
+        tab_mgr = getattr(self, '_tab_manager', None)
+        if tab_mgr is not None:
+            if not tab_mgr.prompt_unsaved_for_app_close():
+                event.ignore()
+                return
+            autosave = getattr(self, '_autosave_manager', None)
+            if autosave is not None:
+                autosave.shutdown_clean()
+            event.accept()
+            return
+
         if not self.model:
             event.accept()
             return
@@ -7571,6 +8607,11 @@ class MainWindow(QMainWindow):
 
     def _on_model_changed(self, idx):
         """Called on every undo stack push/undo/redo — syncs loads and canvases."""
+        if getattr(self, '_switching_document', False):
+            return
+        tab_mgr = getattr(self, '_tab_manager', None)
+        if tab_mgr is not None:
+            tab_mgr.on_undo_index_changed(idx)
         if self.model:
             if getattr(self, '_loads_only_refresh', False):
                 self._loads_only_refresh = False
@@ -7697,6 +8738,7 @@ class MainWindow(QMainWindow):
         """Tree -> canvas: user clicked an entity in the Model Browser.
         Replaces the whole selection with just that entity (single-select,
         matching how clicking a tree item behaves)."""
+        self._record_previous_selection()
         self.selected_node_ids = self._filter_pickable('node', sel_dict.get("nodes", []))
         self.selected_ids = self._filter_pickable('frame', sel_dict.get("elements", []))
         self.selected_area_ids = self._filter_pickable('area', sel_dict.get("areas", []))
@@ -7737,6 +8779,12 @@ class MainWindow(QMainWindow):
         if not can_change_project(self):
             self.terminal_panel.set_model(self.model)
             return
+        tab_mgr = getattr(self, '_tab_manager', None)
+        if tab_mgr is not None:
+            tab_mgr.open_loaded_model(new_model, getattr(new_model, 'file_path', None))
+            self.status.showMessage(f"Loaded via terminal: {new_model.file_path}")
+            self._record_recent_project(new_model.file_path, model=new_model)
+            return
         clear_project_session(self)
         self._purge_results_and_visuals()                
         self.model = new_model
@@ -7763,6 +8811,9 @@ class MainWindow(QMainWindow):
     def _on_cli_model_saved(self, model):
         """Called by TerminalPanel when the CLI 'save' command succeeds."""
         self.undo_stack.setClean()
+        tab_mgr = getattr(self, '_tab_manager', None)
+        if tab_mgr is not None:
+            tab_mgr.on_active_saved(getattr(model, 'file_path', None))
         self.update_window_title()
         self.status.showMessage(f"Saved via terminal: {model.file_path}")
         self._record_recent_project(model.file_path, model=model, saved=True)
@@ -7778,6 +8829,9 @@ class MainWindow(QMainWindow):
         if cache is not None:
             cache.clear()
         self._analysis_result_metadata_model = None
+        _stop_sh = getattr(self, "_stop_shell_forces_playback", None)
+        if _stop_sh is not None:
+            _stop_sh(close_dialog=True)
         self._view_overrides = {}
         self._hide_statusbar_results_widgets()
         self.btn_deform.setEnabled(False)
@@ -7787,9 +8841,14 @@ class MainWindow(QMainWindow):
                        self.action_plot_functions, self.action_pushover_curve,
                        self.action_hinge_results, self.action_os_diag):
             action.setEnabled(False)
+        _act_sh = getattr(self, 'action_display_shell_forces', None)
+        if _act_sh is not None:
+            _act_sh.setEnabled(False)
         for canvas in project_canvases(self):
             if hasattr(canvas, 'clear_force_diagrams'):
                 canvas.clear_force_diagrams()
+            if hasattr(canvas, 'clear_shell_contour'):
+                canvas.clear_shell_contour()
             if hasattr(canvas, 'clear_reaction_diagram'):
                 canvas.clear_reaction_diagram(self.model)
             canvas.view_deflected = False
@@ -7889,6 +8948,20 @@ class MainWindow(QMainWindow):
             self.area_insertion_dlg.show()
         else:
             self.area_insertion_dlg.raise_()
+
+    def on_assign_area_local_axes(self):
+        """Assign > Area > Local Axes..."""
+        if not self.model:
+            return
+        dlg = getattr(self, '_area_local_axes_dlg', None)
+        if dlg is None or not dlg.isVisible():
+            from app.dialogs.assign_area_local_axis_dialog import AssignAreaLocalAxisDialog
+            self._area_local_axes_dlg = AssignAreaLocalAxisDialog(self)
+            self._area_local_axes_dlg.show()
+        else:
+            dlg.get_from_selected()
+            dlg.raise_()
+            dlg.activateWindow()
 
     def on_assign_area_mesh(self):
         """Triggered from Assign > Area > Automatic Area Mesh"""
@@ -8011,6 +9084,8 @@ class MainWindow(QMainWindow):
             canvas.show_supports = gs.get('show_supports', True)
             canvas.show_loads = gs.get('show_loads', True)
             canvas.show_local_axes = gs.get('show_local_axes', False)
+            canvas.show_joint_local_axes = gs.get('show_joint_local_axes', False)
+            canvas.show_area_local_axes = gs.get('show_area_local_axes', False)
             canvas.show_constraints = gs.get('show_constraints', True)
             canvas.show_releases = gs.get('show_releases', True)
             canvas.show_grid = gs.get('show_grid', True)
@@ -8025,15 +9100,13 @@ class MainWindow(QMainWindow):
             canvas.show_tributary_mesh = gs.get('tributary_mesh', False)
         
     def _update_active_border(self):
-                                               
         if self.canvas2_visible:
-                                                         
-            active_style   = "QFrame { border: 1px solid #0078d7; }"
-            inactive_style = "QFrame { border: 1px solid #cccccc; }"
+            from app.ui.theme import COLORS
+            active_style   = f"QFrame {{ border: 1px solid {COLORS['accent_border']}; }}"
+            inactive_style = f"QFrame {{ border: 1px solid {COLORS['border']}; }}"
             self.canvas_frame1.setStyleSheet(active_style if self.active_canvas == self.canvas else inactive_style)
             self.canvas_frame2.setStyleSheet(active_style if self.active_canvas == self.canvas2 else inactive_style)
         else:
-                                                                
             no_border_style = "QFrame { border: none; }"
             self.canvas_frame1.setStyleSheet(no_border_style)
             self.canvas_frame2.setStyleSheet(no_border_style)
@@ -8092,6 +9165,8 @@ class MainWindow(QMainWindow):
                 self.canvas2.show_supports = self.canvas.show_supports
                 self.canvas2.show_loads = self.canvas.show_loads
                 self.canvas2.show_local_axes = self.canvas.show_local_axes
+                self.canvas2.show_joint_local_axes = getattr(self.canvas, 'show_joint_local_axes', False)
+                self.canvas2.show_area_local_axes = getattr(self.canvas, 'show_area_local_axes', False)
                 self.canvas2.show_opensees_sections = getattr(self.canvas, 'show_opensees_sections', False)
                 self.canvas2.opensees_section_case = getattr(self.canvas, 'opensees_section_case', None)
                 self.canvas2.show_constraints = self.canvas.show_constraints
@@ -8245,7 +9320,66 @@ class MainWindow(QMainWindow):
         self._cable_load_dlg.raise_()
         self._cable_load_dlg.activateWindow()
 
-    def _record_recent_project(self, filepath=None, model=None, saved=False):
+    @staticmethod
+    def _is_blank_framebuffer(image) -> bool:
+        if image is None or image.isNull():
+            return True
+        w, h = image.width(), image.height()
+        if w < 16 or h < 16:
+            return True
+        first = None
+        for gy in range(1, 9):
+            py = int(h * gy / 9)
+            for gx in range(1, 9):
+                px = int(w * gx / 9)
+                rgb = image.pixel(px, py) & 0x00FFFFFF
+                if first is None:
+                    first = rgb
+                elif rgb != first:
+                    return False
+        return True
+
+    def _grab_canvas_thumbnail(self, model=None):
+        model = model if model is not None else self.model
+        if model is None or model is not self.model:
+            return None
+        try:
+            canvas = getattr(self, 'active_canvas', None)
+            if canvas is None or not canvas.isVisible() or canvas.width() < 32 or canvas.height() < 32:
+                canvas = getattr(self, 'canvas', None)
+            if (canvas is None or not canvas.isVisible() or not canvas.updatesEnabled()
+                    or canvas.width() < 32 or canvas.height() < 32):
+                return None
+            if getattr(canvas, 'current_model', None) is not model:
+                return None
+            canvas.repaint()
+            image = canvas.grabFramebuffer()
+            if image is None or image.isNull() or image.width() < 32 or image.height() < 32:
+                return None
+            has_geom = bool(
+                getattr(model, 'nodes', None)
+                or getattr(model, 'elements', None)
+                or getattr(model, 'area_elements', None)
+                or getattr(model, 'links', None)
+            )
+            if has_geom and self._is_blank_framebuffer(image):
+                return None
+            return image
+        except Exception as error:
+            print(f"Project preview unavailable: {error}")
+            return None
+
+    def _deferred_refresh_thumbnail(self, filepath, model):
+        if not filepath or model is None or self.model is not model:
+            return
+        try:
+            live_img = self._grab_canvas_thumbnail(model)
+            if live_img is not None:
+                self.recent_projects_manager.update_thumbnail(filepath, live_img)
+        except Exception as error:
+            print(f"Deferred preview refresh unavailable: {error}")
+
+    def _record_recent_project(self, filepath=None, model=None, saved=False, image=None):
         """History and preview failures must never turn a model save into a failure."""
         model = model if model is not None else self.model
         filepath = filepath or getattr(model, 'file_path', None)
@@ -8253,23 +9387,20 @@ class MainWindow(QMainWindow):
             return
         if not saved and model is self.model:
             self._history_controller.note_opened(filepath)
-        image = None
-        if saved and model is self.model:
-            try:
-                canvas = getattr(self, 'active_canvas', None)
-                if canvas is None or not canvas.isVisible():
-                    canvas = self.canvas
-                canvas.repaint()
-                image = canvas.grabFramebuffer()
-            except Exception as error:
-                print(f"Project preview unavailable: {error}")
+        if image is None and model is self.model:
+            image = self._grab_canvas_thumbnail(model)
         try:
             self.recent_projects_manager.record_project(
-                filepath, project_name=model.name, image=image, saved=saved
+                filepath, project_name=model.name, image=image, saved=saved, model=model
             )
             self._build_recent_projects_menu()
         except Exception as error:
             print(f"Recent projects unavailable: {error}")
+        if model is self.model and (image is None or not saved):
+            QTimer.singleShot(
+                180,
+                lambda fp=filepath, m=model: self._deferred_refresh_thumbnail(fp, m),
+            )
 
     def _build_recent_projects_menu(self):
         """Build a bounded, scrollable panel in the existing File submenu."""
@@ -8366,6 +9497,18 @@ class MainWindow(QMainWindow):
             
         if not filename.endswith(".mf"):
             filename += ".mf"
+
+        tab_mgr = getattr(self, '_tab_manager', None)
+        if tab_mgr is not None:
+            conflict_idx = tab_mgr.find_by_path(filename)
+            if conflict_idx >= 0 and tab_mgr.documents[conflict_idx] is not tab_mgr.active_doc:
+                QMessageBox.warning(
+                    self,
+                    "File Already Open",
+                    f"'{os.path.basename(filename)}' is currently open in another tab.\n"
+                    "Close that tab first or choose a different file name.",
+                )
+                return False
             
         previous_path = getattr(self.model, 'file_path', None)
         previous_active_path = getattr(self.model, 'active_model_path', None)
@@ -8378,7 +9521,11 @@ class MainWindow(QMainWindow):
         return False
 
     def on_close_project(self):
-        """Closes the current project safely and returns to the welcome screen."""
+        """Closes the active project tab safely (returning to Start when none remain)."""
+        tab_mgr = getattr(self, '_tab_manager', None)
+        if tab_mgr is not None:
+            tab_mgr.close_tab()
+            return
         if not self.model:
             return
         if not can_change_project(self):
@@ -8431,7 +9578,15 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self._show_welcome_overlay_animated)
 
         self.setWindowTitle(APP_TITLE)
-        self.status.showMessage("Project closed. Ready.")     
+        self.status.showMessage("Project closed. Ready.")
+
+    def on_close_all_projects(self):
+        """Closes all open project tabs and returns to the Start view."""
+        tab_mgr = getattr(self, '_tab_manager', None)
+        if tab_mgr is not None:
+            tab_mgr.close_all_tabs()
+        else:
+            self.on_close_project()
 
 def main(startup=None, run_event_loop=True):
     startup = startup or _startup_context or create_startup_context(
@@ -8446,6 +9601,8 @@ def main(startup=None, run_event_loop=True):
     for step in ("libraries", "model", "graphics", "desktop"):
         startup.finish_step(step)
     startup.begin_step("theme", "Applying workspace appearance...")
+    from PyQt6.QtCore import QLocale
+    QLocale.setDefault(QLocale.c())
     from app.ui.theme import set_global_theme
     set_global_theme(app)
 
@@ -8538,42 +9695,10 @@ def main(startup=None, run_event_loop=True):
             if len(sys.argv) > 1:
                 file_path = sys.argv[1]
                 if os.path.exists(file_path) and file_path.endswith('.mf'):
-                    try:
-                        window.model = StructuralModel("Loaded Project")
-                        window.model.load_from_file(file_path)
-                        window.undo_stack.clear()
-                        window.model.file_path = file_path
-                        window.terminal_panel.set_model(window.model)
-                        if window.model.graphics_settings:
-                            app_msaa = window.graphics_settings.get("msaa_level", 1)
-                            app_bg = window.graphics_settings.get("background_color")
-                            app_edge = window.graphics_settings.get("edge_color")
-                            app_theme = window.graphics_settings.get("ui_theme")
-                            
-                            window.graphics_settings.update(window.model.graphics_settings)
-                            
-                            window.graphics_settings["msaa_level"] = app_msaa
-                            if app_bg: window.graphics_settings["background_color"] = app_bg
-                            if app_edge: window.graphics_settings["edge_color"] = app_edge
-                            if app_theme: window.graphics_settings["ui_theme"] = app_theme
-                            
-                            window._apply_canvas_view_settings(window.graphics_settings)
-                            window.update_graphics_settings(window.graphics_settings)
-                        if hasattr(window.model, 'saved_unit_system'):
-                            window.combo_units.blockSignals(True)
-                            window.combo_units.setCurrentText(window.model.saved_unit_system)
-                            window.combo_units.blockSignals(False)
-                            window.on_units_changed(0)
-                        window.canvas.draw_model(window.model)
-                        window.status.showMessage(f"Loaded: {file_path}")
-                        window.canvas.set_standard_view("3D")
-                        window.set_interface_state(True)
-                        window.update_window_title()
-                        window._record_recent_project(file_path)
-                        QTimer.singleShot(100, window.model_tree.refresh)                                               
-                    except Exception as e:
-
-                        QMessageBox.critical(window, "Load Error", f"Failed to open file.\n{e}")
+                    window.on_open_model(filepath=file_path)
+            autosave_mgr = getattr(window, '_autosave_manager', None)
+            if autosave_mgr is not None:
+                QTimer.singleShot(200, autosave_mgr.prompt_and_recover)
 
         QTimer.singleShot(300, _load_secondary_file)
         return app.exec() if run_event_loop else None
@@ -8625,7 +9750,10 @@ def main(startup=None, run_event_loop=True):
             def on_logout():
                 nonlocal window                                                                                   
 
-                if window.model and not window.undo_stack.isClean():
+                if hasattr(window, '_tab_manager'):
+                    if not window._tab_manager.prompt_unsaved_for_app_close():
+                        return
+                elif window.model and not window.undo_stack.isClean():
                     reply = QMessageBox.question(
                         window,
                         "Unsaved Changes",
@@ -8639,6 +9767,8 @@ def main(startup=None, run_event_loop=True):
                     elif reply == QMessageBox.StandardButton.Cancel:
                         return  
 
+                if hasattr(window, '_autosave_manager'):
+                    window._autosave_manager.shutdown_clean()
                 ipc.broadcast_logout()                                 
                 
                 window.hide()
@@ -8671,44 +9801,45 @@ def main(startup=None, run_event_loop=True):
             if os.path.exists(file_path) and file_path.endswith('.mf'):
                 startup.set_status(f"Opening {os.path.basename(file_path)}...")
                 try:
-                    if window.model is None:
-                        window.model = StructuralModel("Loaded Project")
-                    
-                    window.model.load_from_file(file_path)
-                    window.undo_stack.clear()
-                    window.model.file_path = file_path
-                    window.terminal_panel.set_model(window.model)
-                    
-                    if window.model.graphics_settings:
-                        app_msaa = window.graphics_settings.get("msaa_level", 1)
-                        app_bg = window.graphics_settings.get("background_color")
-                        app_edge = window.graphics_settings.get("edge_color")
-                        app_theme = window.graphics_settings.get("ui_theme")
-                        
-                        window.graphics_settings.update(window.model.graphics_settings)
-                        
-                        window.graphics_settings["msaa_level"] = app_msaa
-                        if app_bg: window.graphics_settings["background_color"] = app_bg
-                        if app_edge: window.graphics_settings["edge_color"] = app_edge
-                        if app_theme: window.graphics_settings["ui_theme"] = app_theme
-                        
-                        window._apply_canvas_view_settings(window.graphics_settings)
-                        window.update_graphics_settings(window.graphics_settings)
-                    
-                    if hasattr(window.model, 'saved_unit_system'):
-                        window.combo_units.blockSignals(True)
-                        window.combo_units.setCurrentText(window.model.saved_unit_system)
-                        window.combo_units.blockSignals(False)
-                        window.on_units_changed(0)
-                    
-                    window.draw_both_canvases()
-                    window.update_yield_lines()                                                        
-                    window.status.showMessage(f"Loaded: {file_path}")
-                    window.canvas.set_standard_view("3D")
-                    window.set_interface_state(True)
-                    window.update_window_title()
-                    window._record_recent_project(file_path)
-                    window.model_tree.refresh()
+                    tab_mgr = getattr(window, '_tab_manager', None)
+                    if tab_mgr is not None:
+                        candidate = StructuralModel("Loaded Project")
+                        candidate.load_from_file(file_path)
+                        tab_mgr.open_loaded_model(candidate, file_path)
+                        window.status.showMessage(f"Loaded: {file_path}")
+                        window._record_recent_project(file_path)
+                    else:
+                        if window.model is None:
+                            window.model = StructuralModel("Loaded Project")
+                        window.model.load_from_file(file_path)
+                        window.undo_stack.clear()
+                        window.model.file_path = file_path
+                        window.terminal_panel.set_model(window.model)
+                        if window.model.graphics_settings:
+                            app_msaa = window.graphics_settings.get("msaa_level", 1)
+                            app_bg = window.graphics_settings.get("background_color")
+                            app_edge = window.graphics_settings.get("edge_color")
+                            app_theme = window.graphics_settings.get("ui_theme")
+                            window.graphics_settings.update(window.model.graphics_settings)
+                            window.graphics_settings["msaa_level"] = app_msaa
+                            if app_bg: window.graphics_settings["background_color"] = app_bg
+                            if app_edge: window.graphics_settings["edge_color"] = app_edge
+                            if app_theme: window.graphics_settings["ui_theme"] = app_theme
+                            window._apply_canvas_view_settings(window.graphics_settings)
+                            window.update_graphics_settings(window.graphics_settings)
+                        if hasattr(window.model, 'saved_unit_system'):
+                            window.combo_units.blockSignals(True)
+                            window.combo_units.setCurrentText(window.model.saved_unit_system)
+                            window.combo_units.blockSignals(False)
+                            window.on_units_changed(0)
+                        window.draw_both_canvases()
+                        window.update_yield_lines()
+                        window.status.showMessage(f"Loaded: {file_path}")
+                        window.canvas.set_standard_view("3D")
+                        window.set_interface_state(True)
+                        window.update_window_title()
+                        window._record_recent_project(file_path)
+                        window.model_tree.refresh()
                 except Exception as e:
                     startup.hide_splash()
                     QMessageBox.critical(window, "Load Error", f"Failed to open file.\n{e}")
@@ -8717,6 +9848,9 @@ def main(startup=None, run_event_loop=True):
         startup.finish_step("project")
         startup.finish(window)
         window.activateWindow()
+        autosave_mgr = getattr(window, '_autosave_manager', None)
+        if autosave_mgr is not None:
+            QTimer.singleShot(200, autosave_mgr.prompt_and_recover)
 
     # Let Qt handle pending events before the final GUI-only startup work.
     QTimer.singleShot(0, startup.guard(finish_startup))

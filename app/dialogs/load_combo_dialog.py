@@ -96,7 +96,7 @@ class LoadComboDetailDialog(QDialog):
         
         if self.model.load_cases:
             for name, lc in self.model.load_cases.items():
-                if lc.case_type not in ["Modal", "Buckling", "LTHA", "Staged Analysis"]:
+                if lc.case_type not in ["Modal", "Buckling", "LTHA", "Time History", "Staged Analysis"]:
                     valid_items.append(name)
                     
         if hasattr(self.model, 'load_combos') and self.model.load_combos:

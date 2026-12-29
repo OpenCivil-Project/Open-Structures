@@ -7,7 +7,7 @@ M3=-My (and the corresponding curvatures use the same signs).
 
 Fiber map convention (one place: _to_display): a recorded fiber (y, z) is shown at
 x = z (the width direction, OpenCivil local 3, positive to the left) and y = -y (the depth
-direction, OpenCivil local 2, up) -- the same view SAP2000 and the section property preview
+direction, OpenCivil local 2, up) -- the same view the section property preview
 use. The fibers stack across the depth (t3) and run along the width (t2). The map also draws the analysis-time
 section outline and reinforcement (or current-model geometry for older results).
 _build_geometry checks the recorded fibers against that reference layout.
@@ -505,7 +505,7 @@ def draw_fiber_map(figure, ax, geo, fibers, scale=1.0, show_ties=True):
     parts.append(f"{len(fibers)} fiber(s)")
     ax.text(0.02, 0.02, "  --  ".join(p for p in parts if p), transform=ax.transAxes,
             fontsize=7, color=pal["text"], ha="left", va="bottom")
-    # Axes triad as SAP2000 draws it: local 2 up, local 3 to the left. Arm lengths are in
+    # Axes triad in standard view: local 2 up, local 3 to the left. Arm lengths are in
     # points, so both arrows are the same size whatever the plot's aspect ratio.
     ox, oy, arm = 0.92, 0.05, 22
     arrow = dict(arrowstyle="<-", color=pal["text"], lw=1.4, shrinkA=0, shrinkB=0)

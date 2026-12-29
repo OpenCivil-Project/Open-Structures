@@ -145,7 +145,7 @@ def build_hinge_elements(dm, area_lookup=None):
             print(f"      [!] Warning: element {eid_str} has more than "
                   f"one hinge assignment -- only the first "
                   f"('{hinge_elements[eid_str]['_hinge_name']}') is used. "
-                  f"Multiple hinges per element (SAP-style 'Add' mode) "
+                  f"Multiple hinges per element ('Add' mode) "
                   f"is not yet supported by the solver -- flag if needed.")
             continue
 

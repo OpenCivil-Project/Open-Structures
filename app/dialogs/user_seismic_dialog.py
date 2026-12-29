@@ -4,6 +4,7 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
                              QGroupBox, QComboBox)
 from PyQt6.QtCore import Qt
 from core.units import unit_registry 
+from app.ui.theme import apply_dialog_style, COLORS
                                                              
 FORCE_SCALES = {
     "N":    1.0,
@@ -24,6 +25,7 @@ LENGTH_SCALES = {
 class UserSeismicDialog(QDialog):
     def __init__(self, load_pattern, model, parent=None):
         super().__init__(parent)
+        apply_dialog_style(self)
         self.load_pattern = load_pattern
         self.model = model
         self.setWindowTitle(f"User Seismic Load Pattern - {load_pattern.name}")
@@ -63,7 +65,7 @@ class UserSeismicDialog(QDialog):
         layout.addWidget(unit_group)
 
         table_label = QLabel("User Seismic Loads on Diaphragms")
-        table_label.setStyleSheet("font-weight: bold; color: #0055A4;")
+        table_label.setStyleSheet(f"font-weight: bold; color: {COLORS['accent']};")
         layout.addWidget(table_label)
 
         self.table = QTableWidget()

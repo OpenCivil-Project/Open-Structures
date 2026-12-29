@@ -6,8 +6,9 @@ from app.commands import CmdAssignReleases
 
 class FrameReleaseDialog(QDialog):
     def __init__(self, main_window):
-                                                               
         super().__init__(main_window)
+        from app.ui.theme import apply_dialog_style
+        apply_dialog_style(self)
         self.main_window = main_window
         self.model = main_window.model
         

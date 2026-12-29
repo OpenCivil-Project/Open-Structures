@@ -241,13 +241,16 @@ def run_buckling_analysis(input_json_path, output_json_path, results_path, matri
     print("[4/6] Applying Boundary Conditions & Diaphragm Constraints...")
     progress_callback("Applying boundary conditions & diaphragms...", 48)
 
-    is_free_full = np.ones(dm.total_dofs, dtype=bool)
-    for node in dm.nodes:
-        start_idx = node['idx'] * 6
-        restraints = node['restraints']                           
-        for i in range(6):
-            if restraints[i]:           
-                is_free_full[start_idx + i] = False
+    if getattr(dm, 'has_rotated_nodes', False):
+        is_free_full = dm.node_free_mask_joint()
+    else:
+        is_free_full = np.ones(dm.total_dofs, dtype=bool)
+        for node in dm.nodes:
+            start_idx = node['idx'] * 6
+            restraints = node['restraints']
+            for i in range(6):
+                if restraints[i]:
+                    is_free_full[start_idx + i] = False
 
     has_T = hasattr(assembler, 'T') and assembler.T is not None
     if has_T:

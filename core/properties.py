@@ -671,7 +671,7 @@ class ISection(Section):
             self.y_bar = (A_bot*y_bot_c + A_web*y_web_c + A_top*y_top_c) / total_area
 
     def _set_exact_properties(self, p):
-        """Uses exact values from AISC/SAP table."""
+        """Uses exact values from AISC section table."""
         self.A = float(p.get('A', 0.0))
         self.J = float(p.get('J', 0.0))
         self.I22 = float(p.get('I22', 0.0)) 
@@ -1285,7 +1285,7 @@ class ArbitrarySection(GeneralSection):
 
 @dataclass
 class NonprismaticSegment:
-    """One ETABS-style segment of a NonprismaticSection."""
+    """One segment of a NonprismaticSection."""
     start_section: str
     end_section: str
     length: float = 1.0
@@ -1320,7 +1320,7 @@ class NonprismaticSegment:
 
 
 class NonprismaticSection(Section):
-    """ETABS-style multi-segment tapered/stepped frame section."""
+    """Multi-segment tapered/stepped frame section."""
     is_nonprismatic = True
 
     def __init__(self, name, material, segments=None, color=None, notes="", sections_map=None):
@@ -1402,7 +1402,7 @@ class AreaSection:
 class ShellSection(AreaSection):
     """
     Shell / Plate / Membrane area section.
-    Covers all six SAP2000 shell types, plus TS 500 Code-Based "Ghost" slabs.
+    Covers all six shell types, plus TS 500 Code-Based "Ghost" slabs.
     """
     TYPES = [
         "Shell - Thin",
@@ -1418,13 +1418,18 @@ class ShellSection(AreaSection):
                  membrane_thickness=0.1,
                  bending_thickness=0.1,
                  material_angle=0.0,
-                 display_color="#FF00FF"):
+                 display_color="#FF00FF",
+                 load_distribution="Two-Way"):
         super().__init__(name, material, material_angle, display_color)
         self.shell_type         = shell_type
         self.membrane_thickness = float(membrane_thickness)
         self.bending_thickness  = float(bending_thickness)
         
         self.modeling_type      = "True FEM (Shell)"
+        self.load_distribution  = (
+            "One-Way" if str(load_distribution or "Two-Way").strip().lower().startswith("one")
+            else "Two-Way"
+        )
         
 class PlaneSection(AreaSection):
     """
@@ -1445,7 +1450,7 @@ class PlaneSection(AreaSection):
 class AsolidSection(AreaSection):
     """
     Axisymmetric Solid (Asolid) section.
-    arc_degrees=0 means 1 radian — SAP2000 convention.
+    arc_degrees=0 means 1 radian by convention.
     No stiffness computation yet — placeholder.
     """
     def __init__(self, name, material,
@@ -1499,3 +1504,43 @@ class CableSection:
 
     def __repr__(self):
         return f"CableSection({self.name})"
+
+
+DEFAULT_LINK_COLOR = (0.0, 0.0, 0.0, 1.0)
+
+
+def normalize_link_color(color=None):
+    """Normalize a link color (RGBA/RGB floats, 0-255 ints, or #RRGGBB hex) to [r, g, b, 1.0]."""
+    if color is None:
+        return list(DEFAULT_LINK_COLOR)
+    if isinstance(color, str):
+        s = color.strip().lstrip("#")
+        if len(s) in (6, 8):
+            try:
+                r = int(s[0:2], 16) / 255.0
+                g = int(s[2:4], 16) / 255.0
+                b = int(s[4:6], 16) / 255.0
+                return [r, g, b, 1.0]
+            except ValueError:
+                return list(DEFAULT_LINK_COLOR)
+        return list(DEFAULT_LINK_COLOR)
+    try:
+        vals = [float(v) for v in color]
+    except (TypeError, ValueError):
+        return list(DEFAULT_LINK_COLOR)
+    if len(vals) < 3:
+        return list(DEFAULT_LINK_COLOR)
+    rgb = vals[:3]
+    if any(v > 1.0 for v in rgb):
+        rgb = [v / 255.0 for v in rgb]
+    rgb = [max(0.0, min(1.0, v)) for v in rgb]
+    return [rgb[0], rgb[1], rgb[2], 1.0]
+
+
+def resolve_link_color(link=None, prop=None):
+    """Resolve display RGBA [r, g, b, 1.0] for a link: per-link override -> property color -> black."""
+    if isinstance(link, dict) and link.get("color") is not None:
+        return normalize_link_color(link.get("color"))
+    if isinstance(prop, dict) and prop.get("color") is not None:
+        return normalize_link_color(prop.get("color"))
+    return list(DEFAULT_LINK_COLOR)

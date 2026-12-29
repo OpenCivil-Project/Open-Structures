@@ -8,7 +8,7 @@ from functools import wraps
 from importlib import import_module
 
 from PyQt6.QtCore import (
-    Qt, QElapsedTimer, QLineF, QPointF, QRectF, QThread, QTimer,
+    Qt, QElapsedTimer, QLineF, QLocale, QPointF, QRectF, QThread, QTimer,
     pyqtSignal, pyqtSlot, QObject,
 )
 from PyQt6.QtGui import (
@@ -397,6 +397,7 @@ def create_startup_context(argv=None, show_splash=True, check_ipc=False, app_ver
     except (OSError, ValueError, TypeError, AttributeError, OverflowError):
         pass
 
+    QLocale.setDefault(QLocale.c())
     app = QApplication.instance()
     if app is None:
         if sys.platform == "win32":

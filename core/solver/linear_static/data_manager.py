@@ -3,6 +3,12 @@ import numpy as np
 from error_definitions import SolverException
 import math
 from element_library import get_rotation_matrix
+from core.joint_axes import (
+    is_joint_rotated,
+    joint_rotation_matrix,
+    joint_transform_6x6,
+    normalize_joint_angles,
+)
 from core.nonprismatic import (
     compute_nonprismatic_self_weight_profile,
     get_cardinal_offset_from_bbox,
@@ -222,6 +228,22 @@ class DataManager:
             self.node_id_to_idx[u_id] = idx
             
         for n_data in ordered_nodes:
+            angles = normalize_joint_angles(n_data.get('local_axes_angles'))
+            rot = is_joint_rotated(angles)
+            R_j = joint_rotation_matrix(angles) if rot else None
+            T_j = joint_transform_6x6(angles) if rot else None
+            spring_coord = str(n_data.get('spring_coord_system', 'LOCAL') or 'LOCAL').strip().upper()
+            k_sp = np.array(n_data['spring_matrix'], dtype=float) if n_data.get('spring_matrix') is not None else None
+            c_sp = (
+                np.array(n_data['spring_damping_matrix'], dtype=float)
+                if n_data.get('spring_damping_matrix') is not None
+                else None
+            )
+            if rot and spring_coord == 'LOCAL':
+                if k_sp is not None:
+                    k_sp = T_j.T @ k_sp @ T_j
+                if c_sp is not None:
+                    c_sp = T_j.T @ c_sp @ T_j
             self.nodes.append({
                 'id': n_data['id'],
                 'idx': self.node_id_to_idx[n_data['id']],
@@ -229,11 +251,23 @@ class DataManager:
                 'restraints': n_data['restraints'],
                 'diaphragm': n_data.get('diaphragm', None),
                 'mass': np.array(n_data['mass'], dtype=float) if n_data.get('mass') else None,
-                                                                   
-                'spring_matrix': np.array(n_data['spring_matrix']) if n_data.get('spring_matrix') else None
+                'spring_matrix': k_sp,
+                'spring_damping_matrix': c_sp,
+                'local_axes_angles': angles,
+                'is_rotated': rot,
+                'R_joint': R_j,
+                'T_joint': T_j,
+                'spring_coord_system': spring_coord,
             })
             
         self.total_dofs = len(user_ids) * 6
+        self.has_rotated_nodes = any(n['is_rotated'] for n in self.nodes)
+        if self.has_rotated_nodes:
+            from scipy.sparse import block_diag
+            blocks = [n['T_joint'].T if n['is_rotated'] else np.eye(6) for n in self.nodes]
+            self.Q_joint = block_diag(blocks, format='csr')
+        else:
+            self.Q_joint = None
 
         self.diaphragm_groups = {}
         self.diaphragm_axis = {}
@@ -450,6 +484,24 @@ class DataManager:
             'patterns': case_data.get('loads', []),
         }
         
+    def node_free_mask_joint(self):
+        """Return bool mask of free DOFs in Joint coordinates (Global for unrotated nodes)."""
+        is_free = np.ones(self.total_dofs, dtype=bool)
+        for node in self.nodes:
+            s = node['idx'] * 6
+            restraints = node['restraints']
+            T_j = node.get('T_joint')
+            if T_j is None:
+                for i in range(6):
+                    if restraints[i] or not self.active_dofs[i]:
+                        is_free[s + i] = False
+            else:
+                for i in range(6):
+                    active_loc = any(abs(T_j[i, g]) > 1e-9 and self.active_dofs[g] for g in range(6))
+                    if restraints[i] or not active_loc:
+                        is_free[s + i] = False
+        return is_free
+
     def build_load_vector(self, assembled_mass=None):
         """Constructs the global P vector for the selected Load Case."""
         P = np.zeros(self.total_dofs)
@@ -463,7 +515,11 @@ class DataManager:
             if load['type'] == 'nodal':
                 node_idx = self.node_id_to_idx[load['node_id']]
                 start_row = node_idx * 6
-                forces = np.array([load['fx'], load['fy'], load['fz'], load['mx'], load['my'], load['mz']])
+                forces = np.array([load['fx'], load['fy'], load['fz'], load['mx'], load['my'], load['mz']], dtype=float)
+                coord = str(load.get('coord', load.get('coord_system', 'GLOBAL')) or 'GLOBAL').strip().upper()
+                T_j = self.nodes[node_idx].get('T_joint')
+                if coord == 'LOCAL' and T_j is not None:
+                    forces = T_j.T @ forces
                 P[start_row : start_row + 6] += forces * scale
 
         node_by_id = {}
@@ -562,7 +618,8 @@ class DataManager:
                     'coords': np.copy(parent_node['coords']),
                     'restraints': [True, True, True, True, True, True],                  
                     'diaphragm': None,
-                    'spring_matrix': None
+                    'spring_matrix': None,
+                    'spring_damping_matrix': None,
                 })
                 
                 self.total_dofs += 6 
@@ -596,7 +653,7 @@ class DataManager:
     def _generate_tendon_loads(self):
         """
         Calculates equivalent loads for tendons modeled as 'Loads'.
-        UPDATED: Discretizes the tendon into straight segments to match SAP2000's
+        UPDATED: Discretizes the tendon into straight segments to match benchmark
         exact approximations, applying concentrated deviation forces at the kinks
         instead of analytical continuous distributed loads.
         """

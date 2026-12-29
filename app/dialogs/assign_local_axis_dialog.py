@@ -6,8 +6,9 @@ from app.commands import CmdAssignLocalAxes
 
 class AssignFrameAxisDialog(QDialog):
     def __init__(self, main_window):
-                                                               
         super().__init__(main_window)
+        from app.ui.theme import apply_dialog_style
+        apply_dialog_style(self)
         self.main_window = main_window
         self.model = main_window.model
         
@@ -43,7 +44,7 @@ class AssignFrameAxisDialog(QDialog):
         vbox.addLayout(btn_help_layout)
         
         help_lbl = QLabel("Note: Angle is measured counter-clockwise\nfrom the default Local 2-3 orientation.")
-        help_lbl.setStyleSheet("color: gray; font-size: 10px;")
+        help_lbl.setObjectName("hint")
         vbox.addWidget(help_lbl)
         
         grp.setLayout(vbox)

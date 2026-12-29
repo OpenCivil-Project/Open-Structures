@@ -1211,12 +1211,26 @@ class LoadCaseDetailDialog(QDialog):
                 dir_map   = {"X": "U1", "Y": "U2", "Z": "U3"}
                 u_dir     = dir_map.get(direction, "U1")
                 real_case.rsa_loads = [(u_dir, func, 9.81)]
-            elif c_type == "Time History":
-                from core.model import TH_CASE_DEFAULTS, normalize_th_loads
+            elif c_type in ("Time History", "LTHA"):
+                from core.model import (
+                    TH_CASE_DEFAULTS, normalize_th_initial_conditions,
+                    normalize_th_loads, normalize_th_pattern_loads,
+                )
+                real_case.case_type = "Time History"
                 for key in (*TH_CASE_DEFAULTS, "mass_source", "geom_nonlin", "num_modes", "opensees"):
                     if key in case:
                         setattr(real_case, key, copy.deepcopy(case[key]))
-                real_case.th_loads = normalize_th_loads(case.get("th_loads", []))
+                if c_type == "LTHA":
+                    real_case.th_subtype = "Linear"
+                    real_case.th_damping_mode = case.get("th_damping_mode", "Modal")
+                    real_case.th_zeta = float(case.get("th_zeta", case.get("ltha_damping", 0.05)))
+                    real_case.th_loads = normalize_th_loads(case.get("th_loads") or case.get("ltha_loads", []))
+                else:
+                    real_case.th_loads = normalize_th_loads(case.get("th_loads", []))
+                real_case.th_pattern_loads = normalize_th_pattern_loads(case.get("th_pattern_loads", []))
+                real_case.th_initial_conditions = normalize_th_initial_conditions(
+                    case.get("th_initial_conditions", [])
+                )
                 for key in ("continue_from_case", "disp_control_node_id", "disp_control_dof",
                             "results_saved", "max_saved_states"):
                     if key in (case.get("nl_params") or {}):
@@ -1224,6 +1238,15 @@ class LoadCaseDetailDialog(QDialog):
             self.case = real_case
         else:
             self.case = copy.deepcopy(case) if getattr(case, 'case_type', '') == "Staged Analysis" else case
+            if getattr(self.case, 'case_type', '') == "LTHA":
+                self.case = copy.deepcopy(self.case)
+                self.case.case_type = "Time History"
+                self.case.th_subtype = "Linear"
+                if not getattr(self.case, "th_loads", None) and getattr(self.case, "ltha_loads", None):
+                    from core.model import normalize_th_loads
+                    self.case.th_loads = normalize_th_loads(self.case.ltha_loads)
+                    self.case.th_damping_mode = "Modal"
+                    self.case.th_zeta = float(getattr(self.case, "damping", 0.05))
 
         self.original_name = self.case.name
         self.is_new        = is_new
@@ -1248,9 +1271,7 @@ class LoadCaseDetailDialog(QDialog):
 
         h_top.addWidget(QLabel("Load Case Type:"))
         self.combo_type = QComboBox()
-        self.combo_type.addItems(["Linear Static", "Nonlinear Static", "Staged Analysis", "Modal", "Response Spectrum", "LTHA", "Buckling"])
-        if self.opensees:
-            self.combo_type.addItem("Time History")
+        self.combo_type.addItems(["Linear Static", "Nonlinear Static", "Staged Analysis", "Modal", "Response Spectrum", "Time History", "Buckling"])
         self.combo_type.setCurrentText(self.case.case_type)
         self.combo_type.currentTextChanged.connect(self.on_type_changed)
         h_top.addWidget(self.combo_type)
@@ -1275,6 +1296,11 @@ class LoadCaseDetailDialog(QDialog):
         h_continue.addSpacing(20)
         h_continue.addWidget(QLabel("Load Case:"))
         self.combo_continue_case = QComboBox()
+        self._prior_lin_static_cases = [
+            c.name for c in self.model.load_cases.values()
+            if getattr(c, 'case_type', '') == "Linear Static"
+            and c.name != self.original_name
+        ] if hasattr(self.model, 'load_cases') else []
         self._prior_nl_static_cases = [
             c.name for c in self.model.load_cases.values()
             if getattr(c, 'case_type', '') == "Nonlinear Static"
@@ -1287,21 +1313,21 @@ class LoadCaseDetailDialog(QDialog):
             and getattr(c, 'th_subtype', 'Nonlinear') == "Nonlinear"
             and c.name != self.original_name
         ] if hasattr(self.model, 'load_cases') else []
-        prior_nl_cases = self._prior_nl_static_cases + (
-            self._prior_nl_th_cases
-            if self.opensees and self.case.case_type == "Time History" and getattr(self.case, 'th_subtype', 'Nonlinear') == "Nonlinear"
-            else []
+        is_init_th = self.case.case_type == "Time History"
+        is_init_nl_th = is_init_th and self.opensees and getattr(self.case, 'th_subtype', 'Nonlinear') == "Nonlinear"
+        prior_nl_cases = (
+            (self._prior_lin_static_cases if is_init_th else [])
+            + (self._prior_nl_static_cases if (not is_init_th or is_init_nl_th) else [])
+            + (self._prior_nl_th_cases if is_init_nl_th else [])
         )
         h_continue.addWidget(self.combo_continue_case)
         v_stiff.addLayout(h_continue)
 
         self._can_continue = False
         self._refresh_continue_choices(
-            allow_nl_th=(
-                self.opensees
-                and self.case.case_type == "Time History"
-                and getattr(self.case, 'th_subtype', 'Nonlinear') == "Nonlinear"
-            ),
+            allow_nl_th=is_init_nl_th,
+            allow_lin_static=is_init_th,
+            allow_nl_static=(not is_init_th) or is_init_nl_th,
             preferred=getattr(self.case, 'continue_from_case', None),
         )
         existing_continue = getattr(self.case, 'continue_from_case', None)
@@ -1584,8 +1610,7 @@ class LoadCaseDetailDialog(QDialog):
 
         layout.addWidget(self.group_ltha)
         self.th_panel = None
-        if self.opensees:
-            self._th_layout, self._th_index = layout, layout.count()
+        self._th_layout, self._th_index = layout, layout.count()
 
         self.group_nonlinear = QGroupBox("Geometric Nonlinearity Parameters")
         v_geom = QVBoxLayout(self.group_nonlinear)
@@ -1720,11 +1745,22 @@ class LoadCaseDetailDialog(QDialog):
             if self.case.dir_comb == "Absolute": self.radio_dir_abs.setChecked(True)
             else: self.radio_dir_srss.setChecked(True)
 
-    def _refresh_continue_choices(self, allow_nl_th: bool, preferred: str | None = None):
+    def _refresh_continue_choices(
+        self,
+        allow_nl_th: bool,
+        preferred: str | None = None,
+        *,
+        allow_lin_static: bool = False,
+        allow_nl_static: bool = True,
+    ):
         current = preferred if preferred is not None else (
             self.combo_continue_case.currentText() if self._can_continue else None
         )
-        choices = list(self._prior_nl_static_cases)
+        choices = []
+        if allow_nl_static:
+            choices.extend(self._prior_nl_static_cases)
+        if allow_lin_static:
+            choices.extend(c for c in self._prior_lin_static_cases if c not in choices)
         if allow_nl_th:
             choices.extend(c for c in self._prior_nl_th_cases if c not in choices)
         self.combo_continue_case.blockSignals(True)
@@ -1737,10 +1773,15 @@ class LoadCaseDetailDialog(QDialog):
             self.radio_continue.setEnabled(True)
             self.radio_continue.setToolTip("")
         else:
-            self.combo_continue_case.addItem("(no other Nonlinear Static case defined)")
+            empty_msg = (
+                "(no prior Linear Static case defined)"
+                if (allow_lin_static and not allow_nl_static)
+                else "(no other Nonlinear Static case defined)"
+            )
+            self.combo_continue_case.addItem(empty_msg)
             self.radio_continue.setEnabled(False)
             self.radio_continue.setToolTip(
-                "Define another Nonlinear Static load case first, then this "
+                "Define a prior static load case first, then this "
                 "case can continue from its final state."
             )
             self.radio_zero.setChecked(True)
@@ -1800,7 +1841,7 @@ class LoadCaseDetailDialog(QDialog):
         self.group_other_params.setVisible(is_nonlinear)
         
         self.group_damping.setVisible(is_rsa)
-        if self.opensees and text == "Time History" and self.th_panel is None:
+        if text == "Time History" and self.th_panel is None:
             from app.dialogs.opensees_time_history_panel import TimeHistoryPanel
             self.th_panel = TimeHistoryPanel(self.model, self.case)
             self.th_panel.subtype.currentTextChanged.connect(
@@ -1809,16 +1850,20 @@ class LoadCaseDetailDialog(QDialog):
         if self.th_panel is not None:
             th = text == "Time History"
             self.th_panel.setVisible(th)
-            nonlinear_th = th and self.th_panel.subtype.currentText() == "Nonlinear"
-            self._refresh_continue_choices(allow_nl_th=nonlinear_th)
+            nonlinear_th = th and self.opensees and self.th_panel.subtype.currentText() == "Nonlinear"
+            self._refresh_continue_choices(
+                allow_nl_th=nonlinear_th,
+                allow_lin_static=th,
+                allow_nl_static=(not th) or nonlinear_th,
+            )
             self.group_other_params.layout().setRowVisible(self._th_static_button, not th)
             self.group_other_params.layout().setRowVisible(self._th_params_button, not th or nonlinear_th)
-            self.radio_continue.setEnabled(self._can_continue and (not th or nonlinear_th))
+            self.radio_continue.setEnabled(self._can_continue)
             if th:
                 self.group_loads.hide()
-                self.group_other_params.show()
-                self.group_nonlinear.show()
-                if not nonlinear_th:
+                self.group_other_params.setVisible(self.opensees)
+                self.group_nonlinear.setVisible(self.opensees)
+                if not self._can_continue:
                     self.radio_zero.setChecked(True)
             self.combo_continue_case.setEnabled(self.radio_continue.isChecked() and self.radio_continue.isEnabled())
         else:
@@ -1902,11 +1947,11 @@ class LoadCaseDetailDialog(QDialog):
             self.table_ltha.setItem(row, 2, QTableWidgetItem(f"{display_scale:.4f}"))
 
     def on_ok(self):
-        if self.opensees and self.combo_type.currentText()=="Time History":
+        if self.combo_type.currentText() == "Time History":
             try:
                 self.get_data()
             except ValueError as exc:
-                QMessageBox.warning(self,"Invalid Time History case",str(exc))
+                QMessageBox.warning(self, "Invalid Time History case", str(exc))
                 return
         new_name = self.input_name.text().strip()
         if not new_name:
@@ -2031,7 +2076,7 @@ class LoadCaseDetailDialog(QDialog):
                     except ValueError: scale = 1.0
                     c.ltha_loads.append((cmb_dir.currentText(), cmb_func.currentText(), scale))
 
-        elif self.opensees and c.case_type == "Time History":
+        elif c.case_type == "Time History":
             self.th_panel.save(c)
         elif c.case_type == "Buckling":
             c.num_modes = self.spin_buck_modes.value()

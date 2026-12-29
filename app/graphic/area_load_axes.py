@@ -16,10 +16,11 @@ def _cross3(a, b):
                      a[2] * b[0] - a[0] * b[2],
                      a[0] * b[1] - a[1] * b[0]])
 
-def area_load_axes(points, section=None):
+def area_load_axes(points, section=None, *, local_axis_angle=0.0, reverse_local_3=False):
     """Return rows (local 1, local 2, local 3) expressed in global coordinates.
 
-    Quads use the exact native solver convention, including material_angle.
+    Quads use the exact native solver convention, including section
+    material_angle + per-element local_axis_angle and optional reverse_local_3.
     The native shell solver rejects nonquads. For visualizing triangles and
     polygons, use their winding normal and the same in-plane-axis convention;
     that fallback does not claim native solver support for these faces.
@@ -38,6 +39,8 @@ def area_load_axes(points, section=None):
     if nn < 1e-14:
         raise ValueError("degenerate (zero-area) polygon")
     e3 = n / nn
+    if reverse_local_3:
+        e3 = -e3
     if abs(e3[2]) > 1.0 - 1e-9:
         e2 = np.array([0.0, 1.0, 0.0])
     else:
@@ -45,9 +48,11 @@ def area_load_axes(points, section=None):
         e2 /= np.linalg.norm(e2)
     e1 = _cross3(e2, e3)
     if isinstance(section, Mapping):
-        beta_deg = float(section.get("material_angle", section.get("angle", 0.0)) or 0.0)
+        sec_angle = float(section.get("material_angle", section.get("angle", 0.0)) or 0.0)
     else:
-        beta_deg = float(getattr(section, "material_angle", 0.0) or 0.0)
+        sec_angle = float(getattr(section, "material_angle", 0.0) or 0.0)
+    elem_angle = float(local_axis_angle or 0.0)
+    beta_deg = sec_angle + elem_angle
     if not np.isfinite(beta_deg):
         raise ValueError("Area material angle must be finite.")
     if beta_deg:
@@ -71,7 +76,7 @@ def _component(axis, value):
     direction = direction / np.linalg.norm(direction)
     return ((direction if value > 0 else -direction), abs(value))
 
-def area_load_components(load, points, section=None):
+def area_load_components(load, points, section=None, *, local_axis_angle=0.0, reverse_local_3=False):
     """Return separate (signed unit direction, positive magnitude) arrows.
 
     Uniform pressures use their explicit Gravity/Global/Local direction just
@@ -91,14 +96,26 @@ def area_load_components(load, points, section=None):
         if direction in global_axes:
             axis = global_axes[direction]
         elif direction in ("LOCAL 1", "LOCAL 2", "LOCAL 3"):
-            axis = area_load_axes(points, section)[int(direction[-1]) - 1]
+            axis = area_load_axes(
+                points, section,
+                local_axis_angle=local_axis_angle,
+                reverse_local_3=reverse_local_3,
+            )[int(direction[-1]) - 1]
         else:
             raise ValueError(f"Unknown area load direction '{direction}'.")
         component = _component(axis, uniform)
         return [component] if component is not None else []
 
     coord = str(_value(load, "coord_system", "coord", "GLOBAL")).upper()
-    axes = np.eye(3) if coord == "GLOBAL" else area_load_axes(points, section)
+    axes = (
+        np.eye(3)
+        if coord == "GLOBAL"
+        else area_load_axes(
+            points, section,
+            local_axis_angle=local_axis_angle,
+            reverse_local_3=reverse_local_3,
+        )
+    )
     components = []
     for index, name in enumerate(("gx", "gy", "gz")):
         component = _component(axes[index], _value(load, name, default=0.0))

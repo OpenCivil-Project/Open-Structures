@@ -166,8 +166,7 @@ def run_modal_analysis(input_json_path, output_json_path, target_case_name="MODA
             print("      Analysis Engine: OpenSees (eigen/static solved by OpenSees; mass, normalisation and tables shared with native)")
             n_shells = len(getattr(dm, 'shells', []) or [])
             if n_shells:
-                print(f"FATAL: {n_shells} shell element(s) found; the OpenSees engine does not support shells yet.")
-                return _write_error(output_json_path, "E305", f"{n_shells} shell element(s) in the model.")
+                print(f"      OpenSees Shell Elements: {n_shells}")
     except Exception as e:
         print(f"FATAL: Data Load Error: {e}")
         return _write_error(output_json_path, "E102", str(e))
@@ -235,13 +234,20 @@ def run_modal_analysis(input_json_path, output_json_path, target_case_name="MODA
     if inactive_names:
         print(f"      Analysis Options: DOFs not available -> {', '.join(inactive_names)} (removed from the modal problem)")
 
-    is_free = np.ones(dm.total_dofs, dtype=bool)
-    for node in dm.nodes:
-        start_idx = node['idx'] * 6
-        restraints = node['restraints']                           
-        for i in range(6):
-            if restraints[i] or not active_dofs[i]:           
-                is_free[start_idx + i] = False
+    has_rotated = bool(getattr(dm, 'has_rotated_nodes', False))
+    if has_rotated:
+        orig_active = dm.active_dofs
+        dm.active_dofs = active_dofs
+        is_free = dm.node_free_mask_joint()
+        dm.active_dofs = orig_active
+    else:
+        is_free = np.ones(dm.total_dofs, dtype=bool)
+        for node in dm.nodes:
+            start_idx = node['idx'] * 6
+            restraints = node['restraints']
+            for i in range(6):
+                if restraints[i] or not active_dofs[i]:
+                    is_free[start_idx + i] = False
     
     free_dof_indices = np.where(is_free)[0]
     num_free_dofs = len(free_dof_indices)
@@ -310,6 +316,7 @@ def run_modal_analysis(input_json_path, output_json_path, target_case_name="MODA
             for w in os_res.get("warnings", []):
                 print(f"      [OpenSees] {w}")
             vals = os_res["vals"]
+            phi_full_all = os_res["phi"] if has_rotated else None
             vecs = os_res["phi"][is_free, :]
             os_kphi = os_res["kphi"]
             os_static = os_res["static_mass"]
@@ -318,7 +325,7 @@ def run_modal_analysis(input_json_path, output_json_path, target_case_name="MODA
             _pos = m_diag_full[m_diag_full > 1e-10]
             min_nonzero_mass = _pos.min() * 1e-6 if len(_pos) else 1e-6
             M_free = M_free + diags((m_diag_full < 1e-10).astype(float) * min_nonzero_mass)
-            has_T, kept_dofs, K_sys_free = False, None, None
+            has_T, kept_dofs, K_sys_free, M_sys_free_raw = False, None, None, None
             is_free_sys = is_free
             print(f"      Converged. Found {len(vals)} modes.")
         except SolverException as e:
@@ -341,7 +348,8 @@ def run_modal_analysis(input_json_path, output_json_path, target_case_name="MODA
             is_free_sys = is_free
 
         K_sys_free = K_sys.tocsc()[is_free_sys, :][:, is_free_sys]
-        M_sys_free = M_sys.tocsc()[is_free_sys, :][:, is_free_sys]
+        M_sys_free_raw = M_sys.tocsc()[is_free_sys, :][:, is_free_sys]
+        M_sys_free = M_sys_free_raw
 
         m_diag_sys = M_sys_free.diagonal()
         min_nonzero_mass = m_diag_sys[m_diag_sys > 1e-10].min() * 1e-6 if len(m_diag_sys[m_diag_sys > 1e-10]) > 0 else 1e-6
@@ -372,12 +380,15 @@ def run_modal_analysis(input_json_path, output_json_path, target_case_name="MODA
             print("      Expanding mode shapes back to full DOF space...")
             num_modes_found = len(vals)
             vecs = np.zeros((np.sum(is_free), num_modes_found))
+            phi_full_all = np.zeros((dm.total_dofs, num_modes_found)) if has_rotated else None
         
             for i in range(num_modes_found):
                 phi_sys = np.zeros(K_sys.shape[0])
                 phi_sys[is_free_sys] = vecs_sys[:, i]
             
                 phi_full = T @ phi_sys if has_T else phi_sys
+                if has_rotated:
+                    phi_full_all[:, i] = phi_full
                 vecs[:, i] = phi_full[is_free] 
             
             M_free = M_full.tocsc()[is_free, :][:, is_free]
@@ -446,14 +457,24 @@ def run_modal_analysis(input_json_path, output_json_path, target_case_name="MODA
     r_y = np.zeros(dm.total_dofs); r_y[1::6] = 1.0
     r_z = np.zeros(dm.total_dofs); r_z[2::6] = 1.0
 
+    M_full_csc = M_full.tocsc()
     r_x_free = r_x[is_free]
     r_y_free = r_y[is_free]
     r_z_free = r_z[is_free]
 
-    M_free_raw = M_full.tocsc()[is_free, :][:, is_free]
-    total_mass_x = float(r_x_free @ (M_free_raw @ r_x_free))
-    total_mass_y = float(r_y_free @ (M_free_raw @ r_y_free))
-    total_mass_z = float(r_z_free @ (M_free_raw @ r_z_free))
+    if has_rotated:
+        Q_free = dm.Q_joint[:, is_free]
+        r_x_proj = np.asarray(Q_free @ (Q_free.T @ r_x)).ravel()
+        r_y_proj = np.asarray(Q_free @ (Q_free.T @ r_y)).ravel()
+        r_z_proj = np.asarray(Q_free @ (Q_free.T @ r_z)).ravel()
+        total_mass_x = float(r_x_proj @ (M_full_csc @ r_x_proj))
+        total_mass_y = float(r_y_proj @ (M_full_csc @ r_y_proj))
+        total_mass_z = float(r_z_proj @ (M_full_csc @ r_z_proj))
+    else:
+        M_free_raw = M_full_csc[is_free, :][:, is_free]
+        total_mass_x = float(r_x_free @ (M_free_raw @ r_x_free))
+        total_mass_y = float(r_y_free @ (M_free_raw @ r_y_free))
+        total_mass_z = float(r_z_free @ (M_free_raw @ r_z_free))
 
     print(f"DEBUG: total_mass_x = {total_mass_x:.6f} kg")
     print(f"DEBUG: total_mass_x in kN-s²/m = {total_mass_x / 1000:.6f}")
@@ -469,22 +490,26 @@ def run_modal_analysis(input_json_path, output_json_path, target_case_name="MODA
     sum_ratio_y = 0.0
     sum_ratio_z = 0.0
 
+    from linear_static.solver_kernel import format_nodal_reaction_global
+
     for i in range(len(vals)):
         w2 = vals[i]
-        phi_free = vecs[:, i]              
-
-        phi_raw = vecs[:, i] 
-
-        Mn_raw = (phi_raw.T @ M_free @ phi_raw)
-        
-        if Mn_raw > 0:
-            scale_factor = 1.0 / np.sqrt(Mn_raw)
+        if has_rotated:
+            phi_raw_full = phi_full_all[:, i]
+            Mn_raw = float(phi_raw_full @ (M_full_csc @ phi_raw_full))
+            scale_factor = (1.0 / np.sqrt(Mn_raw)) if Mn_raw > 0 else 1.0
+            phi_full = phi_raw_full * scale_factor
+            Mn = float(phi_full @ (M_full_csc @ phi_full))
+            phi_free = phi_full[is_free]
         else:
-            scale_factor = 1.0
-            
-        phi_free = phi_raw * scale_factor
-        
-        Mn = (phi_free.T @ M_free @ phi_free)
+            phi_raw = vecs[:, i]
+            Mn_raw = (phi_raw.T @ M_free @ phi_raw)
+            if Mn_raw > 0:
+                scale_factor = 1.0 / np.sqrt(Mn_raw)
+            else:
+                scale_factor = 1.0
+            phi_free = phi_raw * scale_factor
+            Mn = (phi_free.T @ M_free @ phi_free)
         
         if w2 < 1e-6:
              omega = 0.0
@@ -507,13 +532,16 @@ def run_modal_analysis(input_json_path, output_json_path, target_case_name="MODA
             "eigen": float(w2)
         })
 
-        Mn = (phi_free.T @ M_free @ phi_free)
-        
         if Mn == 0: Mn = 1.0                                
 
-        L_x = phi_free.T @ M_free @ r_x_free
-        L_y = phi_free.T @ M_free @ r_y_free
-        L_z = phi_free.T @ M_free @ r_z_free                                         
+        if has_rotated:
+            L_x = float(phi_full @ (M_full_csc @ r_x))
+            L_y = float(phi_full @ (M_full_csc @ r_y))
+            L_z = float(phi_full @ (M_full_csc @ r_z))
+        else:
+            L_x = phi_free.T @ M_free @ r_x_free
+            L_y = phi_free.T @ M_free @ r_y_free
+            L_z = phi_free.T @ M_free @ r_z_free                                         
 
         Mn_disp = float(Mn)                
         Ux_disp = float(L_x)
@@ -565,8 +593,9 @@ def run_modal_analysis(input_json_path, output_json_path, target_case_name="MODA
             "ModalMass_disp": Mn_disp                                                    
         })
         
-        phi_full = np.zeros(dm.total_dofs)
-        phi_full[is_free] = phi_free
+        if not has_rotated:
+            phi_full = np.zeros(dm.total_dofs)
+            phi_full[is_free] = phi_free
         
         shape_data = {}
         for node in dm.nodes:
@@ -589,18 +618,10 @@ def run_modal_analysis(input_json_path, output_json_path, target_case_name="MODA
             has_spring = node.get('spring_matrix') is not None
 
             if not (any(restraints) or has_spring):
-                continue                                                                          
-
-            spring_force = np.zeros(6)
-            if has_spring:
-                K_spring = node['spring_matrix']
-                spring_force = -(K_spring @ disp)
+                continue
 
             node_react_residual = react_full[idx: idx+6]
-            output_reac = np.zeros(6)
-            for k in range(6):
-                output_reac[k] = node_react_residual[k] if restraints[k] else spring_force[k]
-
+            output_reac = format_nodal_reaction_global(node, disp, node_react_residual)
             react_data[nid] = output_reac.tolist()
 
         results["mode_reactions"][f"Mode {i+1}"] = react_data
@@ -608,7 +629,8 @@ def run_modal_analysis(input_json_path, output_json_path, target_case_name="MODA
     try:
         progress_callback("Computing rotational participation...", 88)
         rot_results, total_mass_rot = compute_rotational_participation(
-            dm, M_full, M_free, is_free, vecs, vals
+            dm, M_full, M_free, is_free, vecs, vals,
+            phi_full_all=(phi_full_all if has_rotated else None),
         )
         for i, row in enumerate(results["tables"]["participation_mass"]):
             row.update(rot_results[i])
@@ -638,31 +660,52 @@ def run_modal_analysis(input_json_path, output_json_path, target_case_name="MODA
                 (os_static[k] / t if (os_static.get(k) is not None and t > 0) else 0.0)
                 for k, t in (('x', total_mass_x), ('y', total_mass_y), ('z', total_mass_z)))
         else:
-
-            r_x_sys_free = r_x[kept_dofs][is_free_sys] if has_T else r_x_free
-            r_y_sys_free = r_y[kept_dofs][is_free_sys] if has_T else r_y_free
-            r_z_sys_free = r_z[kept_dofs][is_free_sys] if has_T else r_z_free
-
             try:
                 lu = splu(K_sys_free.tocsc())
             except RuntimeError as e:
                 raise RuntimeError(f"Static stiffness matrix is singular — model may have an unrestrained rigid-body mode: {e}")
 
-            x_static_x = lu.solve(M_sys_free @ r_x_sys_free)
-            x_static_y = lu.solve(M_sys_free @ r_y_sys_free)
-            x_static_z = lu.solve(M_sys_free @ r_z_sys_free)
+            if has_rotated:
+                T_f = T[:, is_free_sys]
+                f_x = np.asarray(T_f.T @ (M_full_csc @ r_x)).ravel()
+                f_y = np.asarray(T_f.T @ (M_full_csc @ r_y)).ravel()
+                f_z = np.asarray(T_f.T @ (M_full_csc @ r_z)).ravel()
 
-            num_x = float(r_x_sys_free @ (M_sys_free @ x_static_x))
-            den_x = float(x_static_x @ (M_sys_free @ x_static_x))
-            static_mass_x = (num_x**2 / den_x) if den_x > 0 else 0.0
+                x_static_x = lu.solve(f_x)
+                x_static_y = lu.solve(f_y)
+                x_static_z = lu.solve(f_z)
 
-            num_y = float(r_y_sys_free @ (M_sys_free @ x_static_y))
-            den_y = float(x_static_y @ (M_sys_free @ x_static_y))
-            static_mass_y = (num_y**2 / den_y) if den_y > 0 else 0.0
+                num_x = float(f_x @ x_static_x)
+                den_x = float(x_static_x @ (M_sys_free_raw @ x_static_x))
+                static_mass_x = (num_x**2 / den_x) if den_x > 0 else 0.0
 
-            num_z = float(r_z_sys_free @ (M_sys_free @ x_static_z))
-            den_z = float(x_static_z @ (M_sys_free @ x_static_z))
-            static_mass_z = (num_z**2 / den_z) if den_z > 0 else 0.0
+                num_y = float(f_y @ x_static_y)
+                den_y = float(x_static_y @ (M_sys_free_raw @ x_static_y))
+                static_mass_y = (num_y**2 / den_y) if den_y > 0 else 0.0
+
+                num_z = float(f_z @ x_static_z)
+                den_z = float(x_static_z @ (M_sys_free_raw @ x_static_z))
+                static_mass_z = (num_z**2 / den_z) if den_z > 0 else 0.0
+            else:
+                r_x_sys_free = r_x[kept_dofs][is_free_sys] if has_T else r_x_free
+                r_y_sys_free = r_y[kept_dofs][is_free_sys] if has_T else r_y_free
+                r_z_sys_free = r_z[kept_dofs][is_free_sys] if has_T else r_z_free
+
+                x_static_x = lu.solve(M_sys_free @ r_x_sys_free)
+                x_static_y = lu.solve(M_sys_free @ r_y_sys_free)
+                x_static_z = lu.solve(M_sys_free @ r_z_sys_free)
+
+                num_x = float(r_x_sys_free @ (M_sys_free @ x_static_x))
+                den_x = float(x_static_x @ (M_sys_free @ x_static_x))
+                static_mass_x = (num_x**2 / den_x) if den_x > 0 else 0.0
+
+                num_y = float(r_y_sys_free @ (M_sys_free @ x_static_y))
+                den_y = float(x_static_y @ (M_sys_free @ x_static_y))
+                static_mass_y = (num_y**2 / den_y) if den_y > 0 else 0.0
+
+                num_z = float(r_z_sys_free @ (M_sys_free @ x_static_z))
+                den_z = float(x_static_z @ (M_sys_free @ x_static_z))
+                static_mass_z = (num_z**2 / den_z) if den_z > 0 else 0.0
 
             static_ratio_x = static_mass_x / total_mass_x if total_mass_x > 0 else 0.0
             static_ratio_y = static_mass_y / total_mass_y if total_mass_y > 0 else 0.0
@@ -718,7 +761,7 @@ def run_modal_analysis(input_json_path, output_json_path, target_case_name="MODA
         print(f"FATAL: Write Error: {e}")
         return _write_error(output_json_path, "E401", str(e))
 
-def compute_rotational_participation(dm, M_full, M_free, is_free, vecs, vals):
+def compute_rotational_participation(dm, M_full, M_free, is_free, vecs, vals, phi_full_all=None):
     """
     Computes rotational mass participation ratios (Rx, Ry, Rz) for each mode.
     
@@ -782,13 +825,23 @@ def compute_rotational_participation(dm, M_full, M_free, is_free, vecs, vals):
         r_ry[idx + 2] = -dx    
         r_ry[idx + 4] = 1.0   
 
-    r_rx_free = r_rx[is_free]
-    r_ry_free = r_ry[is_free]
-    r_rz_free = r_rz[is_free]
+    if phi_full_all is not None and getattr(dm, 'has_rotated_nodes', False):
+        M_full_csc = M_full.tocsc()
+        Q_free = dm.Q_joint[:, is_free]
+        r_rx_p = np.asarray(Q_free @ (Q_free.T @ r_rx)).ravel()
+        r_ry_p = np.asarray(Q_free @ (Q_free.T @ r_ry)).ravel()
+        r_rz_p = np.asarray(Q_free @ (Q_free.T @ r_rz)).ravel()
+        total_mass_rx = float(r_rx_p @ (M_full_csc @ r_rx_p))
+        total_mass_ry = float(r_ry_p @ (M_full_csc @ r_ry_p))
+        total_mass_rz = float(r_rz_p @ (M_full_csc @ r_rz_p))
+    else:
+        r_rx_free = r_rx[is_free]
+        r_ry_free = r_ry[is_free]
+        r_rz_free = r_rz[is_free]
 
-    total_mass_rx = float(r_rx_free @ M_free @ r_rx_free)
-    total_mass_ry = float(r_ry_free @ M_free @ r_ry_free)
-    total_mass_rz = float(r_rz_free @ M_free @ r_rz_free)
+        total_mass_rx = float(r_rx_free @ M_free @ r_rx_free)
+        total_mass_ry = float(r_ry_free @ M_free @ r_ry_free)
+        total_mass_rz = float(r_rz_free @ M_free @ r_rz_free)
 
     print(f"[ROT] Generalized Rotational Mass: Rx={total_mass_rx:.3f}, Ry={total_mass_ry:.3f}, Rz={total_mass_rz:.3f}")
 
@@ -796,17 +849,27 @@ def compute_rotational_participation(dm, M_full, M_free, is_free, vecs, vals):
     sum_rx, sum_ry, sum_rz = 0.0, 0.0, 0.0
 
     for i in range(len(vals)):
-        phi_raw = vecs[:, i]
-        Mn_raw = float(phi_raw.T @ M_free @ phi_raw)
-        scale = 1.0 / np.sqrt(Mn_raw) if Mn_raw > 0 else 1.0
-        phi = phi_raw * scale
-        Mn = float(phi.T @ M_free @ phi)
-        if Mn == 0:
-            Mn = 1.0
+        if phi_full_all is not None and getattr(dm, 'has_rotated_nodes', False):
+            phi_raw = phi_full_all[:, i]
+            Mn_raw = float(phi_raw @ (M_full_csc @ phi_raw))
+            scale = 1.0 / np.sqrt(Mn_raw) if Mn_raw > 0 else 1.0
+            phi = phi_raw * scale
+            Mn = float(phi @ (M_full_csc @ phi)) or 1.0
+            L_rx = float(phi @ (M_full_csc @ r_rx))
+            L_ry = float(phi @ (M_full_csc @ r_ry))
+            L_rz = float(phi @ (M_full_csc @ r_rz))
+        else:
+            phi_raw = vecs[:, i]
+            Mn_raw = float(phi_raw.T @ M_free @ phi_raw)
+            scale = 1.0 / np.sqrt(Mn_raw) if Mn_raw > 0 else 1.0
+            phi = phi_raw * scale
+            Mn = float(phi.T @ M_free @ phi)
+            if Mn == 0:
+                Mn = 1.0
 
-        L_rx = float(phi.T @ M_free @ r_rx_free)
-        L_ry = float(phi.T @ M_free @ r_ry_free)
-        L_rz = float(phi.T @ M_free @ r_rz_free)
+            L_rx = float(phi.T @ M_free @ r_rx_free)
+            L_ry = float(phi.T @ M_free @ r_ry_free)
+            L_rz = float(phi.T @ M_free @ r_rz_free)
 
         L_rx_disp = float(L_rx)
         L_ry_disp = float(L_ry)

@@ -15,7 +15,8 @@ class LoadPreviewWidget(QWidget):
     def __init__(self):
         super().__init__()
         self.setMinimumHeight(120)
-        self.setStyleSheet("background-color: #F5F5F5; border: 1px solid #CCC;")
+        from app.ui.theme import COLORS
+        self.setStyleSheet(f"background-color: {COLORS['bg_input']}; border: 1px solid {COLORS['border']};")
         
         self.rel_dist = 0.5                                                   
         self.load_val = 0.0
@@ -96,6 +97,8 @@ class LoadPreviewWidget(QWidget):
 class AssignFramePointLoadDialog(QDialog):
     def __init__(self, main_window):
         super().__init__(main_window)
+        from app.ui.theme import apply_dialog_style
+        apply_dialog_style(self)
         self.main_window = main_window
         self.model = main_window.model
         

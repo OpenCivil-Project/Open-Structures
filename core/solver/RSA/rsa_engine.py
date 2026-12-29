@@ -90,6 +90,19 @@ class RSAEngine:
             for nid in first_mode_r.keys():
                 per_mode_reac[nid] = []
 
+        rsa_shell_ids = []
+        rsa_shell_nodes = []
+        rsa_shell_R = None
+        rsa_shell_xyz = None
+        per_mode_shell_gp = []
+        try:
+            from core.shell_postprocess import build_shells_from_any, build_batch_recovery_operator
+            _rsa_shells = build_shells_from_any(self.model_data)
+            if _rsa_shells:
+                rsa_shell_ids, rsa_shell_nodes, rsa_shell_R, rsa_shell_xyz = build_batch_recovery_operator(_rsa_shells)
+        except Exception:
+            rsa_shell_R = None
+
         eta = spectrum.damping_eta(zeta)
         if eta != 1.0:
             progress_callback(f"      -> Applied Damping Correction ({spectrum.correction_name}): {eta:.5f}", 22)
@@ -248,6 +261,20 @@ class RSAEngine:
             per_mode_mz.append(mode_mz)
             per_mode_fz.append(mode_fz)
 
+            if rsa_shell_R is not None:
+                if omega > 0 and mode_shapes and f"Mode {i+1}" in mode_shapes:
+                    shape_data_sh = mode_shapes[f"Mode {i+1}"]
+                    sf_sh = gamma * sd
+                    u_sh_m = np.zeros((len(rsa_shell_ids), 24), dtype=np.float64)
+                    for e_i, nids in enumerate(rsa_shell_nodes):
+                        for k_n, nid_sh in enumerate(nids):
+                            vec_sh = shape_data_sh.get(str(nid_sh))
+                            if vec_sh is not None:
+                                u_sh_m[e_i, 6 * k_n : 6 * k_n + 6] = np.asarray(vec_sh[:6], dtype=np.float64) * sf_sh
+                    per_mode_shell_gp.append(np.einsum("egkj,ej->egk", rsa_shell_R, u_sh_m))
+                else:
+                    per_mode_shell_gp.append(np.zeros((len(rsa_shell_ids), 4, 8), dtype=np.float64))
+
         n_modes = len(per_mode_shear)
 
         progress_callback(f"Performing {modal_comb} Combination...", 85)
@@ -284,6 +311,12 @@ class RSAEngine:
                 dof_total = np.einsum('ic,ij,jc->c', R_node, RHO, R_node)
                 final_reactions[nid] = np.sqrt(np.abs(dof_total)).tolist()
 
+            final_shell_gp = None
+            if rsa_shell_R is not None and len(per_mode_shell_gp) == n_modes:
+                V_sh = np.stack(per_mode_shell_gp, axis=0)  # (M, E, 4, 8)
+                comb_sq = np.einsum("megk,mn,negk->egk", V_sh, RHO, V_sh)
+                final_shell_gp = np.sqrt(np.maximum(0.0, comb_sq))
+
         else:
                                 
             final_base_shear = np.sqrt(sum(v**2 for v in per_mode_shear))
@@ -303,6 +336,11 @@ class RSAEngine:
                 R_node = np.array(vecs)
                 sq_sum = np.sum(R_node**2, axis=0)
                 final_reactions[nid] = np.sqrt(sq_sum).tolist()
+
+            final_shell_gp = None
+            if rsa_shell_R is not None and len(per_mode_shell_gp) == n_modes:
+                V_sh = np.stack(per_mode_shell_gp, axis=0)
+                final_shell_gp = np.sqrt(np.sum(V_sh ** 2, axis=0))
 
         final_cross_force = np.sqrt(sum(v**2 for v in per_mode_cross_force)) if per_mode_cross_force else 0.0
 
@@ -375,7 +413,7 @@ class RSAEngine:
         for nid, vecs in per_mode_u.items():
             uncombined_u_serializable[nid] = [v.tolist() for v in vecs]
 
-        return {
+        out_payload = {
             "status": "SUCCESS",
             "base_shear_coeff": true_code_coeff,                                                       
             "base_reaction": {
@@ -400,3 +438,11 @@ class RSAEngine:
             "analysis_direction": direction,
             "rsa_summary": rsa_summary_payload                                            
         }
+        if final_shell_gp is not None:
+            from core.shell_postprocess import format_gp_array_to_shell_forces_dict, negate_shell_forces
+            sf_pos = format_gp_array_to_shell_forces_dict(rsa_shell_ids, final_shell_gp, rsa_shell_xyz)
+            out_payload["shell_forces"] = sf_pos
+            out_payload["shell_forces_max"] = sf_pos
+            out_payload["shell_forces_min"] = negate_shell_forces(sf_pos)
+            out_payload["shell_forces_abs"] = sf_pos
+        return out_payload

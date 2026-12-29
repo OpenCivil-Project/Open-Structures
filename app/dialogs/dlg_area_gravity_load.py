@@ -8,12 +8,14 @@ from PyQt6.QtWidgets import (
     QLabel, QComboBox, QLineEdit, QPushButton, QRadioButton,
     QButtonGroup, QMessageBox, QSizePolicy
 )
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QLocale, Qt
 from PyQt6.QtGui import QDoubleValidator
 
 class AreaGravityLoadDialog(QDialog):
     def __init__(self, model, parent=None):
         super().__init__(parent)
+        from app.ui.theme import apply_dialog_style
+        apply_dialog_style(self)
         self.model = model
         
         self.setWindowFlag(Qt.WindowType.Tool)
@@ -51,6 +53,7 @@ class AreaGravityLoadDialog(QDialog):
 
         validator = QDoubleValidator()
         validator.setNotation(QDoubleValidator.Notation.StandardNotation)
+        validator.setLocale(QLocale.c())
 
         self.edit_gx = QLineEdit("0")
         self.edit_gy = QLineEdit("0")
@@ -70,7 +73,7 @@ class AreaGravityLoadDialog(QDialog):
             "These multipliers are unit-independent.\n\n"
             "⚠️ Note: In-plane multipliers (gx, gy) cannot be applied to Tributary Area slabs."
         )
-        note.setStyleSheet("color: gray; font-size: 11px;")
+        note.setObjectName("hint")
         note.setWordWrap(True)
         form_grav.addRow("", note)
 

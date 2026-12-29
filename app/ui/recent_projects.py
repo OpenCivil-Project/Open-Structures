@@ -111,7 +111,7 @@ class RecentProjectCard(QAbstractButton):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         active = self._hover or self.hasFocus() or self.isDown()
         area = QRectF(self.rect()).adjusted(2, 2, -2, -2)
-        painter.setPen(QPen(QColor(COLORS["accent"] if self.hasFocus() else COLORS["border_light"]), 1))
+        painter.setPen(QPen(QColor(COLORS.get("accent_border", COLORS["accent"]) if active else COLORS["border_light"]), 1))
         painter.setBrush(QColor(COLORS["selection_bg"] if active else COLORS["bg_panel"]))
         painter.drawRoundedRect(area, 6, 6)
 

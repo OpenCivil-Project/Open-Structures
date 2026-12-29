@@ -142,7 +142,8 @@ def test_case_editor_subtype_and_shared_parameters(app):
         dlg.close()
     model.analysis_engine = "native"
     native = LoadCaseDetailDialog(model, LoadCase("Static", "Linear Static"))
-    assert native.combo_type.findText("Time History") == -1
+    assert native.combo_type.findText("Time History") != -1
+    assert native.combo_type.findText("LTHA") == -1
     native.close()
 
 

@@ -276,19 +276,22 @@ class _ModifiersDialog(QDialog):
             self.modifiers[key] = sb.value()
         self.accept()
 
-_SIDEBAR_CSS = """
-QToolButton {
-    border: none;
+def _sidebar_css() -> str:
+    from app.ui.theme import COLORS
+    return f"""
+QToolButton {{
+    border: 1px solid transparent;
     border-radius: 4px;
     padding: 3px;
     background: transparent;
-}
-QToolButton:checked {
-    background: #d0e4f7;
-}
-QToolButton:hover:!checked {
-    background: #e8f0fb;
-}
+}}
+QToolButton:checked {{
+    background: {COLORS['accent_bg']};
+    border: 1px solid {COLORS['accent_border']};
+}}
+QToolButton:hover:!checked {{
+    background: {COLORS['bg_btn_hover']};
+}}
 """
 
 class _LeftSidebar(QWidget):
@@ -301,7 +304,7 @@ class _LeftSidebar(QWidget):
         super().__init__(parent)
         self.setFixedWidth(38)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
-        self.setStyleSheet(_SIDEBAR_CSS)
+        self.setStyleSheet(_sidebar_css())
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(2, 6, 2, 6)
@@ -728,11 +731,12 @@ class SectionDesignerDialog(QDialog):
             b.setCheckable(checkable)
             b.setChecked(checked)
             b.setFixedSize(26, 26)
+            from app.ui.theme import COLORS as _TC
             b.setStyleSheet(
-                "QToolButton { border:none; border-radius:3px; background:transparent; }"
-                "QToolButton:hover { background:#e0e0e0; }"
-                "QToolButton:checked { background:#d0e4f7; }"
-                "QToolButton:pressed { background:#c0d4e7; }"
+                "QToolButton { border:1px solid transparent; border-radius:3px; background:transparent; }"
+                f"QToolButton:hover {{ background:{_TC['bg_btn_hover']}; }}"
+                f"QToolButton:checked {{ background:{_TC['accent_bg']}; border-color:{_TC['accent_border']}; }}"
+                f"QToolButton:pressed {{ background:{_TC['bg_btn_pressed']}; }}"
             )
             return b
 
@@ -867,9 +871,10 @@ class SectionDesignerDialog(QDialog):
         return act
 
     def _build_header(self) -> QWidget:
+        from app.ui.theme import COLORS as _TC
         bar = QWidget()
         bar.setFixedHeight(42)
-        bar.setStyleSheet("background: #f9f9f9; border-bottom: 1px solid #ddd;")
+        bar.setStyleSheet(f"background: {_TC['bg_dialog']}; border-bottom: 1px solid {_TC['border']};")
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(10, 0, 10, 0)
         layout.setSpacing(8)
@@ -904,16 +909,17 @@ class SectionDesignerDialog(QDialog):
         return bar
 
     def _build_status_bar(self) -> QWidget:
+        from app.ui.theme import COLORS as _TC
         bar = QWidget()
         bar.setFixedHeight(36)
-        bar.setStyleSheet("background: #f0f0f0;")
+        bar.setStyleSheet(f"background: {_TC['bg_table_header']};")
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(10, 0, 8, 0)
         layout.setSpacing(6)
 
         self.coord_lbl = QLabel("X =      —        Y =      —")
         self.coord_lbl.setStyleSheet(
-            "font-family: monospace; font-size: 11px; color: #333;")
+            f"font-family: monospace; font-size: 11px; color: {_TC['text_primary']};")
         self.coord_lbl.setFixedWidth(270)
         layout.addWidget(self.coord_lbl)
 
@@ -926,10 +932,10 @@ class SectionDesignerDialog(QDialog):
         self.btn_snap.setToolTip("Toggle snap to grid  (S)")
         self.btn_snap.setFixedHeight(26)
         self.btn_snap.setStyleSheet(
-            "QToolButton { border:1px solid #ccc; border-radius:3px; "
-            "padding:0 8px; font-size:11px; background:#fff; }"
-            "QToolButton:checked { background:#d0e4f7; border-color:#3a7fc1; color:#1a4a80; }"
-            "QToolButton:hover { background:#e8f0fb; }"
+            f"QToolButton {{ border:1px solid {_TC['border']}; border-radius:3px; "
+            f"padding:0 8px; font-size:11px; background:{_TC['bg_panel']}; color:{_TC['text_primary']}; }}"
+            f"QToolButton:checked {{ background:{_TC['accent_bg']}; border-color:{_TC['accent_border']}; color:{_TC['text_on_accent']}; }}"
+            f"QToolButton:hover {{ background:{_TC['bg_btn_hover_solid']}; }}"
         )
         self.btn_snap.toggled.connect(self._on_snap_toggled)
         layout.addWidget(self.btn_snap)
@@ -957,24 +963,15 @@ class SectionDesignerDialog(QDialog):
         layout.addStretch()
 
         self.btn_accept = QPushButton("Accept")
+        self.btn_accept.setObjectName("primary")
         self.btn_accept.setEnabled(False)
         self.btn_accept.setDefault(True)
         self.btn_accept.setFixedHeight(28)
-        self.btn_accept.setStyleSheet(
-            "QPushButton { background:#3a7fc1; color:white; border-radius:4px; "
-            "padding:0 16px; font-weight:bold; }"
-            "QPushButton:disabled { background:#aaa; }"
-            "QPushButton:hover:!disabled { background:#2a6aaa; }"
-        )
         self.btn_accept.clicked.connect(self._on_accept)
 
         btn_cancel = QPushButton("Cancel")
+        btn_cancel.setObjectName("secondary")
         btn_cancel.setFixedHeight(28)
-        btn_cancel.setStyleSheet(
-            "QPushButton { border:1px solid #ccc; border-radius:4px; "
-            "padding:0 12px; background:#fff; }"
-            "QPushButton:hover { background:#f0f0f0; }"
-        )
         btn_cancel.clicked.connect(self.reject)
 
         layout.addWidget(self.btn_accept)

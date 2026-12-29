@@ -85,6 +85,38 @@ def _handle_remote_logout(window):
     Called when a secondary window receives a LOGOUT broadcast.
     Auto-saves if possible, asks for a path if not, then closes.
     """
+    tab_mgr = getattr(window, "_tab_manager", None)
+    if tab_mgr is not None:
+        dirty_docs = [doc for doc in tab_mgr.documents if doc.is_dirty()]
+        if not dirty_docs:
+            window.close()
+            return
+        all_saved = True
+        for doc in dirty_docs:
+            if doc is not tab_mgr.active_doc:
+                tab_mgr.adopt_document(doc)
+            if not window.on_save_model():
+                all_saved = False
+        msg = (
+            "Your work has been saved."
+            if all_saved
+            else "Some unsaved work could not be saved — please check your files manually."
+        )
+        box = QMessageBox(window)
+        box.setWindowTitle("Session Ended")
+        box.setText(
+            f"You have been logged out from another window.\n\n"
+            f"{msg}\n\n"
+            f"This window will now close."
+        )
+        box.setStandardButtons(QMessageBox.StandardButton.Ok)
+        box.exec()
+        autosave = getattr(window, "_autosave_manager", None)
+        if autosave is not None:
+            autosave.shutdown_clean()
+        window.close()
+        return
+
     has_unsaved = window.model and not window.undo_stack.isClean()
 
     if not has_unsaved:

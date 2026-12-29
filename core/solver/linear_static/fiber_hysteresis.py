@@ -21,25 +21,24 @@ DESIGN (matches the chaining / snapshot machinery already in the solver)
       capture_hinge_state / apply_hinge_state (key 'mat_state') carry it from one
       load case to the next with no further change.
 
-THE RULE (Takeda-type, calibrated on SAP2000 v21 Grav / Grav-1 fiber output)
+THE RULE (Takeda-type fiber hysteresis)
     Per fiber, along the backbone ("envelope") nothing changes.  On a strain
     reversal at (eps_r, sig_r):
 
       1. UNLOAD line: from the reversal point with the INITIAL tangent of the
-         side the stress is on (tension: k_t0, compression: k_c0, ~0.98 E in the
-         SAP model) down to zero stress at the residual strain
+         side the stress is on (tension: k_t0, compression: k_c0, ~0.98 E)
+         down to zero stress at the residual strain
               eps_z = eps_r - sig_r / k_u .
       2. RELOAD line: from (eps_z, 0) in a straight line to the TARGET point on
          the opposite side, then rejoin the backbone there.
          Target = the largest strain previously reached on that side (point on
          the backbone); if that side was never loaded beyond its first kink, the
          target is the FIRST KINK of that side's backbone (end of the first
-         linear segment).  SAP data: the reload lines of the tension-side fibers
-         all aim at (-2.0e-4, -6.27 MPa) = first compression kink, those of the
-         compression fibers at (1.03e-4, 3.29 MPa) = first tension kink (crack
-         peak).
-      3. No crack-closure gap: a cracked fiber carries compression immediately
-         (that is what SAP does, so we copy it).
+         linear segment).  In the benchmark concrete curve: the reload lines of
+         the tension-side fibers aim at (-2.0e-4, -6.27 MPa) = first compression
+         kink, and those of the compression fibers at (1.03e-4, 3.29 MPa) = first
+         tension kink (crack peak).
+      3. No crack-closure gap: a cracked fiber carries compression immediately.
       4. A reversal on a branch (reload line) is treated exactly like one on the
          backbone: if it heads back toward zero stress it first unloads along the
          initial tangent of the side its stress is on (verified: fiber 25 in
@@ -49,14 +48,15 @@ THE RULE (Takeda-type, calibrated on SAP2000 v21 Grav / Grav-1 fiber output)
          toward their Grav peak, tension fibers toward their Grav peak).  A
          reversal whose stress already has the heading's sign (partial
          unload/reload before reaching zero stress) goes straight to that peak
-         (classic Takeda; NOT yet checked against SAP).
+         (classic Takeda).
 
-    VALIDATED against SAP (Grav -> Grav-1 -> Grav-2 -> Grav-3): backbone loading,
-    unload line, residual strain, reload toward a never-loaded side's first kink,
-    reload toward the largest previous strain, unload from a reload branch.
+    VALIDATED against cyclic benchmark series (Grav -> Grav-1 -> Grav-2 -> Grav-3):
+    backbone loading, unload line, residual strain, reload toward a never-loaded
+    side's first kink, reload toward the largest previous strain, unload from a
+    reload branch.
     NOT YET VALIDATED: reversal before reaching zero stress (partial cycles),
     and cycles that go PAST the previous peak on the opposite side after an
-    earlier larger excursion (needs a +/- amplitude-growing SAP run).
+    earlier larger excursion.
 
 UNITS: whatever the backbone uses (the solver's backbones are SI, Pa).
 """

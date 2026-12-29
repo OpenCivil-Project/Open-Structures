@@ -23,7 +23,7 @@ class DisplayReactionsDialog(QDialog):
         self.base_path = base_path
 
         self.envelope_combo = QComboBox()
-        self.envelope_combo.addItems(["Max", "Min"])
+        self.envelope_combo.addItems(["Max", "Min", "Abs Max"])
         
         self.init_ui()
         self.load_last_settings()
@@ -49,7 +49,7 @@ class DisplayReactionsDialog(QDialog):
         grp_type.setLayout(vbox_type)
         main_layout.addWidget(grp_type)
 
-        grp_env = QGroupBox("Envelope (LTHA / Combos)")
+        grp_env = QGroupBox("Envelope (Time History / Combos)")
         vbox_env = QVBoxLayout()
         vbox_env.addWidget(self.envelope_combo)
         grp_env.setLayout(vbox_env)
@@ -93,7 +93,9 @@ class DisplayReactionsDialog(QDialog):
             else:
                 self.radio_arrows.setChecked(True)
 
-            env_idx = self.envelope_combo.findText(settings.get('envelope', 'max').capitalize())
+            saved_env = str(settings.get('envelope', 'max')).strip().lower()
+            env_label = "Abs Max" if saved_env == "abs" else saved_env.capitalize()
+            env_idx = self.envelope_combo.findText(env_label)
             if env_idx >= 0:
                 self.envelope_combo.setCurrentIndex(env_idx)
 
@@ -105,7 +107,8 @@ class DisplayReactionsDialog(QDialog):
     def on_apply(self):
         """Packages the current UI states into a dictionary and emits the signal."""
         display_type = 'tabulated' if self.radio_tabulated.isChecked() else 'arrows'
-        envelope = self.envelope_combo.currentText().lower()
+        raw_env = self.envelope_combo.currentText().strip().lower()
+        envelope = 'abs' if 'abs' in raw_env else raw_env
         sign_conv = 'structure_on_ground' if self.radio_struct.isChecked() else 'ground_on_structure'
 
         settings = {

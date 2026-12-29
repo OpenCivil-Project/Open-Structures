@@ -429,7 +429,7 @@ class ForceDiagramBuilder:
             return self._compute_opensees_nvm(active_results)
                                                                    
         res_info = active_results.get("info", {})
-        is_ltha = res_info.get("type") == "Linear Time History Analysis"
+        is_ltha = res_info.get("type") in ("Linear Time History Analysis", "Time History")
         
         if is_ltha:
             results = {}

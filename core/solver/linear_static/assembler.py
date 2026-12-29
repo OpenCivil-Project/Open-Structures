@@ -11,6 +11,7 @@ from core.nonprismatic import (
     compute_nonprismatic_point_fef,
     compute_nonprismatic_varying_fef,
 )
+from core.frame_axes import parse_frame_load_direction
 
 class GlobalAssembler:
     def __init__(self, data_manager,export_path=None, exact_releases=False):
@@ -47,6 +48,48 @@ class GlobalAssembler:
         elif active_dia:
             print("Assembler: Applying Diaphragm Constraints (penalty, legacy)...")
             self._apply_diaphragm_constraints()
+
+        if getattr(self.dm, 'has_rotated_nodes', False):
+            if self.T is None:
+                self.T = self.dm.Q_joint.tocsr()
+                self.kept_dofs = list(range(self.dm.total_dofs))
+            else:
+                kept_set = set(self.kept_dofs)
+                col_of = {dof: c for c, dof in enumerate(self.kept_dofs)}
+                n_red = len(self.kept_dofs)
+                Q_kept = lil_matrix((n_red, n_red))
+                for node in self.dm.nodes:
+                    s = node['idx'] * 6
+                    node_kept = [i for i in range(6) if (s + i) in kept_set]
+                    if not node_kept:
+                        continue
+                    T_j = node.get('T_joint')
+                    if T_j is None:
+                        for i in node_kept:
+                            c = col_of[s + i]
+                            Q_kept[c, c] = 1.0
+                    elif len(node_kept) == 6:
+                        Rt = T_j.T
+                        for r_i in range(6):
+                            for c_i in range(6):
+                                if abs(Rt[r_i, c_i]) > 0.0:
+                                    Q_kept[col_of[s + r_i], col_of[s + c_i]] = Rt[r_i, c_i]
+                    else:
+                        # Diaphragm slave node with rotated local axes: allow only when
+                        # rotation decouples kept (out-of-plane) DOFs from eliminated DOFs.
+                        elim_loc = [i for i in range(6) if i not in node_kept]
+                        Rt = T_j.T
+                        if any(abs(Rt[e, k]) > 1e-9 or abs(Rt[k, e]) > 1e-9 for e in elim_loc for k in node_kept):
+                            raise SolverException(
+                                "E205",
+                                f"Rotated joint local axes on diaphragm slave Node {node['id']} "
+                                f"couple into slaved diaphragm DOFs.",
+                            )
+                        for r_i in node_kept:
+                            for c_i in node_kept:
+                                if abs(Rt[r_i, c_i]) > 0.0:
+                                    Q_kept[col_of[s + r_i], col_of[s + c_i]] = Rt[r_i, c_i]
+                self.T = (self.T @ Q_kept.tocsr()).tocsr()
 
         needs_mass = False
         active_patterns = [p[0] for p in self.dm.load_case['patterns']]
@@ -163,6 +206,87 @@ class GlobalAssembler:
             K_coo = coo_matrix((n, n))
 
         self.K = K_coo.tolil()
+
+    def build_element_damping_matrix(self):
+        """Assemble discrete viscous damping matrix C_elem from links and joint springs."""
+        rows_buf, cols_buf, data_buf = [], [], []
+
+        def add_block(dof_map, block):
+            arr = np.asarray(block, dtype=float)
+            if not np.any(arr != 0.0):
+                return
+            dof_arr = np.asarray(dof_map)
+            r_idx, c_idx = np.meshgrid(dof_arr, dof_arr, indexing='ij')
+            rows_buf.append(r_idx.ravel())
+            cols_buf.append(c_idx.ravel())
+            data_buf.append(arr.ravel())
+
+        no_fix = [False] * 6
+        for link in self.dm.links_1j:
+            prop = link['property']
+            c_mat = prop.get('damping')
+            if c_mat is None or not np.any(np.asarray(c_mat) != 0.0):
+                continue
+            c_local = get_link_stiffness_matrix(c_mat, no_fix, num_joints=1)
+            start_idx = link['node_idx'] * 6
+            add_block(list(range(start_idx, start_idx + 6)), c_local)
+
+        for link in self.dm.links_2j:
+            prop = link['property']
+            c_mat = prop.get('damping')
+            if c_mat is None or not np.any(np.asarray(c_mat) != 0.0):
+                continue
+            c_local = get_link_stiffness_matrix(c_mat, no_fix, num_joints=2)
+            idx_i, idx_j = link['node_indices']
+            L = np.linalg.norm(link['p2'] - link['p1'])
+            R_3x3 = get_rotation_matrix(link['p1'], link['p2'], link['beta'])
+            T_rot = np.zeros((12, 12))
+            for i in range(4):
+                T_rot[i * 3:(i + 1) * 3, i * 3:(i + 1) * 3] = R_3x3
+            T_ecc = get_eccentricity_matrix([0.0, 0.0, 0.0], [-L, 0.0, 0.0])
+            T_total = T_ecc @ T_rot
+            c_global = T_total.T @ c_local @ T_total
+            start_i = idx_i * 6
+            start_j = idx_j * 6
+            dof_map = list(range(start_i, start_i + 6)) + list(range(start_j, start_j + 6))
+            add_block(dof_map, c_global)
+
+        for node in self.dm.nodes:
+            c_spr = node.get('spring_damping_matrix')
+            if c_spr is not None:
+                start_idx = node['idx'] * 6
+                add_block(list(range(start_idx, start_idx + 6)), c_spr)
+
+        n = self.dm.total_dofs
+        if data_buf:
+            return coo_matrix(
+                (np.concatenate(data_buf), (np.concatenate(rows_buf), np.concatenate(cols_buf))),
+                shape=(n, n),
+            ).tocsc()
+        return coo_matrix((n, n)).tocsc()
+
+    def build_rayleigh_frame_stiffness(self):
+        """Assemble stiffness of frames and shells only (for Rayleigh beta_K damping)."""
+        rows_buf, cols_buf, data_buf = [], [], []
+
+        def add_block(dof_map, block):
+            dof_arr = np.asarray(dof_map)
+            r_idx, c_idx = np.meshgrid(dof_arr, dof_arr, indexing='ij')
+            rows_buf.append(r_idx.ravel())
+            cols_buf.append(c_idx.ravel())
+            data_buf.append(np.asarray(block).ravel())
+
+        self._build_beam_stiffness_batched(rows_buf, cols_buf, data_buf)
+        for sh in getattr(self.dm, 'shells', []):
+            add_block(sh.dof_map, sh.k_global)
+
+        n = self.dm.total_dofs
+        if data_buf:
+            return coo_matrix(
+                (np.concatenate(data_buf), (np.concatenate(rows_buf), np.concatenate(cols_buf))),
+                shape=(n, n),
+            ).tocsc()
+        return coo_matrix((n, n)).tocsc()
 
     def _hinge_zero_state_stiffness(self, el, hd, k_elastic, R=None, node_idx=None):
         """Local 12x12 stiffness of an element carrying a fiber hinge, evaluated at ZERO
@@ -882,18 +1006,15 @@ class GlobalAssembler:
         elif load['type'] == 'member_point':
             P_val = load['force'] * scale
             
-            idx_dir, sign = self._parse_load_direction(load['dir'])
+            coord_sys = load.get('coord', 'Global')
+            idx_dir, sign, is_local = self._parse_load_direction(load['dir'], coord_sys)
             if idx_dir is None: return None
             
             vec_defined = np.zeros(3)
             vec_defined[idx_dir] = 1.0 * sign * P_val
 
-            coord_sys = load.get('coord', 'Global')
-            if "GRAVITY" in str(load['dir']).upper(): coord_sys = 'Global'
-            
-            if coord_sys == 'Global':
-
-                P_local = R_3x3 @ vec_defined 
+            if not is_local:
+                P_local = R_3x3 @ vec_defined
             else:
                 P_local = vec_defined
             
@@ -977,23 +1098,16 @@ class GlobalAssembler:
 
         return fef_global, fef_local, idx_i, idx_j
 
-    def _parse_load_direction(self, dir_str):
+    def _parse_load_direction(self, dir_str, coord_sys='Global'):
         """
-        Robustly maps a direction string to a vector index and sign.
-        Returns: (index, sign)
-        index: 0=X, 1=Y, 2=Z
+        Robustly maps a direction string and coordinate system to an internal
+        axis index, sign, and effective-local flag.
+        Returns: (index, sign, is_local)
         """
-        d = str(dir_str).upper()                         
-        
-        if "GRAVITY" in d: 
-            return 2, -1.0
-            
-        if "X" in d or "1" in d: return 0, 1.0
-        if "Y" in d or "2" in d: return 1, 1.0
-        if "Z" in d or "3" in d: return 2, 1.0
-        
-        print(f"Warning: Unknown load direction '{dir_str}'. Defaulting to Zero.")
-        return None, 0.0
+        idx, sign, is_local = parse_frame_load_direction(dir_str, coord_sys, gravity_sign=-1.0)
+        if idx is None:
+            print(f"Warning: Unknown load direction '{dir_str}'. Defaulting to Zero.")
+        return idx, sign, is_local
 
     def _apply_projection_factor(self, w_local, p1, p2, L_total, coord_system):
         """
@@ -1050,17 +1164,15 @@ class GlobalAssembler:
             
         dir_str = str(load.get('load_direction', 'Gravity')).upper()
         coord_sys = str(load.get('coord', 'Global')).upper()
+        idx_dir, sign_dir, is_loc = parse_frame_load_direction(dir_str, coord_sys, gravity_sign=1.0)
         
         w_vectors_local = []
         for m in mags:
             vec = np.zeros(3)
-                                                                                       
-            if "GRAVITY" in dir_str: vec[2] = m
-            elif "X" in dir_str or "1" in dir_str: vec[0] = m
-            elif "Y" in dir_str or "2" in dir_str: vec[1] = m
-            elif "Z" in dir_str or "3" in dir_str: vec[2] = m
+            if idx_dir is not None:
+                vec[idx_dir] = sign_dir * m
                 
-            if coord_sys == 'GLOBAL':
+            if not is_loc:
                 vec_local = R_3x3 @ vec
             else:
                 vec_local = vec

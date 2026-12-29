@@ -1,9 +1,12 @@
 import math
 import numpy as np
 from core.properties import Section
+from core.joint_axes import is_joint_rotated, joint_rotation_matrix, normalize_joint_angles
 
 class Node:
-    def __init__(self, id: int, x: float, y: float, z: float):
+    def __init__(self, id: int, x: float, y: float, z: float,
+                 local_axes_angles=(0.0, 0.0, 0.0),
+                 spring_coord_system: str = "LOCAL"):
         self.id = int(id)
         self.label = f"N{self.id}"
         self.x = float(x)
@@ -13,6 +16,17 @@ class Node:
         self.restraints = [False] * 6 
         self.diaphragm_name = None
         self.mass = None
+        self.spring_damping_matrix = None
+        self.local_axes_angles = normalize_joint_angles(local_axes_angles)
+        self.spring_coord_system = str(spring_coord_system or "LOCAL").strip().upper()
+
+    @property
+    def is_rotated(self) -> bool:
+        return is_joint_rotated(getattr(self, "local_axes_angles", None))
+
+    def get_local_axes(self) -> np.ndarray:
+        """Return 3x3 Global-to-Local rotation matrix (rows = e1, e2, e3)."""
+        return joint_rotation_matrix(getattr(self, "local_axes_angles", None))
 
     def get_coords(self):
         return np.array([self.x, self.y, self.z])
@@ -308,11 +322,35 @@ class AreaElement:
     """
     Represents a finite element area (Shell, Plane, or Asolid).
     """
-    def __init__(self, element_id, nodes, section):
+    def __init__(self, element_id, nodes, section,
+                 local_axis_angle: float = 0.0,
+                 reverse_local_3: bool = False):
         self.id = int(element_id)
         self.label = f"A{self.id}"
         self.nodes = nodes                                                      
         self.section = section                                          
+        self.local_axis_angle = float(local_axis_angle or 0.0)
+        self.reverse_local_3 = bool(reverse_local_3)
+
+    def get_local_axes(self, nodes_map=None):
+        """Return 3x3 area local axes [e1, e2, e3] using effective angle and reverse_local_3."""
+        from app.graphic.area_load_axes import area_load_axes
+
+        pts = []
+        for item in self.nodes:
+            if hasattr(item, "x"):
+                pts.append([item.x, item.y, item.z])
+            elif nodes_map is not None and item in nodes_map:
+                n = nodes_map[item]
+                pts.append([n.x, n.y, n.z])
+        if len(pts) < 3:
+            return None
+        return area_load_axes(
+            pts,
+            self.section,
+            local_axis_angle=getattr(self, "local_axis_angle", 0.0),
+            reverse_local_3=getattr(self, "reverse_local_3", False),
+        )
 
     def __repr__(self):
         return f"AreaElement({self.id}, sec={self.section.name})"

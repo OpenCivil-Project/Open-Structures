@@ -5,8 +5,8 @@ import math
 import os
 
 import numpy as np
-from PyQt6.QtCore import QPointF, Qt
-from PyQt6.QtGui import QColor, QPainter, QPen
+from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPolygonF
 from PyQt6.QtWidgets import (QAbstractItemView, QDialog, QHBoxLayout, QHeaderView,
                              QLabel, QMessageBox, QPushButton, QStyledItemDelegate,
                              QTableWidget, QTableWidgetItem, QVBoxLayout)
@@ -17,6 +17,24 @@ from app.ui.theme import (COLORS, apply_dialog_style, off_theme_changed,
 
 
 WAVEFORM_ROLE = Qt.ItemDataRole.UserRole + 1
+WAVEFORM_META_ROLE = Qt.ItemDataRole.UserRole + 2
+
+
+def _function_badge(data: dict) -> str:
+    d = data or {}
+    ftype = str(d.get("type", "FromFile"))
+    params = d.get("params") or {}
+    if ftype == "Pulse":
+        shape = d.get("pulse_shape") or params.get("pulse_shape")
+        return f"{shape} Pulse" if shape else "Pulse"
+    if ftype == "RampHold":
+        return "Ramp / Step"
+    if ftype == "Sine":
+        wave = d.get("wave") or params.get("wave") or "Sine"
+        return f"{wave} Wave"
+    if ftype == "UserPoints":
+        return "User Points"
+    return "Record"
 
 
 def record_preview(data, buckets=240):
@@ -45,29 +63,78 @@ class WaveformDelegate(QStyledItemDelegate):
         extrema, _count, pga = index.data(WAVEFORM_ROLE) or ((), 0, None)
         if not extrema:
             return
-        rect = option.rect.adjusted(10, 9, -10, -9)
+        outer = option.rect.adjusted(10, 7, -10, -7)
+        plot_rect = outer.adjusted(4, 6, -4, -6)
+        if plot_rect.width() <= 4 or plot_rect.height() <= 4:
+            return
+
+        v_min = min(0.0, min(low for low, _ in extrema))
+        v_max = max(0.0, max(high for _, high in extrema))
+        span = v_max - v_min
+
+        def map_y(v: float) -> float:
+            if span <= 1e-15:
+                return float(plot_rect.center().y())
+            return float(plot_rect.bottom()) - ((v - v_min) / span) * float(plot_rect.height())
+
         painter.save()
-        painter.setClipRect(rect)
+        painter.setClipRect(outer)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        mid_y = rect.center().y()
-        painter.setPen(QPen(QColor(COLORS["border"]), 0.8))
-        painter.drawLine(QPointF(rect.left(), mid_y), QPointF(rect.right(), mid_y))
-        painter.setPen(QPen(QColor(COLORS["accent"]), 1.0))
-        scale = (rect.height() / 2.0) / pga if pga else 0.0
-        previous = None
+
+        y0 = map_y(0.0)
+        zero_pen = QPen(QColor(COLORS["border"]), 1.0, Qt.PenStyle.DashLine)
+        painter.setPen(zero_pen)
+        painter.drawLine(QPointF(plot_rect.left(), y0), QPointF(plot_rect.right(), y0))
+
         denominator = max(1, len(extrema) - 1)
-        for i, (low, high) in enumerate(extrema):
-            x = rect.left() + rect.width() * i / denominator
-            bottom = QPointF(x, mid_y - low * scale)
-            top = QPointF(x, mid_y - high * scale)
-            if low != high:
-                painter.drawLine(bottom, top)
-            center = QPointF(x, mid_y - (low + high) * 0.5 * scale)
-            if previous is not None:
-                painter.drawLine(previous, center)
-            else:
-                painter.drawPoint(center)
-            previous = center
+        xs = [plot_rect.left() + plot_rect.width() * i / denominator for i in range(len(extrema))]
+        mids = [QPointF(xs[i], map_y(0.5 * (low + high))) for i, (low, high) in enumerate(extrema)]
+
+        accent = QColor(COLORS["accent"])
+        if len(mids) >= 2:
+            fill_color = QColor(accent)
+            fill_color.setAlpha(38)
+            poly = QPolygonF()
+            poly.append(QPointF(xs[0], y0))
+            for pt in mids:
+                poly.append(pt)
+            poly.append(QPointF(xs[-1], y0))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(fill_color))
+            painter.drawPolygon(poly)
+
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        bucket_pen = QPen(accent, 1.0)
+        curve_pen = QPen(accent, 1.8)
+        curve_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        curve_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+
+        has_buckets = any(low != high for low, high in extrema)
+        if has_buckets:
+            painter.setPen(bucket_pen)
+            for i, (low, high) in enumerate(extrema):
+                if low != high:
+                    painter.drawLine(QPointF(xs[i], map_y(low)), QPointF(xs[i], map_y(high)))
+
+        painter.setPen(curve_pen)
+        if len(mids) == 1:
+            painter.drawPoint(mids[0])
+        else:
+            painter.drawPolyline(QPolygonF(mids))
+
+        badge = index.data(WAVEFORM_META_ROLE)
+        if badge and outer.width() > 180:
+            font = QFont(painter.font())
+            font.setPointSize(max(7, font.pointSize() - 1))
+            painter.setFont(font)
+            badge_color = QColor(COLORS.get("text_secondary", COLORS["border"]))
+            badge_color.setAlpha(185)
+            painter.setPen(badge_color)
+            painter.drawText(
+                QRectF(outer.left(), outer.top(), outer.width() - 4, 16),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop,
+                str(badge),
+            )
         painter.restore()
 
 
@@ -107,11 +174,14 @@ class TimeHistoryManagerDialog(QDialog):
 
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels([
-            "Function", "Acceleration record", "Time step (s)", "Duration (s)",
+            "Function", "Function waveform", "Time step (s)", "Duration (s)",
             "PGA",
         ])
         self.table.horizontalHeaderItem(1).setToolTip(
-            "Each preview is fitted to its record's peak acceleration."
+            "Preview fitted to each function's full amplitude range with zero baseline."
+        )
+        self.table.horizontalHeaderItem(4).setToolTip(
+            "Peak absolute value (PGA for ground acceleration, peak factor for dynamic load functions)."
         )
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -119,7 +189,7 @@ class TimeHistoryManagerDialog(QDialog):
         self.table.setAlternatingRowColors(True)
         self.table.setShowGrid(False)
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(62)
+        self.table.verticalHeader().setDefaultSectionSize(72)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
@@ -132,7 +202,10 @@ class TimeHistoryManagerDialog(QDialog):
         self.table.itemDoubleClicked.connect(lambda _item: self.modify_function())
         layout.addWidget(self.table, 1)
 
-        self.lbl_empty = QLabel("No time history functions. Add a function to import an acceleration record.")
+        self.lbl_empty = QLabel(
+            "No time history functions defined. Click 'Add Function...' to create a dynamic pulse, "
+            "ramp, sine wave, user curve, or import a record."
+        )
         self.lbl_empty.setWordWrap(True)
         layout.addWidget(self.lbl_empty)
         footer = QHBoxLayout()
@@ -199,6 +272,7 @@ class TimeHistoryManagerDialog(QDialog):
             _extrema, count, pga = preview
             waveform = QTableWidgetItem("" if count else "No cached data")
             waveform.setData(WAVEFORM_ROLE, preview)
+            waveform.setData(WAVEFORM_META_ROLE, _function_badge(data))
             path = data.get("file_path", "")
             waveform.setToolTip(f"{count:,} samples" + (f"\n{os.path.basename(path)}" if path else ""))
             self.table.setItem(row, 1, waveform)
@@ -266,9 +340,13 @@ class TimeHistoryManagerDialog(QDialog):
         origin = self._origins.get(name)
         if origin is None:
             return []
-        return [case_name for case_name, case in getattr(self.model, "load_cases", {}).items()
-                if any(len(load) >= 2 and load[1] == origin
-                       for load in getattr(case, "ltha_loads", []))]
+        used = []
+        for case_name, case in getattr(self.model, "load_cases", {}).items():
+            for attr in ("ltha_loads", "th_loads", "th_pattern_loads"):
+                if any(len(load) >= 2 and load[1] == origin for load in getattr(case, attr, []) or []):
+                    used.append(case_name)
+                    break
+        return used
 
     def delete_function(self):
         selected = self.selected_names()
@@ -296,26 +374,29 @@ class TimeHistoryManagerDialog(QDialog):
                    if origin is not None and origin != name}
         updates = []
         for case in getattr(self.model, "load_cases", {}).values():
-            loads = getattr(case, "ltha_loads", [])
-            if any(len(load) >= 2 and load[1] in renames for load in loads):
-                replaced = []
-                for load in loads:
-                    if len(load) >= 2 and load[1] in renames:
-                        values = list(load)
-                        values[1] = renames[load[1]]
-                        replaced.append(tuple(values) if isinstance(load, tuple) else values)
-                    else:
-                        replaced.append(load)
-                updates.append((case, loads, replaced))
+            for attr in ("ltha_loads", "th_loads", "th_pattern_loads"):
+                loads = getattr(case, attr, None)
+                if not loads:
+                    continue
+                if any(len(load) >= 2 and load[1] in renames for load in loads):
+                    replaced = []
+                    for load in loads:
+                        if len(load) >= 2 and load[1] in renames:
+                            values = list(load)
+                            values[1] = renames[load[1]]
+                            replaced.append(tuple(values) if isinstance(load, tuple) else values)
+                        else:
+                            replaced.append(load)
+                    updates.append((case, attr, loads, replaced))
         functions = getattr(self.model, "th_functions", None)
         if functions is None:
             self.model.th_functions = dict(self._draft_functions)
         else:
             functions.clear()
             functions.update(self._draft_functions)
-        for case, loads, replaced in updates:
+        for case, attr, loads, replaced in updates:
             if isinstance(loads, list):
                 loads[:] = replaced
             else:
-                case.ltha_loads = replaced
+                setattr(case, attr, replaced)
         super().accept()

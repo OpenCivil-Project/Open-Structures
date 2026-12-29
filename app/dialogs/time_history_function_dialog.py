@@ -4,11 +4,15 @@ import numpy as np
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
                              QLineEdit, QGroupBox, QPushButton, QFormLayout,
                              QMessageBox, QFileDialog, QSpinBox, QRadioButton,
-                             QButtonGroup, QWidget)
+                             QButtonGroup, QWidget, QComboBox, QStackedWidget,
+                             QTableWidget, QTableWidgetItem, QHeaderView)
 from PyQt6.QtCore import QSignalBlocker, Qt
 from app.ui.function_plot import FunctionPlot
 from app.ui.theme import (apply_dialog_style,
                           on_theme_changed, off_theme_changed)
+from core.time_history_functions import (
+    generate_function_samples, make_synthetic_function_dict, sample_curve_uniform,
+)
 from core.time_history_window import first_sample_at_or_after, sample_interval, trim_window
 
 class TimeHistoryFunctionDialog(QDialog):
@@ -59,7 +63,22 @@ class TimeHistoryFunctionDialog(QDialog):
         form_name = QFormLayout()
         self.input_name = QLineEdit("THFUNC1")
         form_name.addRow("Function Name:", self.input_name)
+        self.combo_source = QComboBox()
+        self.combo_source.addItem("From File", "FromFile")
+        self.combo_source.addItem("Ramp / Step / Release", "RampHold")
+        self.combo_source.addItem("Pulse (Rect / Tri / Half-Sine)", "Pulse")
+        self.combo_source.addItem("Harmonic (Sine / Cosine)", "Sine")
+        self.combo_source.addItem("User Points (t, value)", "UserPoints")
+        form_name.addRow("Function Type:", self.combo_source)
         left.addLayout(form_name)
+
+        self.source_stack = QStackedWidget()
+        left.addWidget(self.source_stack, stretch=1)
+
+        page_file = QWidget()
+        file_lay = QVBoxLayout(page_file)
+        file_lay.setContentsMargins(0, 0, 0, 0)
+        file_lay.setSpacing(10)
 
         grp_file = QGroupBox("Function File")
         f_file = QFormLayout(grp_file)
@@ -95,7 +114,7 @@ class TimeHistoryFunctionDialog(QDialog):
         self.spin_col.valueChanged.connect(self._reload_and_plot)
         f_file.addRow("Acceleration Column (0-based):", self.spin_col)
 
-        left.addWidget(grp_file)
+        file_lay.addWidget(grp_file)
 
         grp_vals = QGroupBox("Values are:")
         f_vals = QVBoxLayout(grp_vals)
@@ -118,7 +137,7 @@ class TimeHistoryFunctionDialog(QDialog):
         f_vals.addLayout(h_dt)
         f_vals.addWidget(self.radio_time)
 
-        left.addWidget(grp_vals)
+        file_lay.addWidget(grp_vals)
 
         grp_trim = QGroupBox("Time Window (Optional Trim)")
         f_trim = QFormLayout(grp_trim)
@@ -133,12 +152,145 @@ class TimeHistoryFunctionDialog(QDialog):
         self.btn_reset_trim.setAutoDefault(False)
         f_trim.addRow("", self.btn_reset_trim)
         f_trim.setAlignment(self.btn_reset_trim, Qt.AlignmentFlag.AlignLeft)
-        left.addWidget(grp_trim)
+        file_lay.addWidget(grp_trim)
+        file_lay.addStretch()
         self.input_trim_start.textChanged.connect(self._update_graph)
         self.input_trim_end.textChanged.connect(self._update_graph)
         self.btn_reset_trim.clicked.connect(self._reset_trim)
         self.radio_time.toggled.connect(self._reload_and_plot)
-        left.addStretch()
+        self.source_stack.addWidget(page_file)
+
+        # Page 1: Ramp / Step / Release
+        page_ramp = QWidget()
+        ramp_lay = QVBoxLayout(page_ramp)
+        ramp_lay.setContentsMargins(0, 0, 0, 0)
+        grp_ramp = QGroupBox("Ramp / Hold / Release Parameters")
+        f_ramp = QFormLayout(grp_ramp)
+        self.rh_t_start = QLineEdit("0.0")
+        self.rh_t_rise = QLineEdit("0.5")
+        self.rh_t_hold = QLineEdit("1.0")
+        self.rh_t_fall = QLineEdit("0.0")
+        self.rh_t_tail = QLineEdit("2.0")
+        self.rh_amp = QLineEdit("1.0")
+        self.rh_dt = QLineEdit("0.005")
+        f_ramp.addRow("Start Time (s):", self.rh_t_start)
+        f_ramp.addRow("Rise Time (s, 0 = step):", self.rh_t_rise)
+        f_ramp.addRow("Hold Duration (s):", self.rh_t_hold)
+        f_ramp.addRow("Release / Fall Time (s, 0 = instant):", self.rh_t_fall)
+        f_ramp.addRow("Free-Vibration Tail (s):", self.rh_t_tail)
+        f_ramp.addRow("Amplitude:", self.rh_amp)
+        f_ramp.addRow("Nominal Time Step (s):", self.rh_dt)
+        self.btn_rh_to_pts = QPushButton("Convert to Editable Points...")
+        self.btn_rh_to_pts.setObjectName("secondary")
+        self.btn_rh_to_pts.clicked.connect(self._convert_current_to_user_points)
+        f_ramp.addRow("", self.btn_rh_to_pts)
+        for w in (self.rh_t_start, self.rh_t_rise, self.rh_t_hold, self.rh_t_fall,
+                  self.rh_t_tail, self.rh_amp, self.rh_dt):
+            w.textChanged.connect(self._update_graph)
+        ramp_lay.addWidget(grp_ramp)
+        ramp_lay.addStretch()
+        self.source_stack.addWidget(page_ramp)
+
+        # Page 2: Pulse
+        page_pulse = QWidget()
+        pulse_lay = QVBoxLayout(page_pulse)
+        pulse_lay.setContentsMargins(0, 0, 0, 0)
+        grp_pulse = QGroupBox("Pulse Parameters")
+        f_pulse = QFormLayout(grp_pulse)
+        self.pulse_shape = QComboBox()
+        self.pulse_shape.addItems(["Rectangular", "Triangular", "Half-Sine"])
+        self.pulse_t_start = QLineEdit("0.0")
+        self.pulse_dur = QLineEdit("0.5")
+        self.pulse_amp = QLineEdit("1.0")
+        self.pulse_tail = QLineEdit("2.0")
+        self.pulse_dt = QLineEdit("0.005")
+        f_pulse.addRow("Shape:", self.pulse_shape)
+        f_pulse.addRow("Start Time (s):", self.pulse_t_start)
+        f_pulse.addRow("Pulse Duration td (s):", self.pulse_dur)
+        f_pulse.addRow("Amplitude:", self.pulse_amp)
+        f_pulse.addRow("Free-Vibration Tail (s):", self.pulse_tail)
+        f_pulse.addRow("Nominal Time Step (s):", self.pulse_dt)
+        self.btn_pulse_to_pts = QPushButton("Convert to Editable Points...")
+        self.btn_pulse_to_pts.setObjectName("secondary")
+        self.btn_pulse_to_pts.clicked.connect(self._convert_current_to_user_points)
+        f_pulse.addRow("", self.btn_pulse_to_pts)
+        self.pulse_shape.currentTextChanged.connect(self._update_graph)
+        for w in (self.pulse_t_start, self.pulse_dur, self.pulse_amp, self.pulse_tail, self.pulse_dt):
+            w.textChanged.connect(self._update_graph)
+        pulse_lay.addWidget(grp_pulse)
+        pulse_lay.addStretch()
+        self.source_stack.addWidget(page_pulse)
+
+        # Page 3: Harmonic (Sine / Cosine)
+        page_sine = QWidget()
+        sine_lay = QVBoxLayout(page_sine)
+        sine_lay.setContentsMargins(0, 0, 0, 0)
+        grp_sine = QGroupBox("Harmonic Parameters")
+        f_sine = QFormLayout(grp_sine)
+        self.sine_wave = QComboBox()
+        self.sine_wave.addItems(["Sine", "Cosine"])
+        self.sine_t_start = QLineEdit("0.0")
+        self.sine_freq = QLineEdit("1.0")
+        self.sine_cycles = QLineEdit("5.0")
+        self.sine_amp = QLineEdit("1.0")
+        self.sine_phase = QLineEdit("0.0")
+        self.sine_tail = QLineEdit("0.0")
+        self.sine_dt = QLineEdit("0.005")
+        f_sine.addRow("Wave:", self.sine_wave)
+        f_sine.addRow("Start Time (s):", self.sine_t_start)
+        f_sine.addRow("Frequency (Hz):", self.sine_freq)
+        f_sine.addRow("Number of Cycles:", self.sine_cycles)
+        f_sine.addRow("Amplitude:", self.sine_amp)
+        f_sine.addRow("Phase (deg):", self.sine_phase)
+        f_sine.addRow("Free-Vibration Tail (s):", self.sine_tail)
+        f_sine.addRow("Nominal Time Step (s):", self.sine_dt)
+        self.btn_sine_to_pts = QPushButton("Convert to Editable Points...")
+        self.btn_sine_to_pts.setObjectName("secondary")
+        self.btn_sine_to_pts.clicked.connect(self._convert_current_to_user_points)
+        f_sine.addRow("", self.btn_sine_to_pts)
+        self.sine_wave.currentTextChanged.connect(self._update_graph)
+        for w in (self.sine_t_start, self.sine_freq, self.sine_cycles, self.sine_amp,
+                  self.sine_phase, self.sine_tail, self.sine_dt):
+            w.textChanged.connect(self._update_graph)
+        sine_lay.addWidget(grp_sine)
+        sine_lay.addStretch()
+        self.source_stack.addWidget(page_sine)
+
+        # Page 4: User Points (t, value)
+        page_pts = QWidget()
+        pts_lay = QVBoxLayout(page_pts)
+        pts_lay.setContentsMargins(0, 0, 0, 0)
+        grp_pts = QGroupBox("Piecewise-Linear (Time, Value) Points")
+        v_pts = QVBoxLayout(grp_pts)
+        h_pdt = QHBoxLayout()
+        h_pdt.addWidget(QLabel("Nominal Time Step (s):"))
+        self.pts_dt = QLineEdit("0.005")
+        self.pts_dt.setFixedWidth(90)
+        self.pts_dt.textChanged.connect(self._update_graph)
+        h_pdt.addWidget(self.pts_dt)
+        h_pdt.addStretch()
+        v_pts.addLayout(h_pdt)
+
+        self.table_points = QTableWidget(0, 2)
+        self.table_points.setHorizontalHeaderLabels(["Time (s)", "Value"])
+        self.table_points.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table_points.itemChanged.connect(self._update_graph)
+        v_pts.addWidget(self.table_points, stretch=1)
+        self._set_user_points([(0.0, 0.0), (0.5, 1.0), (1.5, 1.0), (1.5, 0.0), (3.5, 0.0)])
+
+        h_pbtns = QHBoxLayout()
+        btn_add_pt = QPushButton("Add Row")
+        btn_del_pt = QPushButton("Delete Row")
+        btn_add_pt.clicked.connect(self._add_point_row)
+        btn_del_pt.clicked.connect(self._del_point_row)
+        h_pbtns.addStretch()
+        h_pbtns.addWidget(btn_add_pt)
+        h_pbtns.addWidget(btn_del_pt)
+        v_pts.addLayout(h_pbtns)
+        pts_lay.addWidget(grp_pts)
+        self.source_stack.addWidget(page_pts)
+
+        self.combo_source.currentIndexChanged.connect(self._on_source_changed)
 
         self.plot = FunctionPlot(self)
         self.plot.set_cursor_labels("t", "s", "a", "")
@@ -311,7 +463,134 @@ class TimeHistoryFunctionDialog(QDialog):
             first_sample=self._first_sample, trimmed_end=self._cached_end)
         return dt, selection, start, end
 
+    def _current_source_type(self):
+        return self.combo_source.currentData() or "FromFile"
+
+    def _on_source_changed(self, idx):
+        self.source_stack.setCurrentIndex(idx)
+        is_file = self._current_source_type() == "FromFile"
+        self.plot.set_cursor_labels("t", "s", "a" if is_file else "f", "")
+        self._update_graph()
+
+    def _set_user_points(self, points):
+        with QSignalBlocker(self.table_points):
+            self.table_points.setRowCount(0)
+            for t_v, f_v in points:
+                r = self.table_points.rowCount()
+                self.table_points.insertRow(r)
+                self.table_points.setItem(r, 0, QTableWidgetItem(f"{float(t_v):g}"))
+                self.table_points.setItem(r, 1, QTableWidgetItem(f"{float(f_v):g}"))
+
+    def _read_user_points(self):
+        pts = []
+        for r in range(self.table_points.rowCount()):
+            ti = self.table_points.item(r, 0)
+            vi = self.table_points.item(r, 1)
+            if ti is None or vi is None:
+                continue
+            ts, vs = ti.text().strip(), vi.text().strip()
+            if not ts and not vs:
+                continue
+            pts.append([float(ts), float(vs)])
+        return pts
+
+    def _add_point_row(self):
+        r = self.table_points.rowCount()
+        last_t = 0.0
+        if r > 0 and self.table_points.item(r - 1, 0):
+            try:
+                last_t = float(self.table_points.item(r - 1, 0).text()) + 0.5
+            except ValueError:
+                last_t = float(r) * 0.5
+        with QSignalBlocker(self.table_points):
+            self.table_points.insertRow(r)
+            self.table_points.setItem(r, 0, QTableWidgetItem(f"{last_t:g}"))
+            self.table_points.setItem(r, 1, QTableWidgetItem("0"))
+        self._update_graph()
+
+    def _del_point_row(self):
+        r = self.table_points.currentRow()
+        if r >= 0:
+            self.table_points.removeRow(r)
+            self._update_graph()
+
+    def _synthetic_params(self, ftype):
+        if ftype == "RampHold":
+            return {
+                "t_start": float(self.rh_t_start.text()),
+                "t_rise": float(self.rh_t_rise.text()),
+                "t_hold": float(self.rh_t_hold.text()),
+                "t_fall": float(self.rh_t_fall.text()),
+                "t_tail": float(self.rh_t_tail.text()),
+                "amplitude": float(self.rh_amp.text()),
+                "dt": float(self.rh_dt.text()),
+            }
+        if ftype == "Pulse":
+            return {
+                "pulse_shape": self.pulse_shape.currentText(),
+                "t_start": float(self.pulse_t_start.text()),
+                "pulse_duration": float(self.pulse_dur.text()),
+                "amplitude": float(self.pulse_amp.text()),
+                "t_tail": float(self.pulse_tail.text()),
+                "dt": float(self.pulse_dt.text()),
+            }
+        if ftype == "Sine":
+            return {
+                "wave": self.sine_wave.currentText(),
+                "t_start": float(self.sine_t_start.text()),
+                "frequency_hz": float(self.sine_freq.text()),
+                "cycles": float(self.sine_cycles.text()),
+                "amplitude": float(self.sine_amp.text()),
+                "phase_deg": float(self.sine_phase.text()),
+                "t_tail": float(self.sine_tail.text()),
+                "dt": float(self.sine_dt.text()),
+            }
+        if ftype == "UserPoints":
+            return {
+                "points": self._read_user_points(),
+                "dt": float(self.pts_dt.text()),
+            }
+        return {}
+
+    def _convert_current_to_user_points(self):
+        ftype = self._current_source_type()
+        try:
+            params = self._synthetic_params(ftype)
+            t, v, dt = generate_function_samples({"type": ftype, **params})
+        except ValueError as err:
+            QMessageBox.warning(self, "Invalid Parameters", str(err))
+            return
+        self._set_user_points(list(zip(t.tolist(), v.tolist())))
+        with QSignalBlocker(self.pts_dt):
+            self.pts_dt.setText(f"{dt:g}")
+        idx = self.combo_source.findData("UserPoints")
+        if idx >= 0:
+            self.combo_source.setCurrentIndex(idx)
+
     def _update_graph(self):
+        ftype = self._current_source_type()
+        if ftype != "FromFile":
+            try:
+                params = self._synthetic_params(ftype)
+                t, v, dt = generate_function_samples({"type": ftype, **params})
+            except ValueError as error:
+                self.plot.empty("Time (s)", "Function Value", str(error))
+                self._update_plot_title()
+                self._t, self._a = np.array([]), np.array([])
+                return
+            self.plot.prepare("Time (s)", "Function Value")
+            self._t, self._a = t, v
+            peak = float(np.max(np.abs(v))) if len(v) else 0.0
+            self.plot.finish(
+                t, v,
+                title=self.input_name.text().strip() or "Time history",
+                subtitle=f"{self.combo_source.currentText()}",
+                stats=f"{len(v)} points    Duration: {t[-1]:.3f} s    Peak |f|: {peak:.4g}",
+                linewidth=1.4,
+                zero_line=True,
+            )
+            return
+
         try:
             dt, selection, start, end = self._window()
         except ValueError as error:
@@ -344,21 +623,77 @@ class TimeHistoryFunctionDialog(QDialog):
     def populate(self, data: dict):
         """Fill the dialog from a saved data dict (for Modify/Show)."""
         self.input_name.setText(data.get("name", "THFUNC1"))
-        self.input_path.setText(data.get("file_path", ""))
-        # Read and draw once, after all file settings and both bounds are restored.
-        with (QSignalBlocker(self.input_dt), QSignalBlocker(self.spin_header),
-              QSignalBlocker(self.spin_col), QSignalBlocker(self.radio_time),
-              QSignalBlocker(self.input_trim_start), QSignalBlocker(self.input_trim_end)):
-            self.input_dt.setText(str(data.get("dt", 0.005)))
-            self.spin_header.setValue(data.get("header_skip", 0))
-            self.spin_col.setValue(data.get("accel_col", 0))
-            (self.radio_time if data.get("time_col_mode") else self.radio_equal).setChecked(True)
-            self.input_trim_start.setText(str(data.get("trim_start_s") or ""))
-            self.input_trim_end.setText(str(data.get("trim_end_s") or ""))
-        self._reload_and_plot(saved=data)
+        ftype = data.get("type") or ("UserPoints" if data.get("points") or data.get("times") else "FromFile")
+        idx = self.combo_source.findData(ftype)
+        if idx < 0:
+            idx = 0
+            ftype = "FromFile"
+        with QSignalBlocker(self.combo_source):
+            self.combo_source.setCurrentIndex(idx)
+        self.source_stack.setCurrentIndex(idx)
+        self.plot.set_cursor_labels("t", "s", "a" if ftype == "FromFile" else "f", "")
+
+        if ftype == "FromFile":
+            self.input_path.setText(data.get("file_path", ""))
+            # Read and draw once, after all file settings and both bounds are restored.
+            with (QSignalBlocker(self.input_dt), QSignalBlocker(self.spin_header),
+                  QSignalBlocker(self.spin_col), QSignalBlocker(self.radio_time),
+                  QSignalBlocker(self.input_trim_start), QSignalBlocker(self.input_trim_end)):
+                self.input_dt.setText(str(data.get("dt", 0.005)))
+                self.spin_header.setValue(data.get("header_skip", 0))
+                self.spin_col.setValue(data.get("accel_col", 0))
+                (self.radio_time if data.get("time_col_mode") else self.radio_equal).setChecked(True)
+                self.input_trim_start.setText(str(data.get("trim_start_s") or ""))
+                self.input_trim_end.setText(str(data.get("trim_end_s") or ""))
+            self._reload_and_plot(saved=data)
+            return
+
+        if ftype == "RampHold":
+            for w, k, d in (
+                (self.rh_t_start, "t_start", 0.0), (self.rh_t_rise, "t_rise", 0.5),
+                (self.rh_t_hold, "t_hold", 1.0), (self.rh_t_fall, "t_fall", 0.0),
+                (self.rh_t_tail, "t_tail", 0.0), (self.rh_amp, "amplitude", 1.0),
+                (self.rh_dt, "dt", 0.005),
+            ):
+                with QSignalBlocker(w):
+                    w.setText(f"{float(data.get(k, d)):g}")
+        elif ftype == "Pulse":
+            with QSignalBlocker(self.pulse_shape):
+                self.pulse_shape.setCurrentText(str(data.get("pulse_shape", "Rectangular")))
+            for w, k, d in (
+                (self.pulse_t_start, "t_start", 0.0), (self.pulse_dur, "pulse_duration", 0.5),
+                (self.pulse_amp, "amplitude", 1.0), (self.pulse_tail, "t_tail", 0.0),
+                (self.pulse_dt, "dt", 0.005),
+            ):
+                with QSignalBlocker(w):
+                    w.setText(f"{float(data.get(k, d)):g}")
+        elif ftype == "Sine":
+            with QSignalBlocker(self.sine_wave):
+                self.sine_wave.setCurrentText(str(data.get("wave", "Sine")))
+            for w, k, d in (
+                (self.sine_t_start, "t_start", 0.0), (self.sine_freq, "frequency_hz", 1.0),
+                (self.sine_cycles, "cycles", 5.0), (self.sine_amp, "amplitude", 1.0),
+                (self.sine_phase, "phase_deg", 0.0), (self.sine_tail, "t_tail", 0.0),
+                (self.sine_dt, "dt", 0.005),
+            ):
+                with QSignalBlocker(w):
+                    w.setText(f"{float(data.get(k, d)):g}")
+        elif ftype == "UserPoints":
+            with QSignalBlocker(self.pts_dt):
+                self.pts_dt.setText(f"{float(data.get('dt', 0.005)):g}")
+            pts = data.get("points")
+            if not pts and data.get("times") and data.get("values"):
+                pts = list(zip(data["times"], data["values"]))
+            self._set_user_points(pts or [(0.0, 0.0), (1.0, 1.0)])
+        self._update_graph()
 
     def get_data(self) -> dict:
         """Returns the data dict to store in model.th_functions."""
+        ftype = self._current_source_type()
+        if ftype != "FromFile":
+            return make_synthetic_function_dict(
+                self.input_name.text().strip(), ftype, self._synthetic_params(ftype)
+            )
         dt, selection, start, end = self._window()
         return {
             "type":          "FromFile",
@@ -377,6 +712,16 @@ class TimeHistoryFunctionDialog(QDialog):
         name = self.input_name.text().strip()
         if not name:
             QMessageBox.warning(self, "Error", "Function name cannot be empty.")
+            return
+
+        ftype = self._current_source_type()
+        if ftype != "FromFile":
+            try:
+                make_synthetic_function_dict(name, ftype, self._synthetic_params(ftype))
+            except ValueError as error:
+                QMessageBox.warning(self, "Invalid Function", str(error))
+                return
+            self.accept()
             return
 
         if not self._full_values.size and self.input_path.text().strip():

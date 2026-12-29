@@ -58,6 +58,7 @@ EXCLUDED_LOCAL = {
     "auth.db",
     "auth.email_service",
     "auth.encrypt_secrets",
+    "core.model_s2k",
 }
 
 

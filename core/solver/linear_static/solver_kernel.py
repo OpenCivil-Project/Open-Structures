@@ -28,11 +28,33 @@ def check_staged_stiffness(K_ff):
     if not np.all(np.isfinite(pivots)) or np.min(pivots) <= 1e-13 * max(1., float(np.max(pivots))):
         raise SolverException('E301', 'Staged model has a singular mechanism')
 
+def format_nodal_reaction_global(node, disp_glob, reac_glob, spring_disp=None):
+    """Return 6-vector global reaction [Fx..Mz] honoring rotated Joint Local Axes."""
+    disp_glob = np.asarray(disp_glob, dtype=float)
+    reac_glob = np.asarray(reac_glob, dtype=float)
+    spring_force = np.zeros(6, dtype=float)
+    K_spring = node.get('spring_matrix')
+    if K_spring is not None:
+        sd = disp_glob if spring_disp is None else np.asarray(spring_disp, dtype=float)
+        spring_force = -(K_spring @ sd)
+    restraints = node['restraints']
+    T_j = node.get('T_joint')
+    if T_j is None:
+        output_reac = np.zeros(6, dtype=float)
+        for i in range(6):
+            output_reac[i] = reac_glob[i] if restraints[i] else spring_force[i]
+        return output_reac
+    r_loc = T_j @ reac_glob
+    s_loc = T_j @ spring_force
+    out_loc = np.where(np.asarray(restraints, dtype=bool), r_loc, s_loc)
+    return T_j.T @ out_loc
+
+
 def build_imposed_displacements(dm, is_free):
     """
     Extracts Ground Displacements from the active load case, for a given
-    full-DOF is_free mask. Per standard FEA logic, we ONLY apply these to
-    DOFs that are restrained.
+    full-DOF is_free mask (in Joint coordinates; identical to Global for unrotated nodes).
+    Per standard FEA logic, we ONLY apply these to DOFs that are restrained.
 
     Standalone module-level version of LinearSolver._build_imposed_displacements
     so the nonlinear engine (P-Delta / Large Displacements) can share the
@@ -54,6 +76,10 @@ def build_imposed_displacements(dm, is_free):
                 load.get('ux', 0.0), load.get('uy', 0.0), load.get('uz', 0.0),
                 load.get('rx', 0.0), load.get('ry', 0.0), load.get('rz', 0.0)
             ]
+            coord = str(load.get('coord', load.get('coord_system', 'GLOBAL')) or 'GLOBAL').strip().upper()
+            T_j = dm.nodes[node_idx].get('T_joint')
+            if T_j is not None and coord == 'GLOBAL':
+                vals = (T_j @ np.asarray(vals, dtype=float)).tolist()
 
             dof_names = ['UX', 'UY', 'UZ', 'RX', 'RY', 'RZ']
             for i, val in enumerate(vals):
@@ -106,11 +132,16 @@ class LinearSolver:
         initial = np.asarray(initial, dtype=float)
         reference_force = np.asarray(reference_force, dtype=float)
         prescribed = np.asarray(prescribed, dtype=float)
-        free_full = np.ones(n, dtype=bool)
-        for node in self.dm.nodes:
-            start = node['idx'] * 6
-            free_full[start:start + 6] = np.logical_and(
-                np.logical_not(node['restraints']), self.dm.active_dofs)
+        if getattr(self.dm, 'has_rotated_nodes', False):
+            free_full = self.dm.node_free_mask_joint()
+            initial_joint = np.asarray(self.dm.Q_joint.T @ initial).ravel()
+        else:
+            free_full = np.ones(n, dtype=bool)
+            for node in self.dm.nodes:
+                start = node['idx'] * 6
+                free_full[start:start + 6] = np.logical_and(
+                    np.logical_not(node['restraints']), self.dm.active_dofs)
+            initial_joint = initial
         T = self.T if self.T is not None else eye(n, format='csr')
         kept = np.asarray(self.kept_dofs if self.T is not None else range(n), dtype=int)
         if self.T is not None:
@@ -120,10 +151,10 @@ class LinearSolver:
                 raise SolverException('E205', f'Restrained diaphragm slave DOFs: {bad}')
         offset = np.zeros(n) if constraint_offset is None else np.asarray(constraint_offset)
         # Correction to affine constraints before the free equilibrium increment.
-        correction = offset + T @ initial[kept] - initial
+        correction = offset + T @ initial_joint[kept] - initial
         delta_sys = np.zeros(len(kept))
         free = free_full[kept]
-        delta_sys[~free] = prescribed[kept][~free] - initial[kept][~free]
+        delta_sys[~free] = prescribed[kept][~free] - initial_joint[kept][~free]
         correction += T @ delta_sys
         K = self.K.tocsr()
         residual = self.P - (K @ initial - reference_force)
@@ -163,16 +194,16 @@ class LinearSolver:
         """
         print("Solver: Applying Boundary Conditions...")
         
-        is_free = np.ones(self.dm.total_dofs, dtype=bool)
-        
-        for node in self.dm.nodes:
-            start_idx = node['idx'] * 6
-            restraints = node['restraints']                           
-            
-            for i in range(6):
-                                                                                           
-                if restraints[i] or not self.dm.active_dofs[i]:                  
-                    is_free[start_idx + i] = False
+        if getattr(self.dm, 'has_rotated_nodes', False):
+            is_free = self.dm.node_free_mask_joint()
+        else:
+            is_free = np.ones(self.dm.total_dofs, dtype=bool)
+            for node in self.dm.nodes:
+                start_idx = node['idx'] * 6
+                restraints = node['restraints']
+                for i in range(6):
+                    if restraints[i] or not self.dm.active_dofs[i]:
+                        is_free[start_idx + i] = False
 
         U_imp, has_imposed = self._build_imposed_displacements(is_free)
 
@@ -300,23 +331,7 @@ class LinearSolver:
             
             disp = self.U_full[idx : idx+6]
             reac = self.Reactions[idx : idx+6]
-            
-            spring_force = np.zeros(6)
-            has_spring = node.get('spring_matrix') is not None
-            
-            if has_spring:
-                                                                    
-                K_spring = node['spring_matrix']
-                spring_force = -(K_spring @ disp)
-                
-            output_reac = np.zeros(6)
-            for i in range(6):
-                if node['restraints'][i]:
-                                                                                   
-                    output_reac[i] = reac[i]
-                else:
-                                                                              
-                    output_reac[i] = spring_force[i]
+            output_reac = format_nodal_reaction_global(node, disp, reac)
             
             results["displacements"][n_id] = disp.tolist()
             results["reactions"][n_id] = output_reac.tolist()
@@ -341,5 +356,9 @@ class LinearSolver:
         results["restrained_nodes"] = [
             str(n['id']) for n in self.dm.nodes if any(n['restraints']) or n.get('spring_matrix') is not None
         ]
+
+        if getattr(self.dm, 'shells', None):
+            from core.shell_postprocess import recover_shell_forces_from_u_full
+            results["shell_forces"] = recover_shell_forces_from_u_full(self.dm.shells, self.U_full)
 
         return results

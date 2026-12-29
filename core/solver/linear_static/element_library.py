@@ -7,7 +7,7 @@ def get_local_stiffness_matrix(E, G, A, J, I22, I33, As2, As3, L, L_tor=None):
     """
     """
     L      : Clear Length (for Bending/Shear/Axial)
-    L_tor  : Torsional Length (usually Center-to-Center to match SAP2000)
+    L_tor  : Torsional Length (usually Center-to-Center)
     """
     if L == 0: return np.eye(12) * 1e12                         
     if L_tor is None:

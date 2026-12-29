@@ -29,7 +29,7 @@ Rules:
 
 import copy
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QLocale, Qt
 from PyQt6.QtGui import QDoubleValidator
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QGroupBox, QLabel,
@@ -221,6 +221,7 @@ class PushoverParamEditDialog(QDialog):
         for e in (e_min, e_max):
             v = QDoubleValidator()
             v.setNotation(QDoubleValidator.Notation.ScientificNotation)
+            v.setLocale(QLocale.c())
             e.setValidator(v)
         lay.addWidget(QLabel("Min"), 1, 0)
         lay.addWidget(e_min, 1, 1)

@@ -477,7 +477,7 @@ class DisplayForcesDialog(QDialog):
         self.rb_step.setText('Step')
         self.rb_step.setEnabled(True)
         self.sb_step.setEnabled(True)
-        is_ltha = (c_type == 'LTHA')
+        is_ltha = c_type in ('LTHA', 'Time History')
         self.gb_multi.setVisible(is_ltha)
 
         if not is_ltha or not self._results_base_path:

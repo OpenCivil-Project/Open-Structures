@@ -7,7 +7,12 @@ from tempfile import NamedTemporaryFile
 import numpy as np
 import openseespy.opensees as ops
 
-from core.model import normalize_th_loads
+from core.model import (
+    normalize_th_initial_conditions,
+    normalize_th_loads,
+    normalize_th_pattern_loads,
+)
+from core.time_history_functions import evaluate_curve_with_cutoff, resolve_th_curve
 from core.time_history_window import sample_interval, trim_window
 
 
@@ -29,30 +34,12 @@ class Motion:
     def __init__(self, direction, record, scale, duration):
         self.direction = direction
         self.dof = int(direction[1])
-        self.dt = sample_interval(record.get("dt", .01))
-        values = record.get("values")
-        if values is None or len(values) == 0:
-            from core.solver.LTHA.ltha_engine import _read_values_from_file
-            col = int(record.get("accel_col", 0))
-            if record.get("time_col_mode") and col == 0:
-                col = 1
-            values = _read_values_from_file(record.get("file_path", ""), int(record.get("header_skip", 0)), col)
-            selection, _, _ = trim_window(len(values), self.dt,
-                                          record.get("trim_start_s"), record.get("trim_end_s"))
-            values = values[selection]
-        a = np.asarray(values, dtype=float) * scale
-        if a.ndim != 1 or len(a) < 2 or not np.isfinite(a).all():
-            raise ValueError(f"{direction}: expected at least two finite acceleration samples.")
-        times = np.arange(len(a)) * self.dt
-        self.end = times[-1]
-        if 0 < duration < self.end:
-            clipped = times < duration
-            a = np.r_[a[clipped], np.interp(duration, times, a)]
-            times = np.r_[times[clipped], duration]
-        # Preserve the final sample; Path otherwise returns zero at its last timestamp.
-        # Drop to zero immediately after the record (including a user-truncated record).
-        self.times = np.r_[times, np.nextafter(times[-1], np.inf), times[-1] + self.dt]
-        self.values = np.r_[a, 0., 0.]
+        times, values, self.dt = resolve_th_curve(record)
+        t_path, v_path, self.end = evaluate_curve_with_cutoff(
+            times, values, self.dt, duration=duration, arrival_time=0.0, scale=scale
+        )
+        self.times = t_path
+        self.values = v_path
         self.velocity = np.r_[0., np.cumsum(np.diff(self.times) * (self.values[:-1] + self.values[1:]) / 2)]
         intervals = np.diff(self.times)
         self.displacement = np.r_[0., np.cumsum(intervals*self.velocity[:-1] +
@@ -76,22 +63,140 @@ class Motion:
         return self.displacement[i] + h*self.velocity[i] + h*h*(2*self.values[i]+a)/6
 
 
-def excitation(data, case):
-    rows = normalize_th_loads(case.get("th_loads") or [])
-    if not rows:
-        raise ValueError("Define at least one ground acceleration function.")
+class PatternLoad:
+    """Dynamic load pattern P * scale * f(t - arrival_time)."""
+
+    def __init__(self, pattern_name, record, scale, arrival_time, duration):
+        self.pattern_name = str(pattern_name)
+        self.scale = float(scale)
+        self.arrival_time = float(arrival_time)
+        times, values, self.dt = resolve_th_curve(record)
+        t_path, v_path, self.end = evaluate_curve_with_cutoff(
+            times, values, self.dt, duration=duration, arrival_time=self.arrival_time, scale=1.0
+        )
+        self.times = t_path
+        self.values = v_path
+
+    def at(self, t):
+        if t < self.times[0] or t > self.times[-1]:
+            return 0.0
+        return float(np.interp(t, self.times, self.values))
+
+    def apply_to_domain(self, conv, ts_tag, pat_tag):
+        ops.timeSeries("Path", ts_tag, "-time", *self.times, "-values", *self.values, "-useLast")
+        ops.pattern("Plain", pat_tag, ts_tag)
+        if self.pattern_name in conv.load_patterns:
+            conv._apply_self_weight_loads(self.pattern_name, scale=self.scale)
+            conv._apply_explicit_loads(self.pattern_name, self.scale)
+
+
+def excitation_bundle(data, case):
+    """Resolve ground motions, dynamic load patterns, initial conditions, dt and duration."""
+    motion_rows = normalize_th_loads(case.get("th_loads") or [])
+    pattern_rows = normalize_th_pattern_loads(case.get("th_pattern_loads") or [])
+    init_conds = normalize_th_initial_conditions(case.get("th_initial_conditions") or [])
+    cont = (case.get("nl_params") or {}).get("continue_from_case") or case.get("continue_from_case")
+    lcs = {c["name"]: c for c in (data.get("load_cases") or [])}
+    has_released_preload = bool(
+        cont and cont in lcs and case.get("th_initial_load_mode", "Hold") == "Release"
+    )
+    if not motion_rows and not pattern_rows and not init_conds and not has_released_preload:
+        raise ValueError(
+            "Define at least one ground acceleration, dynamic load pattern, initial condition, "
+            "or released static preload."
+        )
+
     funcs = data.get("th_functions", [])
     if not isinstance(funcs, dict):
         funcs = {f["name"]: f for f in funcs}
+    patterns_defined = {
+        lp["name"] for lp in (data.get("load_patterns") or []) if isinstance(lp, dict) and lp.get("name")
+    }
+
     dt, duration, tail = [float(case.get(k) or 0.) for k in ("th_dt", "th_duration", "th_free_vib_tail")]
     if any(not math.isfinite(x) or x < 0 for x in (dt, duration, tail)):
         raise ValueError("Time step, duration and free vibration tail must be finite and nonnegative.")
+
     motions = []
-    for direction, name, scale in rows:
+    for direction, name, scale in motion_rows:
         if name not in funcs:
             raise ValueError(f"Unknown time history function: {name}")
         motions.append(Motion(direction, funcs[name], scale, duration))
-    return motions, dt or min(m.dt for m in motions), (duration or max(m.end for m in motions)) + tail
+
+    pattern_loads = []
+    for pat_name, func_name, scale, arrival in pattern_rows:
+        if patterns_defined and pat_name not in patterns_defined:
+            raise ValueError(f"Unknown load pattern: {pat_name}")
+        if func_name not in funcs:
+            raise ValueError(f"Unknown time history function: {func_name}")
+        pattern_loads.append(PatternLoad(pat_name, funcs[func_name], scale, arrival, duration))
+
+    active_curves = [*motions, *pattern_loads]
+    resolved_dt = dt or (min(c.dt for c in active_curves) if active_curves else 0.005)
+    base_dur = duration or (max(c.end for c in active_curves) if active_curves else 0.0)
+    total_dur = base_dur + tail
+    if total_dur <= 0.0:
+        total_dur = 2.0
+    return motions, pattern_loads, init_conds, resolved_dt, total_dur
+
+
+def excitation(data, case):
+    motions, pattern_loads, init_conds, dt, duration = excitation_bundle(data, case)
+    if not motions and not pattern_loads and not init_conds:
+        raise ValueError("Define at least one ground acceleration function.")
+    return motions, dt, duration
+
+
+def assemble_pattern_force_maps(data, case_name, pattern_names, output_dir):
+    """Precompute unit global nodal+FEF force vectors and member FEF vectors per pattern."""
+    unique = list(dict.fromkeys(pattern_names))
+    if not unique:
+        return {}, {}, {}
+    from core.solver.modal.modal_engine import DataManager
+    from core.solver.linear_static.assembler import GlobalAssembler
+
+    with NamedTemporaryFile(mode="w", encoding="ascii", dir=Path(output_dir), suffix=".mf", delete=False) as f:
+        try:
+            json.dump(data, f, ensure_ascii=True)
+            f.close()
+            dm = DataManager(f.name)
+            dm.process_all(case_name=case_name)
+        finally:
+            f.close()
+            Path(f.name).unlink(missing_ok=True)
+
+    coords = {node["id"]: np.asarray(node["coords"], dtype=float) for node in dm.nodes}
+    total_maps, fef_maps, wrenches = {}, {}, {}
+    for pat in unique:
+        dm.load_case = {"name": case_name, "patterns": [(pat, 1.0)]}
+        asm = GlobalAssembler(dm)
+        p_nodal = dm.build_load_vector()
+        asm.P = np.zeros(dm.total_dofs)
+        asm._add_member_loads()
+        p_fef = asm.P.copy()
+        asm.P = np.zeros(dm.total_dofs)
+        asm._add_shell_loads()
+        p_shell = asm.P.copy()
+        p_tot = p_nodal + p_fef + p_shell
+        t_map, f_map = {}, {}
+        wrench = np.zeros(6)
+        for node in dm.nodes:
+            nid = node["id"]
+            if not isinstance(nid, int):
+                continue
+            s = node["idx"] * 6
+            vec_tot = p_tot[s : s + 6]
+            vec_fef = p_fef[s : s + 6]
+            if np.any(vec_tot != 0.0):
+                t_map[nid] = vec_tot.copy()
+                wrench += vec_tot
+                wrench[3:] += np.cross(coords[nid], vec_tot[:3])
+            if np.any(vec_fef != 0.0):
+                f_map[nid] = vec_fef.copy()
+        total_maps[pat] = t_map
+        fef_maps[pat] = f_map
+        wrenches[pat] = wrench
+    return total_maps, fef_maps, wrenches
 
 
 def resolved_mass_source_name(data, case):
@@ -142,7 +247,10 @@ def eigenvalues(n):
 
 def estimate_undamaged_periods(conv, masses, n_modes=3):
     free_mass = sum(
-        np.count_nonzero(m * np.logical_not(node.get("restraints", [False] * 6)) * conv.active_dofs)
+        np.count_nonzero(
+            m * np.logical_not(node.get("restraints", [False] * 6))
+            * (conv._node_active_local_dofs(nid) if hasattr(conv, "_node_active_local_dofs") else conv.active_dofs)
+        )
         for nid, m in masses.items()
         for node in [conv.nodes[nid]]
     )
@@ -169,8 +277,13 @@ def damping(conv, case, masses, linear, *, cached_periods=None, region_base_tag=
     periods_source = None
     if modal:
         n = int(case.get("num_modes", 12))
-        free_mass = sum(np.count_nonzero(m * np.logical_not(node.get("restraints", [False]*6))
-                                         * conv.active_dofs) for nid, m in masses.items() for node in [conv.nodes[nid]])
+        free_mass = sum(
+            np.count_nonzero(
+                m * np.logical_not(node.get("restraints", [False] * 6))
+                * (conv._node_active_local_dofs(nid) if hasattr(conv, "_node_active_local_dofs") else conv.active_dofs)
+            )
+            for nid, m in masses.items() for node in [conv.nodes[nid]]
+        )
         if n < 1 or not free_mass:
             raise ValueError("Damping period estimation requires free inertial DOFs.")
         vals = eigenvalues(min(n, free_mass))
@@ -206,11 +319,13 @@ def damping(conv, case, masses, linear, *, cached_periods=None, region_base_tag=
     if choice not in ("Initial", "Committed") or not all(math.isfinite(v) and v >= 0 for v in (a,b,t1,t2)):
         raise ValueError("Invalid Rayleigh coefficients, periods or stiffness choice.")
     frames = [tag for chain in conv.split_info.values() for tag in chain["ele_tags"]]
+    shells = list(getattr(conv, "shell_ele_tags", {}).values())
+    stiffness_eles = frames + shells
     if a:
         ops.region(region_base_tag, "-nodeOnly", *(n for n,m in masses.items() if np.any(m)), "-rayleigh", a, 0., 0., 0.)
-    if b and frames:
-        ops.region(region_base_tag + 1, "-eleOnly", *frames, "-rayleigh", 0., 0., b if choice=="Initial" else 0.,
+    if b and stiffness_eles:
+        ops.region(region_base_tag + 1, "-eleOnly", *stiffness_eles, "-rayleigh", 0., 0., b if choice=="Initial" else 0.,
                    b if choice=="Committed" else 0.)
-    meta.update(alpha_M=a, beta_K=b, stiffness=choice, stiffness_elements=frames)
+    meta.update(alpha_M=a, beta_K=b, stiffness=choice, stiffness_elements=stiffness_eles)
     return meta, None
 

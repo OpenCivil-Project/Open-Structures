@@ -33,9 +33,11 @@ NON-parallel joint offsets they differ from native by ~1e-6.
 """
 
 import json
+import math
 from core.opensees_port.os_integration import MechanismError, canonical, emit as emit_fiber, signed_hinge_option
 from core.opensees_port.os_bond import assigned_ends, connection_settings
 from core.opensees_port.os_equilibrium import StaticBalance
+from core.frame_axes import parse_frame_load_direction
 from core.nonprismatic import (
     compute_nonprismatic_flexibility_and_stiffness,
     compute_nonprismatic_lumped_mass,
@@ -68,7 +70,7 @@ def element_local_axes(ni_xyz, nj_xyz, beta_deg):
             vy_final =  vy*cos(beta) + vz*sin(beta)
             vz_final = -vy*sin(beta) + vz*cos(beta)
 
-    NOTE: this is NOT the SAP2000/ETABS "default local-2 points up"
+    NOTE: this is NOT the standard "default local-2 points up"
     convention I originally assumed -- it's a cross-product formula that
     gives the *opposite* orientation for non-vertical members (local-2
     ends up roughly horizontal, local-3 roughly vertical, for a
@@ -123,7 +125,13 @@ class OpenCivilToOpenSees:
 
         self._transf_tag_counter = 1
         self._next_free_node_tag = (max(self.nodes) + 1) if self.nodes else 1
-        self._next_free_ele_tag = (max(self.elements) + 1) if self.elements else 1
+        _max_el_id = max(self.elements) if self.elements else 0
+        _max_ae_id = max((int(ae['id']) for ae in self.d.get('area_elements', []) if 'id' in ae), default=0)
+        self._next_free_ele_tag = max(_max_el_id, _max_ae_id) + 1
+        self.shells = []
+        self.shells_by_id = {}
+        self.shell_ele_tags = {}
+        self.shell_sec_tags = {}
         self.diaphragm_master_nodes = {}                               
         self.element_mass_kg = {}                                                             
         self.element_local_axes = {}                                                                 
@@ -134,6 +142,8 @@ class OpenCivilToOpenSees:
         self.elem_geom = {}                                                                             
         self.element_weight_per_len = {}                                                           
         self.spring_nodes_static = []                                                                     
+        self._viscous_ele_tags = set()
+        self.link_ele_records = {}
         self.imposed = {}                                                                                    
         self.case_name = None
         self._ground_nodes = set()
@@ -155,6 +165,53 @@ class OpenCivilToOpenSees:
         self._np_mats_map = {}
         self._np_sub_weights = {}
         self._np_lumped_mass = {}
+        from core.joint_axes import is_joint_rotated, joint_rotation_matrix, joint_transform_6x6
+        self._node_R_joint = {}
+        self._node_T_joint = {}
+        for _nid, _n in self.nodes.items():
+            _ang = _n.get('local_axes_angles')
+            if is_joint_rotated(_ang):
+                self._node_R_joint[_nid] = joint_rotation_matrix(_ang)
+                self._node_T_joint[_nid] = joint_transform_6x6(_ang)
+        self._has_rotated_nodes = bool(self._node_R_joint)
+        self._rotated_support_ground = {}
+        self._rotated_support_K = {}
+        self._rotated_imposed = {}
+
+    def _node_active_local_dofs(self, nid):
+        T_j = self._node_T_joint.get(nid)
+        if T_j is None:
+            return list(self.active_dofs)
+        return [
+            any(abs(T_j[i, g]) > 1e-9 and self.active_dofs[g] for g in range(6))
+            for i in range(6)
+        ]
+
+    def _rotated_support_stiffness(self):
+        """Well-scaled translational/rotational penalty stiffness for inclined supports."""
+        kt_max = 0.0
+        kr_max = 0.0
+        for eid in self.elements:
+            try:
+                g = self._element_geometry(eid)
+                sp = g['props']
+                L = max(float(g['L_clear']), 1e-3)
+                kt_max = max(kt_max, sp['E'] * sp['A'] / L, 12.0 * sp['E'] * max(sp['I22'], sp['I33']) / (L ** 3))
+                kr_max = max(kr_max, sp['G'] * sp['J'] / L, 4.0 * sp['E'] * max(sp['I22'], sp['I33']) / L)
+            except Exception:
+                pass
+        sec_raw = {s.get('name'): s for s in self.d.get('area_sections', []) if isinstance(s, dict)}
+        for ae in self.d.get('area_elements', []):
+            s = sec_raw.get(ae.get('sec_name'))
+            m = self.materials.get(s.get('material')) if s else None
+            if s and m:
+                E = float(m.get('E', 0.0) or 0.0)
+                t = max(float(s.get('membrane_thickness', 0.0) or 0.0), float(s.get('bending_thickness', 0.0) or 0.0))
+                kt_max = max(kt_max, E * t)
+                kr_max = max(kr_max, E * (t ** 3))
+        big_t = max(kt_max * 1e7, 1e14)
+        big_r = max(kr_max * 1e7, 1e14)
+        return float(big_t), float(big_r)
 
     def _prepare_nonprismatic_sections(self):
         """Two-pass section prep mirroring DataManager._parse_properties for nonprismatic frames."""
@@ -237,6 +294,8 @@ class OpenCivilToOpenSees:
         self._build_diaphragms()
         self._prepare_consistent_element_mass()
         self._build_elements()
+        self._build_shells()
+        self._build_links()
         self._check_unsupported_data()
 
     def _find_mass_source_def(self, mass_source_name):
@@ -347,14 +406,13 @@ class OpenCivilToOpenSees:
                     tol = 1e-9 * max(L_total, 1.0)
                     if len(dists) == len(mags) and len(dists) >= 2 and dists[0] <= tol and dists[-1] >= L_total - tol:
                         dir_str = str(load.get('load_direction', 'Gravity')).upper()
+                        idx_dir, sign_dir, is_loc = parse_frame_load_direction(dir_str, coord_sys, gravity_sign=1.0)
                         gz = []
                         for m in mags:
                             vec = np.zeros(3)
-                            if "GRAVITY" in dir_str: vec[2] = m
-                            elif "X" in dir_str or "1" in dir_str: vec[0] = m
-                            elif "Y" in dir_str or "2" in dir_str: vec[1] = m
-                            elif "Z" in dir_str or "3" in dir_str: vec[2] = m
-                            vec_g = vec if coord_sys == 'GLOBAL' else R_3x3.T @ vec
+                            if idx_dir is not None:
+                                vec[idx_dir] = sign_dir * m
+                            vec_g = (R_3x3.T @ vec) if is_loc else vec
                             gz.append(vec_g[2] * proj_factor)
                         gz = np.array(gz)
                         if np.allclose(gz, gz[0], rtol=1e-7, atol=1e-9):
@@ -373,12 +431,25 @@ class OpenCivilToOpenSees:
 
     def _collect_imposed(self):
         self.imposed = {}
+        self._rotated_imposed = {}
         lc = self.load_cases.get(self.case_name) if self.case_name else None
         if self._nl_builder is not None:
             # Remove fixed SPs only for DOFs actually driven in this chain.
             for load in self.d.get("loads",[]):
                 if load.get("type")!="ground_displacement" or load.get("pattern") not in getattr(self,"chain_patterns",set()): continue
                 nid=load["node_id"]
+                T_j = self._node_T_joint.get(nid)
+                if T_j is not None:
+                    vals = np.array([load.get(k, 0.0) for k in ("ux","uy","uz","rx","ry","rz")], dtype=float)
+                    coord = str(load.get("coord", load.get("coord_system", "GLOBAL")) or "GLOBAL").strip().upper()
+                    vals_loc = vals if coord == "LOCAL" else (T_j @ vals)
+                    r = self.nodes[nid].get("restraints", [False] * 6)
+                    act_loc = self._node_active_local_dofs(nid)
+                    for i, v in enumerate(vals_loc):
+                        if abs(v) > 1e-12 and not (r[i] or not act_loc[i]):
+                            raise MechanismError("unsupported_equilibrium", f"imposed displacement on free local DOF {nid}:{i+1}")
+                    self._rotated_imposed[nid] = np.zeros(6, dtype=float)
+                    continue
                 for i,key in enumerate(("ux","uy","uz","rx","ry","rz")):
                     if load.get(key,0):
                         if not (self.nodes[nid]["restraints"][i] or not self.active_dofs[i]):
@@ -402,6 +473,26 @@ class OpenCivilToOpenSees:
             vals = [ld.get('ux', 0.0), ld.get('uy', 0.0), ld.get('uz', 0.0),
                     ld.get('rx', 0.0), ld.get('ry', 0.0), ld.get('rz', 0.0)]
             r = self.nodes[nid].get('restraints', [False] * 6)
+            T_j = self._node_T_joint.get(nid)
+            if T_j is not None:
+                coord = str(ld.get('coord', ld.get('coord_system', 'GLOBAL')) or 'GLOBAL').strip().upper()
+                vals_arr = np.asarray(vals, dtype=float)
+                vals_loc = vals_arr if coord == 'LOCAL' else (T_j @ vals_arr)
+                act_loc = self._node_active_local_dofs(nid)
+                applied_loc = np.zeros(6, dtype=float)
+                for i, v in enumerate(vals_loc):
+                    if abs(v) <= 1e-12:
+                        continue
+                    if r[i] or not act_loc[i]:
+                        applied_loc[i] = v * scales[pat]
+                    else:
+                        self.unsupported.append(
+                            f"ground displacement on node {nid} local dof {i+1} ignored (FREE dof, same as native)")
+                if np.any(np.abs(applied_loc) > 1e-12):
+                    u_g = T_j.T @ applied_loc
+                    prev = self._rotated_imposed.get(nid)
+                    self._rotated_imposed[nid] = (prev + u_g) if prev is not None else u_g
+                continue
             for i, v in enumerate(vals):
                 if abs(v) <= 1e-12:
                     continue
@@ -413,60 +504,327 @@ class OpenCivilToOpenSees:
                         f"ground displacement on node {nid} dof {i+1} ignored (FREE dof, same as native)")
 
     def _build_nodes(self):
+        big_t, big_r = self._rotated_support_stiffness() if self._has_rotated_nodes else (1e14, 1e14)
         for nid, n in self.nodes.items():
             ops.node(nid, n['x'], n['y'], n['z'])
             r = n.get('restraints', [False] * 6)
-            fix = []
-            for i in range(6):
-                fixed = bool(r[i]) or not self.active_dofs[i]
-                if fixed and (nid, i + 1) in self.imposed and self._nl_builder is None:
-                    fixed = False                                                                      
-                fix.append(1 if fixed else 0)
-            if any(fix):
-                ops.fix(nid, *fix)
-            if n.get('spring_matrix') is not None:
+            R_j = self._node_R_joint.get(nid)
+            if R_j is None:
+                fix = []
+                for i in range(6):
+                    fixed = bool(r[i]) or not self.active_dofs[i]
+                    if fixed and (nid, i + 1) in self.imposed and self._nl_builder is None:
+                        fixed = False
+                    fix.append(1 if fixed else 0)
+                if any(fix):
+                    ops.fix(nid, *fix)
+            else:
+                T_j = self._node_T_joint[nid]
+                act_loc = self._node_active_local_dofs(nid)
+                # Fix globally inactive 2D DOFs directly on nid only when decoupled from active local DOFs.
+                nid_fix = [0] * 6
+                if not all(self.active_dofs):
+                    for g_dof in range(6):
+                        if not self.active_dofs[g_dof]:
+                            coupled = any(abs(T_j[i, g_dof]) > 1e-9 and act_loc[i] for i in range(6))
+                            if not coupled:
+                                nid_fix[g_dof] = 1
+                if any(nid_fix):
+                    ops.fix(nid, *nid_fix)
+                if any(r):
+                    g = self._next_free_node_tag
+                    self._next_free_node_tag += 1
+                    ops.node(g, n['x'], n['y'], n['z'])
+                    u_g = self._rotated_imposed.get(nid)
+                    g_fix = [1] * 6
+                    if u_g is not None and self._nl_builder is None:
+                        for d_i in range(6):
+                            if abs(u_g[d_i]) > 1e-12:
+                                g_fix[d_i] = 0
+                                self.imposed[(g, d_i + 1)] = float(u_g[d_i])
+                    if any(g_fix):
+                        ops.fix(g, *g_fix)
+                    self._ground_nodes.add(g)
+                    self._rotated_support_ground[nid] = g
+                    mats, dirs = [], []
+                    k_diag = np.zeros(6, dtype=float)
+                    for i in range(6):
+                        if r[i]:
+                            stiff = big_t if i < 3 else big_r
+                            mt = self._next_mat_tag()
+                            ops.uniaxialMaterial('Elastic', mt, stiff)
+                            mats.append(mt)
+                            dirs.append(i + 1)
+                            k_diag[i] = stiff
+                    etag = self._next_free_ele_tag
+                    self._next_free_ele_tag += 1
+                    ops.element(
+                        'zeroLength', etag, g, nid,
+                        '-mat', *mats, '-dir', *dirs,
+                        '-orient', *R_j[0].tolist(), *R_j[1].tolist(),
+                    )
+                    self._rotated_support_K[nid] = T_j.T @ np.diag(k_diag) @ T_j
+            if n.get('spring_matrix') is not None or n.get('spring_damping_matrix') is not None:
                 self._build_node_spring(nid, n)
 
     def _build_node_spring(self, nid, n):
-        """Joint spring (global 6x6, SI) -> zeroLength elements to a fixed ground node.
-        Translation block and rotation block are each diagonalised (eigenvectors become the
-        zeroLength -orient axes), so coupled (off-diagonal) springs inside a block are exact.
-        Translation<->rotation coupling cannot be represented and is reported."""
+        """Joint spring (global 6x6 stiffness & optional viscous damping, SI) -> zeroLength elements
+        to a fixed ground node. Translation and rotation 3x3 blocks are each diagonalized via eigh,
+        so coupled off-diagonal terms inside each block are exact."""
         from core.opensees_port.os_integration import joint_spring_stiffness
-        K = joint_spring_stiffness(n["spring_matrix"])
-        if K is None:
+        K = joint_spring_stiffness(n["spring_matrix"]) if n.get("spring_matrix") is not None else None
+        C_raw = n.get("spring_damping_matrix")
+        C = None
+        if C_raw is not None:
+            C_arr = np.asarray(C_raw, dtype=float)
+            if C_arr.shape == (6, 6) and np.all(np.isfinite(C_arr)):
+                C_sym = 0.5 * (C_arr + C_arr.T)
+                if float(np.max(np.abs(C_sym))) > 0.0:
+                    C = C_sym
+        if K is None and C is None:
             return
-        kmax = float(np.max(np.abs(K)))
-        if float(np.max(np.abs(K[:3, 3:]))) > 1e-9 * kmax:
-            self.unsupported.append(
-                f"node {nid}: spring has translation-rotation coupling terms; they are dropped "
-                f"(only the translation block and the rotation block are converted)")
+        T_j = self._node_T_joint.get(nid)
+        if T_j is not None and str(n.get('spring_coord_system', 'LOCAL') or 'LOCAL').strip().upper() == 'LOCAL':
+            if K is not None:
+                K = T_j.T @ K @ T_j
+            if C is not None:
+                C = T_j.T @ C @ T_j
         g = self._next_free_node_tag
         self._next_free_node_tag += 1
         ops.node(g, n['x'], n['y'], n['z'])
         ops.fix(g, 1, 1, 1, 1, 1, 1)
         self._ground_nodes.add(g)
-        for blk, dirs in ((K[:3, :3], (1, 2, 3)), (K[3:, 3:], (4, 5, 6))):
-            w, V = np.linalg.eigh(blk)
-            if np.max(np.abs(w)) <= 1e-9 * kmax:
-                continue
-            if np.linalg.det(V) < 0:
-                V[:, 2] = -V[:, 2]
-            mats, dd = [], []
-            for k in range(3):
-                if abs(w[k]) <= 1e-9 * kmax:
+
+        if K is not None:
+            kmax = float(np.max(np.abs(K)))
+            if float(np.max(np.abs(K[:3, 3:]))) > 1e-9 * kmax:
+                self.unsupported.append(
+                    f"node {nid}: spring has translation-rotation coupling terms; they are dropped "
+                    f"(only the translation block and the rotation block are converted)")
+            for blk, dirs in ((K[:3, :3], (1, 2, 3)), (K[3:, 3:], (4, 5, 6))):
+                w, V = np.linalg.eigh(blk)
+                if np.max(np.abs(w)) <= 1e-9 * kmax:
                     continue
-                mt = self._next_mat_tag()
-                ops.uniaxialMaterial('Elastic', mt, float(w[k]))
-                mats.append(mt)
-                dd.append(dirs[k])
-            if not mats:
+                if np.linalg.det(V) < 0:
+                    V[:, 2] = -V[:, 2]
+                mats, dd = [], []
+                for k in range(3):
+                    if abs(w[k]) <= 1e-9 * kmax:
+                        continue
+                    mt = self._next_mat_tag()
+                    ops.uniaxialMaterial('Elastic', mt, float(w[k]))
+                    mats.append(mt)
+                    dd.append(dirs[k])
+                if not mats:
+                    continue
+                etag = self._next_free_ele_tag
+                self._next_free_ele_tag += 1
+                ops.element('zeroLength', etag, g, nid, '-mat', *mats, '-dir', *dd,
+                            '-orient', *V[:, 0].tolist(), *V[:, 1].tolist())
+            self.spring_nodes_static.append({'id': nid, 'K': K})
+
+        if C is not None:
+            cmax = float(np.max(np.abs(C)))
+            if float(np.max(np.abs(C[:3, 3:]))) > 1e-9 * cmax:
+                self.unsupported.append(
+                    f"node {nid}: spring damping has translation-rotation coupling terms; they are dropped")
+            for blk, dirs in ((C[:3, :3], (1, 2, 3)), (C[3:, 3:], (4, 5, 6))):
+                w, V = np.linalg.eigh(blk)
+                if np.max(np.abs(w)) <= 1e-12 * cmax:
+                    continue
+                if np.linalg.det(V) < 0:
+                    V[:, 2] = -V[:, 2]
+                mats, dd = [], []
+                for k in range(3):
+                    if w[k] <= 1e-12 * cmax:
+                        continue
+                    mt = self._next_mat_tag()
+                    ops.uniaxialMaterial('Viscous', mt, float(w[k]), 1.0)
+                    mats.append(mt)
+                    dd.append(dirs[k])
+                if not mats:
+                    continue
+                etag = self._next_free_ele_tag
+                self._next_free_ele_tag += 1
+                ops.element('zeroLength', etag, g, nid, '-mat', *mats, '-dir', *dd,
+                            '-orient', *V[:, 0].tolist(), *V[:, 1].tolist())
+                self._viscous_ele_tags.add(etag)
+
+    def _build_links(self):
+        """Convert 1-joint and 2-joint Link elements (stiffness, fixities, viscous damping)."""
+        links = self.d.get("links") or []
+        if not links:
+            return
+        from core.solver.linear_static.element_library import get_rotation_matrix
+
+        props = {p["name"]: p for p in (self.d.get("link_properties") or [])}
+        penalty = 1e14
+
+        for link in links:
+            lid = link.get("id")
+            pname = link.get("prop_name")
+            prop = props.get(pname)
+            if prop is None:
+                self.unsupported.append(f"link {lid}: unknown link property '{pname}'")
                 continue
-            etag = self._next_free_ele_tag
-            self._next_free_ele_tag += 1
-            ops.element('zeroLength', etag, g, nid, '-mat', *mats, '-dir', *dd,
-                        '-orient', *V[:, 0].tolist(), *V[:, 1].tolist())
-        self.spring_nodes_static.append({'id': nid, 'K': K})
+            nodes = link.get("nodes") or []
+            if len(nodes) not in (1, 2):
+                self.unsupported.append(f"link {lid}: expected 1 or 2 joints, got {len(nodes)}")
+                continue
+
+            K = np.asarray(prop.get("stiffness", np.zeros((6, 6))), dtype=float).copy()
+            C = np.asarray(prop.get("damping", np.zeros((6, 6))), dtype=float).copy()
+            is_fixed = list(prop.get("is_fixed", [False] * 6))
+            for d in range(6):
+                if is_fixed[d]:
+                    K[d, d] = penalty
+                    C[d, d] = 0.0
+            K = 0.5 * (K + K.T)
+            C = 0.5 * (C + C.T)
+            beta_deg = float(link.get("beta", 0.0))
+
+            has_k = bool(np.any(np.abs(K) > 0.0))
+            has_c = bool(np.any(np.abs(C) > 0.0))
+            if not has_k and not has_c:
+                continue
+
+            if len(nodes) == 1:
+                nid = nodes[0]
+                n = self.nodes[nid]
+                g = self._next_free_node_tag
+                self._next_free_node_tag += 1
+                ops.node(g, n["x"], n["y"], n["z"])
+                ops.fix(g, 1, 1, 1, 1, 1, 1)
+                self._ground_nodes.add(g)
+                ni, nj = g, nid
+                L = 0.0
+                beta_rad = math.radians(beta_deg)
+                R0 = np.array([
+                    [1.0, 0.0, 0.0],
+                    [0.0, math.cos(beta_rad), math.sin(beta_rad)],
+                    [0.0, -math.sin(beta_rad), math.cos(beta_rad)],
+                ])
+                if has_k:
+                    T6 = np.zeros((6, 6))
+                    T6[:3, :3] = R0
+                    T6[3:, 3:] = R0
+                    self.spring_nodes_static.append({"id": nid, "K": T6.T @ K @ T6})
+            else:
+                ni, nj = nodes[0], nodes[1]
+                p1 = np.array([self.nodes[ni]["x"], self.nodes[ni]["y"], self.nodes[ni]["z"]], dtype=float)
+                p2 = np.array([self.nodes[nj]["x"], self.nodes[nj]["y"], self.nodes[nj]["z"]], dtype=float)
+                L = float(np.linalg.norm(p2 - p1))
+                if L <= 1e-10:
+                    beta_rad = math.radians(beta_deg)
+                    R0 = np.array([
+                        [1.0, 0.0, 0.0],
+                        [0.0, math.cos(beta_rad), math.sin(beta_rad)],
+                        [0.0, -math.sin(beta_rad), math.cos(beta_rad)],
+                    ])
+                else:
+                    R0 = get_rotation_matrix(p1, p2, beta_deg)
+
+            rec_tags = []
+            if L <= 1e-10:
+                T6 = np.zeros((6, 6))
+                T6[:3, :3] = R0
+                T6[3:, 3:] = R0
+                if has_k:
+                    Kg = T6.T @ K @ T6
+                    kmax = float(np.max(np.abs(Kg)))
+                    if float(np.max(np.abs(Kg[:3, 3:]))) > 1e-9 * kmax:
+                        self.unsupported.append(
+                            f"link {lid}: translation-rotation stiffness coupling is not supported in OpenSees")
+                    for blk, dirs in ((Kg[:3, :3], (1, 2, 3)), (Kg[3:, 3:], (4, 5, 6))):
+                        w, V = np.linalg.eigh(blk)
+                        if np.max(np.abs(w)) <= 1e-9 * kmax:
+                            continue
+                        if np.linalg.det(V) < 0:
+                            V[:, 2] = -V[:, 2]
+                        mats, dd = [], []
+                        for k in range(3):
+                            if abs(w[k]) <= 1e-9 * kmax:
+                                continue
+                            mt = self._next_mat_tag()
+                            ops.uniaxialMaterial("Elastic", mt, float(w[k]))
+                            mats.append(mt)
+                            dd.append(dirs[k])
+                        if mats:
+                            etag = self._next_free_ele_tag
+                            self._next_free_ele_tag += 1
+                            ops.element("zeroLength", etag, ni, nj, "-mat", *mats, "-dir", *dd,
+                                        "-orient", *V[:, 0].tolist(), *V[:, 1].tolist())
+                            rec_tags.append(etag)
+                if has_c:
+                    Cg = T6.T @ C @ T6
+                    cmax = float(np.max(np.abs(Cg)))
+                    if float(np.max(np.abs(Cg[:3, 3:]))) > 1e-9 * cmax:
+                        self.unsupported.append(
+                            f"link {lid}: translation-rotation damping coupling is not supported in OpenSees")
+                    for blk, dirs in ((Cg[:3, :3], (1, 2, 3)), (Cg[3:, 3:], (4, 5, 6))):
+                        w, V = np.linalg.eigh(blk)
+                        if np.max(np.abs(w)) <= 1e-12 * cmax:
+                            continue
+                        if np.linalg.det(V) < 0:
+                            V[:, 2] = -V[:, 2]
+                        mats, dd = [], []
+                        for k in range(3):
+                            if w[k] <= 1e-12 * cmax:
+                                continue
+                            mt = self._next_mat_tag()
+                            ops.uniaxialMaterial("Viscous", mt, float(w[k]), 1.0)
+                            mats.append(mt)
+                            dd.append(dirs[k])
+                        if mats:
+                            etag = self._next_free_ele_tag
+                            self._next_free_ele_tag += 1
+                            ops.element("zeroLength", etag, ni, nj, "-mat", *mats, "-dir", *dd,
+                                        "-orient", *V[:, 0].tolist(), *V[:, 1].tolist())
+                            self._viscous_ele_tags.add(etag)
+                            rec_tags.append(etag)
+            else:
+                # Finite-length 2-joint link via twoNodeLink with shearDist=(0,0) matching native T_ecc.
+                kmax = float(np.max(np.abs(K))) if has_k else 0.0
+                cmax = float(np.max(np.abs(C))) if has_c else 0.0
+                if has_k and float(np.max(np.abs(K - np.diag(np.diag(K))))) > 1e-9 * kmax:
+                    self.unsupported.append(
+                        f"link {lid}: finite-length 2-joint link requires uncoupled diagonal stiffness in OpenSees")
+                if has_c and float(np.max(np.abs(C - np.diag(np.diag(C))))) > 1e-9 * cmax:
+                    self.unsupported.append(
+                        f"link {lid}: finite-length 2-joint link requires uncoupled diagonal damping in OpenSees")
+                orient = [*R0[0].tolist(), *R0[1].tolist()]
+                if has_k:
+                    k_mats, k_dirs = [], []
+                    for d in range(6):
+                        val = float(K[d, d])
+                        if abs(val) > 1e-9 * kmax:
+                            mt = self._next_mat_tag()
+                            ops.uniaxialMaterial("Elastic", mt, val)
+                            k_mats.append(mt)
+                            k_dirs.append(d + 1)
+                    if k_mats:
+                        etag = self._next_free_ele_tag
+                        self._next_free_ele_tag += 1
+                        ops.element("twoNodeLink", etag, ni, nj, "-mat", *k_mats, "-dir", *k_dirs,
+                                    "-orient", *orient, "-shearDist", 0.0, 0.0)
+                        rec_tags.append(etag)
+                if has_c:
+                    c_mats, c_dirs = [], []
+                    for d in range(6):
+                        val = float(C[d, d])
+                        if val > 1e-12 * cmax:
+                            mt = self._next_mat_tag()
+                            ops.uniaxialMaterial("Viscous", mt, val, 1.0)
+                            c_mats.append(mt)
+                            c_dirs.append(d + 1)
+                    if c_mats:
+                        etag = self._next_free_ele_tag
+                        self._next_free_ele_tag += 1
+                        ops.element("twoNodeLink", etag, ni, nj, "-mat", *c_mats, "-dir", *c_dirs,
+                                    "-orient", *orient, "-shearDist", 0.0, 0.0)
+                        self._viscous_ele_tags.add(etag)
+                        rec_tags.append(etag)
+            self.link_ele_records[lid] = rec_tags
 
     _mat_tag_counter = 10_000_000
 
@@ -778,6 +1136,20 @@ class OpenCivilToOpenSees:
                 imax = max(sp['I22'], sp['I33'])
                 kt = max(kt, sp['E'] * sp['A'] / L, 12 * sp['E'] * imax / L ** 3)
                 kr = max(kr, 4 * sp['E'] * imax / L, sp['G'] * sp['J'] / L)
+            if kt <= 1e-29:
+                area_secs = {s['name']: s for s in self.d.get('area_sections', []) if isinstance(s, dict) and s.get('name')}
+                for ae in self.d.get('area_elements', []):
+                    sec = area_secs.get(ae.get('sec_name'))
+                    if not sec:
+                        continue
+                    mat = self.materials.get(sec.get('material'))
+                    if not mat:
+                        continue
+                    E_s = float(mat.get('E', 3e10))
+                    tm = float(sec.get('membrane_thickness', 0.0) or sec.get('bending_thickness', 0.2) or 0.2)
+                    tb = float(sec.get('bending_thickness', 0.0) or tm)
+                    kt = max(kt, E_s * tm)
+                    kr = max(kr, E_s * (tb ** 3) / 12.0)
             self._arm_scale = (kt * 1e6, kr * 1e6)
         kt, kr = self._arm_scale
         off = np.asarray(off, dtype=float)
@@ -1043,6 +1415,169 @@ class OpenCivilToOpenSees:
                 'node_chain': node_chain, 'ele_tags': ele_tags, 'boundaries': boundaries,
             }
 
+    def _build_shells(self):
+        """Build 4-node elastic shells (ShellDKGQ / ShellMITC4) matching Native shell_element.py."""
+        a_elems = self.d.get('area_elements') or []
+        if not a_elems:
+            return
+        try:
+            from error_definitions import SolverException
+            import shell_element as se
+        except ImportError:
+            from core.solver.linear_static.error_definitions import SolverException
+            from core.solver.linear_static import shell_element as se
+
+        area_secs = {s['name']: s for s in self.d.get('area_sections', []) if isinstance(s, dict) and s.get('name')}
+        skip_mtypes = ("Tributary Area", "Code Based (TS 500)")
+
+        self.shells = []
+        self.shells_by_id = {}
+        self.shell_ele_tags = {}
+        self.shell_sec_tags = {}
+
+        pending_shells = []
+        pending_specs = []
+
+        for ae in a_elems:
+            ae_id = ae['id']
+            s = area_secs.get(ae.get('sec_name'))
+            if s is None:
+                raise SolverException("E103", f"Area {ae_id} references missing area section '{ae.get('sec_name')}'.")
+            if s.get('type') in se._UNSUPPORTED:
+                raise SolverException("E208", f"Area {ae_id}: section '{s['name']}' is a {s['type']}.")
+            if str(s.get('modeling_type', 'True FEM (Shell)')) in skip_mtypes:
+                continue
+            stype = str(s.get('shell_type', 'Shell - Thin'))
+            if 'layered' in stype.lower():
+                raise SolverException("E208", f"Area {ae_id}: section '{s['name']}' is Layered/Nonlinear.")
+            nids = ae.get('node_ids') or []
+            if len(nids) != 4:
+                raise SolverException("E207", f"Area {ae_id}: only 4-node quads are supported.")
+            m = self.materials.get(s.get('material'))
+            if m is None:
+                raise SolverException("E103", f"Area section '{s['name']}' references missing material '{s.get('material')}'.")
+            tm = float(s.get('membrane_thickness', 0.0) or 0.0)
+            tb = float(s.get('bending_thickness', 0.0) or 0.0)
+            if tm <= 0.0 and tb <= 0.0:
+                raise SolverException("E207", f"Area section '{s['name']}' has zero thickness.")
+            tm = tm if tm > 0.0 else tb
+            tb = tb if tb > 0.0 else tm
+            if any(nid not in self.nodes for nid in nids):
+                raise SolverException("E207", f"Area {ae_id} references an unknown node.")
+
+            mods = s.get('stiffness_modifiers') or {}
+            sec_dict = {
+                'name': s['name'],
+                'shell_type': stype,
+                'tm': tm,
+                'tb': tb,
+                'angle': float(s.get('material_angle', 0.0) or 0.0) + float(ae.get('local_axis_angle', 0.0) or 0.0),
+                'mods': mods,
+                'thin_formulation': s.get('thin_formulation'),
+            }
+            P = np.array([[self.nodes[nid]['x'], self.nodes[nid]['y'], self.nodes[nid]['z']] for nid in nids], dtype=float)
+            sh = se.ShellElement(
+                ae_id, [0, 1, 2, 3], P, m['E'], m['nu'], m['rho'], sec_dict,
+                offset=ae.get('insertion_offset', 0.0),
+                _defer_build=True,
+                reverse_local_3=bool(ae.get('reverse_local_3', False)),
+            )
+            sh.node_ids = list(nids)
+            sh.sec_name = s['name']
+
+            f11 = se._mod(mods, 'f11', 1.0)
+            f22 = se._mod(mods, 'f22', 1.0)
+            f12 = se._mod(mods, 'f12', 1.0)
+            m11 = se._mod(mods, 'm11', 1.0)
+            m22 = se._mod(mods, 'm22', 1.0)
+            m12 = se._mod(mods, 'm12', 1.0)
+            v13 = se._mod(mods, 'v13', 1.0)
+            v23 = se._mod(mods, 'v23', 1.0)
+
+            aniso = False
+            if sh.has_membrane and (max(f11, f22, f12) - min(f11, f22, f12) > 1e-6):
+                aniso = True
+            if sh.has_bending and (max(m11, m22, m12) - min(m11, m22, m12) > 1e-6):
+                aniso = True
+            if sh.has_bending and not sh.is_thin and (abs(v13 - m11) > 1e-6 or abs(v23 - m11) > 1e-6):
+                aniso = True
+            if aniso:
+                msg = (
+                    f"Area section '{s['name']}': anisotropic shell stiffness modifiers are not exact in "
+                    f"OpenSees ElasticMembranePlateSection (uses isotropic f11/m11)."
+                )
+                if msg not in self.unsupported:
+                    self.unsupported.append(msg)
+
+            E = float(m['E'])
+            nu = float(m['nu'])
+            f_mod = max(f11, 1e-10)
+            m_mod = max(m11, 1e-10)
+
+            if sh.has_membrane and sh.has_bending:
+                os_ele_type = 'ShellDKGQ' if sh._use_dkq() else 'ShellMITC4'
+                h_eff = tb
+                E_eff = E * (tm / tb) * f_mod
+                Ep_mod = (tb / tm) * (m_mod / f_mod)
+            elif sh.has_bending:
+                os_ele_type = 'ShellDKGQ' if sh._use_dkq() else 'ShellMITC4'
+                h_eff = tb
+                E_eff = E * 1e-10
+                Ep_mod = 1e10 * m_mod
+            else:
+                os_ele_type = 'ShellDKGQ'
+                h_eff = tm
+                E_eff = E * f_mod
+                Ep_mod = 1e-10
+
+            pending_shells.append(sh)
+            pending_specs.append((os_ele_type, E_eff, nu, h_eff, Ep_mod))
+
+        if not pending_shells:
+            return
+
+        se._build_all(pending_shells)
+
+        for sh, (os_ele_type, E_eff, nu, h_eff, Ep_mod) in zip(pending_shells, pending_specs):
+            sec_key = (round(E_eff, 6), round(nu, 9), round(h_eff, 9), round(Ep_mod, 12))
+            sec_tag = self.shell_sec_tags.get(sec_key)
+            if sec_tag is None:
+                sec_tag = self._next_mat_tag()
+                # Always pass rho=0.0: nodal/lumped masses are applied explicitly via GlobalMassAssembler / _apply_self_mass.
+                ops.section('ElasticMembranePlateSection', sec_tag, float(E_eff), float(nu), float(h_eff), 0.0, float(Ep_mod))
+                self.shell_sec_tags[sec_key] = sec_tag
+
+            shell_nodes = []
+            if abs(sh.offset) > 1e-12:
+                for nid in sh.node_ids:
+                    n = self.nodes[nid]
+                    a_tag = self._next_free_node_tag
+                    self._next_free_node_tag += 1
+                    pos = np.array([n['x'], n['y'], n['z']], dtype=float) + sh.d_global
+                    ops.node(a_tag, float(pos[0]), float(pos[1]), float(pos[2]))
+                    if not all(self.active_dofs):
+                        ops.fix(a_tag, *[0 if act else 1 for act in self.active_dofs])
+                    if nid in self._diaph_slave_ids:
+                        self._penalty_arm(nid, a_tag, sh.d_global)
+                    else:
+                        ops.rigidLink('beam', nid, a_tag)
+                        self.rigid_slaves.setdefault(nid, []).append(a_tag)
+                    shell_nodes.append(a_tag)
+            else:
+                shell_nodes = list(sh.node_ids)
+
+            ele_tag = self._next_free_ele_tag
+            self._next_free_ele_tag += 1
+            os_nodes = (
+                [shell_nodes[0], shell_nodes[3], shell_nodes[2], shell_nodes[1]]
+                if getattr(sh, 'reverse_local_3', False)
+                else shell_nodes
+            )
+            ops.element(os_ele_type, ele_tag, *os_nodes, sec_tag)
+            self.shells.append(sh)
+            self.shells_by_id[sh.id] = sh
+            self.shell_ele_tags[sh.id] = ele_tag
+
     def _check_unsupported_data(self):
         scope = getattr(self, "chain_patterns", None)
         sections_by_name = {s.get("name"): s for s in self.d.get("sections", []) if s.get("name")}
@@ -1072,12 +1607,12 @@ class OpenCivilToOpenSees:
                 continue
             ltype = load.get('type')
             pat = load.get('pattern')
-            if ltype in ('nodal', 'member_dist', 'member_point', 'ground_displacement'):
+            if ltype in ('nodal', 'member_dist', 'member_point', 'ground_displacement', 'area_uniform', 'area_gravity'):
                                                                                        
                 continue
             self.unsupported.append(
                 f"load type '{ltype}' (pattern '{pat}') not converted in v1")
-        for name in ('tendons', 'cables', 'slabs', 'area_elements', 'links'):
+        for name in ('tendons', 'cables', 'slabs'):
             if self.d.get(name):
                 self.unsupported.append(f"{len(self.d[name])} {name} entries skipped (not supported in v1)")
         for lp in self.load_patterns.values():
@@ -1108,13 +1643,10 @@ class OpenCivilToOpenSees:
             M = np.cross(np.array([-g['rj'] / 2.0, 0.0, 0.0]) + g['loc_off_j'], F)
             ops.load(el['n2_id'], *(R.T @ F).tolist(), *(R.T @ M).tolist())
 
-    def _apply_self_weight_pattern(self, pattern_name, ts_tag, pattern_tag, scale=1.0):
-        """Opens the OpenSees pattern for this OpenCivil pattern and adds self-weight
-        (native: A_gross*rho*weight_mod*sw_mult*case_scale, global -Z, no projection)."""
+    def _apply_self_weight_loads(self, pattern_name, scale=1.0):
+        """Adds self-weight loads for pattern_name into whichever OpenSees pattern is open."""
         lp = self.load_patterns[pattern_name]
         sw_mult = lp.get('sw_mult', 0.0)
-        ops.timeSeries('Linear', ts_tag)
-        ops.pattern('Plain', pattern_tag, ts_tag)
         if sw_mult == 0.0:
             return
         for eid in self.elements:
@@ -1148,6 +1680,21 @@ class OpenCivilToOpenSees:
                 continue
             R = self.elem_geom[eid]['R']
             self._apply_uniform_local(eid, R @ np.array([0.0, 0.0, -w_len]))
+        for sh in self.shells:
+            w_tot = sh.weight * sw_mult * scale
+            if abs(w_tot) <= 1e-12:
+                continue
+            f = sh.nodal_forces_from_total([0.0, 0.0, -w_tot])
+            m = sh.offset_moments(f)
+            for k, nid in enumerate(sh.node_ids):
+                ops.load(nid, *f[k].tolist(), *m[k].tolist())
+
+    def _apply_self_weight_pattern(self, pattern_name, ts_tag, pattern_tag, scale=1.0):
+        """Opens the OpenSees pattern for this OpenCivil pattern and adds self-weight
+        (native: A_gross*rho*weight_mod*sw_mult*case_scale, global -Z, no projection)."""
+        ops.timeSeries('Linear', ts_tag)
+        ops.pattern('Plain', pattern_tag, ts_tag)
+        self._apply_self_weight_loads(pattern_name, scale=scale)
 
     def _apply_explicit_loads(self, pattern_name, scale):
         """
@@ -1203,14 +1750,33 @@ class OpenCivilToOpenSees:
                 continue
             ltype = load.get('type')
             if ltype=="ground_displacement" and self._nl_builder is not None:
-                for i,key in enumerate(("ux","uy","uz","rx","ry","rz")):
-                    if load.get(key,0):
-                        identity=(load["node_id"],i+1)
-                        if identity in self._driven:
-                            raise MechanismError("unsupported_equilibrium",f"multiple imposed displacement patterns on {identity}")
-                        self._driven.add(identity)
-                        ops.remove("sp",*identity)
-                        ops.sp(*identity, float(load[key])*scale)
+                nid = load["node_id"]
+                T_j = self._node_T_joint.get(nid)
+                if T_j is not None:
+                    g = self._rotated_support_ground.get(nid)
+                    if g is not None:
+                        vals = np.array([load.get(k, 0.0) for k in ("ux","uy","uz","rx","ry","rz")], dtype=float)
+                        coord = str(load.get("coord", load.get("coord_system", "GLOBAL")) or "GLOBAL").strip().upper()
+                        vals_loc = vals if coord == "LOCAL" else (T_j @ vals)
+                        r_mask = np.asarray(self.nodes[nid].get("restraints", [False] * 6), dtype=bool)
+                        vals_glob = (T_j.T @ np.where(r_mask, vals_loc, 0.0)) * scale
+                        for i in range(6):
+                            if abs(vals_glob[i]) > 1e-12:
+                                identity = (g, i + 1)
+                                if identity in self._driven:
+                                    raise MechanismError("unsupported_equilibrium", f"multiple imposed displacement patterns on {identity}")
+                                self._driven.add(identity)
+                                ops.remove("sp", *identity)
+                                ops.sp(*identity, float(vals_glob[i]))
+                else:
+                    for i,key in enumerate(("ux","uy","uz","rx","ry","rz")):
+                        if load.get(key,0):
+                            identity=(nid,i+1)
+                            if identity in self._driven:
+                                raise MechanismError("unsupported_equilibrium",f"multiple imposed displacement patterns on {identity}")
+                            self._driven.add(identity)
+                            ops.remove("sp",*identity)
+                            ops.sp(*identity, float(load[key])*scale)
             if self._nl_builder and ltype in ("member_dist","member_point") and load.get("element_id") not in self.split_info:
                 raise MechanismError("unsupported_equilibrium","member load has no constructed host",member=load.get("element_id"))
             if self._nl_builder and ltype=="member_dist" and not self._is_simple_full_span_udl(load):
@@ -1226,13 +1792,38 @@ class OpenCivilToOpenSees:
                     self._apply_member_dist_trapezoidal(load, scale)
             elif ltype == 'member_point':
                 self._apply_member_point_load(load, scale)
+            elif ltype in ('area_uniform', 'area_gravity'):
+                self._apply_area_load(load, scale)
+
+    def _apply_area_load(self, load, scale):
+        sh = self.shells_by_id.get(load.get('area_id'))
+        if sh is None:
+            return
+        try:
+            from shell_element import area_load_nodal_forces
+        except ImportError:
+            from core.solver.linear_static.shell_element import area_load_nodal_forces
+        f = area_load_nodal_forces(sh, load, scale)
+        if f is None:
+            return
+        m = sh.offset_moments(f)
+        for k, nid in enumerate(sh.node_ids):
+            ops.load(nid, *f[k].tolist(), *m[k].tolist())
                                                                          
     def _apply_nodal_load(self, load, scale):
-        ops.load(
-            load['node_id'],
-            load.get('fx', 0.0) * scale, load.get('fy', 0.0) * scale, load.get('fz', 0.0) * scale,
-            load.get('mx', 0.0) * scale, load.get('my', 0.0) * scale, load.get('mz', 0.0) * scale,
+        nid = load['node_id']
+        f = np.array(
+            [
+                load.get('fx', 0.0) * scale, load.get('fy', 0.0) * scale, load.get('fz', 0.0) * scale,
+                load.get('mx', 0.0) * scale, load.get('my', 0.0) * scale, load.get('mz', 0.0) * scale,
+            ],
+            dtype=float,
         )
+        coord = str(load.get('coord', load.get('coord_system', 'GLOBAL')) or 'GLOBAL').strip().upper()
+        T_j = self._node_T_joint.get(nid)
+        if coord == 'LOCAL' and T_j is not None:
+            f = T_j.T @ f
+        ops.load(nid, *f.tolist())
 
     def _apply_member_point_load(self, load, scale):
         """Member point force/moment, native semantics (assembler.compute_single_member_load_fef_global):
@@ -1247,15 +1838,9 @@ class OpenCivilToOpenSees:
         L_total, ri, rj = g['L_total'], g['ri'], g['rj']
 
         dir_str = str(load.get('dir', 'Gravity')).upper()
-        if "GRAVITY" in dir_str:
-            idx, sign = 2, -1.0
-        elif "X" in dir_str or "1" in dir_str:
-            idx, sign = 0, 1.0
-        elif "Y" in dir_str or "2" in dir_str:
-            idx, sign = 1, 1.0
-        elif "Z" in dir_str or "3" in dir_str:
-            idx, sign = 2, 1.0
-        else:
+        coord_sys = load.get('coord', 'Global')
+        idx, sign, is_loc = parse_frame_load_direction(dir_str, coord_sys, gravity_sign=-1.0)
+        if idx is None:
             self.unsupported.append(
                 f"member_point load on element {eid}: unrecognized direction "
                 f"'{load.get('dir')}', skipped")
@@ -1264,11 +1849,8 @@ class OpenCivilToOpenSees:
         P_val = load.get('force', 0.0) * scale
         vec_defined = np.zeros(3)
         vec_defined[idx] = sign * P_val
-        coord_sys = load.get('coord', 'Global')
-        if "GRAVITY" in dir_str:
-            coord_sys = 'Global'
         R = g['R']
-        vec_global = vec_defined if coord_sys == 'Global' else R.T @ vec_defined
+        vec_global = (R.T @ vec_defined) if is_loc else vec_defined
 
         dist = self._point_load_t(load, L_total) * L_total
         if dist < ri - 1e-9 or dist > L_total - rj + 1e-9:
@@ -1329,20 +1911,15 @@ class OpenCivilToOpenSees:
         dir_str = str(load.get('load_direction', 'Gravity')).upper()
         coord = load.get('coord', 'Global')
         local_1, local_2, local_3 = self.element_local_axes[eid]
+        idx_dir, sign_dir, is_loc = parse_frame_load_direction(dir_str, coord, gravity_sign=1.0)
 
         def resolved_oc_local_at(t):
             m = float(np.interp(t, t_ctrl, mags))
             vec = np.zeros(3)
-            if "GRAVITY" in dir_str:
-                vec[2] = m
-            elif "X" in dir_str or "1" in dir_str:
-                vec[0] = m
-            elif "Y" in dir_str or "2" in dir_str:
-                vec[1] = m
-            elif "Z" in dir_str or "3" in dir_str:
-                vec[2] = m
+            if idx_dir is not None:
+                vec[idx_dir] = sign_dir * m
 
-            if coord == 'Global':
+            if not is_loc:
                 v_oc_local = np.array([
                     np.dot(vec, local_1), np.dot(vec, local_2), np.dot(vec, local_3),
                 ])
@@ -1515,19 +2092,47 @@ class OpenCivilToOpenSees:
                 if self._use_consistent_mass and eid in self._elem_dist_mass_per_len:
                     continue
                 _lump_chain_mass(eid, self.element_mass_kg[eid], factor=1.0)
+            for sh in self.shells:
+                if sh.mass > 0.0:
+                    f_m = sh.nodal_forces_from_total([0.0, 0.0, sh.mass])
+                    for k, nid in enumerate(sh.node_ids):
+                        node_mass[nid][:3] += abs(float(f_m[k, 2]))
 
         if ms_def.get('include_patterns', False):
+            try:
+                from shell_element import area_load_nodal_forces
+            except ImportError:
+                from core.solver.linear_static.shell_element import area_load_nodal_forces
             for pat_name, mult in ms_def.get('load_patterns', []):
                 lp = self.load_patterns.get(pat_name)
                 if not lp:
                     continue
                 sw_mult = lp.get('sw_mult', 0.0)
-                if sw_mult == 0.0:
-                    continue                                              
-                for eid in self.elements:
-                    if self._use_consistent_mass and eid in self._elem_dist_mass_per_len:
+                if sw_mult != 0.0:
+                    for eid in self.elements:
+                        if self._use_consistent_mass and eid in self._elem_dist_mass_per_len:
+                            continue
+                        _lump_chain_mass(eid, self.element_mass_kg[eid] * sw_mult * mult, factor=sw_mult * mult)
+                    for sh in self.shells:
+                        w_tot = sh.weight * sw_mult * mult
+                        if abs(w_tot) > 1e-12:
+                            f_w = sh.nodal_forces_from_total([0.0, 0.0, w_tot])
+                            for k, nid in enumerate(sh.node_ids):
+                                node_mass[nid][:3] += abs(float(f_w[k, 2])) / G_ACCEL
+                for load in self.d.get('loads', []):
+                    if load.get('pattern') != pat_name:
                         continue
-                    _lump_chain_mass(eid, self.element_mass_kg[eid] * sw_mult * mult, factor=sw_mult * mult)
+                    if load.get('type') not in ('area_uniform', 'area_gravity'):
+                        continue
+                    sh = self.shells_by_id.get(load.get('area_id'))
+                    if sh is None:
+                        continue
+                    f_a = area_load_nodal_forces(sh, load, mult)
+                    if f_a is not None:
+                        for k, nid in enumerate(sh.node_ids):
+                            fz_abs = abs(float(f_a[k, 2]))
+                            if fz_abs > 1e-12:
+                                node_mass[nid][:3] += fz_abs / G_ACCEL
 
         if self._use_consistent_mass:
             for eid, m_len in self._elem_dist_mass_per_len.items():
@@ -1849,6 +2454,14 @@ class OpenCivilToOpenSees:
         n = int(s[-1])
         return n + (3 if s.startswith('R') else 0)
 
+    def _support_reaction_global(self, nid):
+        """Global 6-vector support reaction at physical node nid (including rotated ground node if any)."""
+        r = self._node_reaction(nid)
+        g = self._rotated_support_ground.get(nid)
+        if g is not None:
+            r = r + np.array([float(v) for v in ops.nodeReaction(g)])
+        return r
+
     def _base_reaction_vec(self):
         """[Fx,Fy,Fz,Mx,My,Mz] summed over restrained nodes about the global origin
         (same moment-transfer formula as get_results_dict)."""
@@ -1857,7 +2470,7 @@ class OpenCivilToOpenSees:
         for nid, n in self.nodes.items():
             if not any(n.get('restraints', [False] * 6)):
                 continue
-            fx, fy, fz, mx, my, mz = [float(v) for v in self._node_reaction(nid)]
+            fx, fy, fz, mx, my, mz = [float(v) for v in self._support_reaction_global(nid)]
             x, y, z = n['x'], n['y'], n['z']
             sx[0] += fx; sx[1] += fy; sx[2] += fz
             sx[3] += mx + (y * fz - z * fy)
@@ -1988,7 +2601,7 @@ class OpenCivilToOpenSees:
     def run_nonlinear_static_chain(self, chain, progress_callback=None, want_states=False, max_states=0):
         """Runs the cases in `chain` in order inside ONE OpenSees domain, so every
         case starts from the stressed state the previous one ended in (loadConst
-        between cases = SAP2000's 'stiffness at end of nonlinear case').
+        between cases = 'stiffness at end of nonlinear case').
         Returns an info dict describing the LAST case."""
         try:
             from error_definitions import SolverException
@@ -2307,7 +2920,7 @@ class OpenCivilToOpenSees:
 
     def _capture_state(self, step, frac, hinge_states=None):
         r = self.get_results_dict()
-        return {
+        state = {
             "step": int(step), "step_frac": float(frac),
             "displacements": {str(k): v for k, v in r["displacements"].items()},
             "reactions": {str(k): v for k, v in r["reactions"].items()},
@@ -2315,6 +2928,9 @@ class OpenCivilToOpenSees:
             "opensees_forces": r["opensees_forces"],
             "hinge_states": hinge_states, "event": False,
         }
+        if r.get("shell_forces"):
+            state["shell_forces"] = r["shell_forces"]
+        return state
 
     def run_linear_static(self, case_name):
         lc = self.load_cases[case_name]
@@ -2329,6 +2945,15 @@ class OpenCivilToOpenSees:
             ts_tag += 1
             pat_tag += 1
         ts_tag, pat_tag = self._apply_ground_displacements(ts_tag, pat_tag)
+
+        fixed_map = {tag: set(ops.getFixedDOFs(tag)) for tag in ops.getFixedNodes()}
+        has_free_dof = any(
+            (d not in fixed_map.get(tag, ()))
+            for tag in ops.getNodeTags()
+            for d in range(1, 7)
+        )
+        if not has_free_dof and not self.imposed:
+            return 0
 
         ops.system('BandGeneral')
         ops.numberer('RCM')
@@ -2389,12 +3014,17 @@ class OpenCivilToOpenSees:
             if any(restraints) or K_sp is not None:
                 restrained_ids.append(str(nid))
                                                                                                         
-            reac_os = self._node_reaction(nid) if any(restraints) or any(
+            reac_os = self._support_reaction_global(nid) if any(restraints) or nid in self._rotated_support_ground or any(
                 (nid, d + 1) in self.imposed for d in range(6)) else np.zeros(6)
             spring_force = -(K_sp @ disp) if K_sp is not None else np.zeros(6)
-            out = np.zeros(6)
-            for i in range(6):
-                out[i] = reac_os[i] if restraints[i] else spring_force[i]
+            T_j = self._node_T_joint.get(nid)
+            if T_j is None:
+                out = np.zeros(6)
+                for i in range(6):
+                    out[i] = reac_os[i] if restraints[i] else spring_force[i]
+            else:
+                out_loc = np.where(np.asarray(restraints, dtype=bool), T_j @ reac_os, T_j @ spring_force)
+                out = T_j.T @ out_loc
             results["reactions"][nid] = out.tolist()
 
             fx, fy, fz, mx, my, mz = out
@@ -2417,6 +3047,13 @@ class OpenCivilToOpenSees:
         except ImportError:
             from os_force_recovery import capture_member_forces
         results["opensees_forces"] = capture_member_forces(self, ops)
+        if self.shells:
+            from core.shell_postprocess import recover_shell_forces_from_disp_map
+            disp_map = results["displacements"]
+            results["shell_forces"] = recover_shell_forces_from_disp_map(
+                self.shells,
+                lambda nid: disp_map.get(nid, disp_map.get(str(nid))),
+            )
 
         return results
 
@@ -2560,7 +3197,7 @@ def opensees_modal_backend(oc_data, node_index, M_diag, is_free, num_modes, case
         ops.reactions()
         for nid in support_nodes:
             idx = node_index[nid]
-            kphi[idx * 6: idx * 6 + 6, i] = conv._node_reaction(nid)
+            kphi[idx * 6: idx * 6 + 6, i] = conv._support_reaction_global(nid)
         drop_pattern()
 
     static = {}
@@ -2858,12 +3495,12 @@ def build_nonlinear_domain(oc_data, case_name, progress_callback, *, for_transie
                         f"Nonlinear Static case '{chain[0]}' cannot continue from Time History case '{cur}'.",
                     )
                 th_chain.insert(0, cur)
-            elif ctype == "Nonlinear Static":
+            elif ctype in ("Nonlinear Static", "Linear Static"):
                 chain.insert(0, cur)
             else:
                 raise SolverException(
                     "E104",
-                    f"Case '{cur}' is type '{ctype}'; Time History chains support Nonlinear Static and Nonlinear Time History predecessors only.",
+                    f"Case '{cur}' is type '{ctype}'; Time History chains support Linear Static, Nonlinear Static, and Nonlinear Time History predecessors only.",
                 )
             cur = (lc.get("nl_params") or {}).get("continue_from_case") or lc.get("continue_from_case")
     else:
@@ -2899,15 +3536,20 @@ def build_nonlinear_domain(oc_data, case_name, progress_callback, *, for_transie
     return conv, chain, worst
 
 
-def run_static_preloads(conv, chain, progress_callback):
-    """Leave verified static loads and stresses committed at time zero for the next analysis."""
+def run_static_preloads(conv, chain, progress_callback, *, release=False):
+    """Leave verified static loads and stresses committed at time zero (or release loads for free vibration)."""
     if not chain:
         return {"verified_cases": [], "equilibrium": None, "failed": None}
     info = conv.run_nonlinear_static_chain(chain, progress_callback)
     if not info["failed"]:
         for receipt in info["verified_cases"]:
             receipt["role"] = "internal preload"
-        ops.loadConst("-time", 0.0)
+        if release:
+            for ptag in list(ops.getPatterns()):
+                ops.remove("loadPattern", ptag)
+            ops.setTime(0.0)
+        else:
+            ops.loadConst("-time", 0.0)
     return info
 
 
@@ -3081,6 +3723,8 @@ def _nonlinear_static(oc_data, output_json_path, case_name, progress_callback=No
                "base_reaction": results.get("base_reaction", {})}
     if "opensees_forces" in results:
         payload["opensees_forces"] = results["opensees_forces"]
+    if results.get("shell_forces"):
+        payload["shell_forces"] = results["shell_forces"]
     if saved_states is not None:
         payload["saved_states"] = saved_states
     if invalid or info["hinge_states"] is not None:

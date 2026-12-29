@@ -140,10 +140,10 @@ def _case_dependencies(model, name, visiting=None, done=None):
             raise ValueError(f"Missing continued load case {continued!r}")
         pred = model.load_cases[continued]
         is_cur_nl_static = case.case_type == "Nonlinear Static"
-        is_cur_nl_th = (
-            case.case_type == "Time History"
-            and getattr(case, "th_subtype", "Nonlinear") == "Nonlinear"
-        )
+        is_cur_th = case.case_type == "Time History"
+        is_cur_nl_th = is_cur_th and getattr(case, "th_subtype", "Nonlinear") == "Nonlinear"
+        is_cur_lin_th = is_cur_th and not is_cur_nl_th
+        is_pred_lin_static = pred.case_type == "Linear Static"
         is_pred_nl_static = pred.case_type == "Nonlinear Static"
         is_pred_nl_th = (
             pred.case_type == "Time History"
@@ -153,10 +153,13 @@ def _case_dependencies(model, name, visiting=None, done=None):
             if not is_pred_nl_static:
                 raise ValueError("Nonlinear Static continuation requires another Nonlinear Static case")
         elif is_cur_nl_th:
-            if not (is_pred_nl_static or is_pred_nl_th):
-                raise ValueError("Time History continuation requires a Nonlinear Static or Nonlinear Time History case")
+            if not (is_pred_lin_static or is_pred_nl_static or is_pred_nl_th):
+                raise ValueError("Time History continuation requires a Linear Static, Nonlinear Static, or Nonlinear Time History case")
+        elif is_cur_lin_th:
+            if not is_pred_lin_static:
+                raise ValueError("Linear Time History continuation requires a Linear Static case")
         else:
-            raise ValueError("Case continuation requires Nonlinear Static or Nonlinear Time History cases")
+            raise ValueError("Case continuation requires Nonlinear Static or Time History cases")
         _case_dependencies(model, continued, visiting, done)
     modal = getattr(case, "modal_case", None)
     if modal:
@@ -214,6 +217,23 @@ def finalize(family, model, key, changed_fields=()):
                 if not isinstance(item, (list, tuple)) or len(item) != 3 or item[1] not in collection:
                     raise ValueError(f"{field} requires a defined function reference")
                 _number(item[2], field)
+        for item in getattr(obj, "th_pattern_loads", ()):
+            if not isinstance(item, (list, tuple)) or len(item) not in (3, 4):
+                raise ValueError("th_pattern_loads requires (pattern, function, scale[, arrival_time])")
+            if item[0] not in model.load_patterns:
+                raise ValueError(f"th_pattern_loads: missing load pattern {item[0]!r}")
+            if item[1] not in model.th_functions:
+                raise ValueError(f"th_pattern_loads: missing time history function {item[1]!r}")
+            _number(item[2], "th_pattern_loads")
+            if len(item) == 4:
+                _number(item[3], "th_pattern_loads", nonnegative=True)
+        for item in getattr(obj, "th_initial_conditions", ()):
+            if not isinstance(item, (list, tuple)) or len(item) != 4:
+                raise ValueError("th_initial_conditions requires (node_id, dof, u0, v0)")
+            if int(item[0]) not in model.nodes:
+                raise ValueError(f"th_initial_conditions: missing joint {item[0]!r}")
+            _number(item[2], "th_initial_conditions")
+            _number(item[3], "th_initial_conditions")
         _case_dependencies(model, key)
     elif family == "load_combos":
         coerce_value(obj, "combo_type", obj.combo_type, model, family)

@@ -1,12 +1,13 @@
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QTableWidget, 
                              QTableWidgetItem, QHeaderView, QPushButton, QTabWidget,
-                             QWidget, QLabel)
-from PyQt6.QtGui import QColor
-from PyQt6.QtCore import Qt
+                             QWidget, QLabel, QColorDialog)
+from PyQt6.QtGui import QColor, QIcon, QPixmap, QPainter
+from PyQt6.QtCore import Qt, QSize
 import numpy as np
 
 from core.units import unit_registry
 from core.mesh import Node, FrameElement, AreaElement
+from core.properties import resolve_link_color
 from app.ui.theme import apply_dialog_style, COLORS
 
 class ViewSpringMatrixDialog(QDialog):
@@ -260,6 +261,8 @@ class ObjectInfoDialog(QDialog):
                 n_norm = np.linalg.norm(n_vec)
                 if n_norm > 1e-9:
                     unit_n = n_vec / n_norm
+                    if getattr(self.obj, 'reverse_local_3', False):
+                        unit_n = -unit_n
                     self.add_row(table, "Local 3 Normal", f"({unit_n[0]:.3f}, {unit_n[1]:.3f}, {unit_n[2]:.3f})")
                     if k == 4:
                         warp_si = abs(float(np.dot(pts[3] - pts[0], unit_n)))
@@ -325,6 +328,17 @@ class ObjectInfoDialog(QDialog):
             active_restr = [labels[i] for i, val in enumerate(restr) if val]
             self.add_row(table, "Restraints", ", ".join(active_restr) if active_restr else "None")
             self.add_row(table, "Rigid Diaphragm", self.obj.diaphragm_name or "None")
+
+            ang = getattr(self.obj, 'local_axes_angles', (0.0, 0.0, 0.0))
+            if getattr(self.obj, 'is_rotated', False):
+                self.add_row(table, "Local Axes (Z-Y'-X'')", f"({ang[0]:.2f}°, {ang[1]:.2f}°, {ang[2]:.2f}°)")
+                R = self.obj.get_local_axes()
+                self.add_row(table, "Local 1 / 2 / 3",
+                             f"1=({R[0,0]:+.3f},{R[0,1]:+.3f},{R[0,2]:+.3f}) | "
+                             f"2=({R[1,0]:+.3f},{R[1,1]:+.3f},{R[1,2]:+.3f}) | "
+                             f"3=({R[2,0]:+.3f},{R[2,1]:+.3f},{R[2,2]:+.3f})")
+            else:
+                self.add_row(table, "Local Axes (Z-Y'-X'')", "(0.00°, 0.00°, 0.00°) [Global]")
             
             spring = getattr(self.obj, 'spring_matrix', None)
             if spring is not None:
@@ -334,6 +348,7 @@ class ObjectInfoDialog(QDialog):
                     lambda checked=False, m=spring: ViewSpringMatrixDialog(m, self).exec()
                 )
                 self.add_row(table, "Joint Spring", btn_view)
+                self.add_row(table, "Spring Coord System", getattr(self.obj, 'spring_coord_system', 'LOCAL'))
             else:
                 self.add_row(table, "Joint Spring", "None")
 
@@ -487,7 +502,15 @@ class ObjectInfoDialog(QDialog):
                 self.add_row(table, "Material", f"{mat.name} ({mat_type})" if mat_type else mat.name)
             else:
                 self.add_row(table, "Material", "None")
-            self.add_row(table, "Material Angle", f"{getattr(sec, 'material_angle', 0.0):.1f}°")
+            mat_ang = float(getattr(sec, 'material_angle', 0.0) or 0.0)
+            elem_ang = float(getattr(self.obj, 'local_axis_angle', 0.0) or 0.0)
+            rev3 = bool(getattr(self.obj, 'reverse_local_3', False))
+            self.add_row(table, "Material Angle", f"{mat_ang:.2f}°")
+            self.add_row(table, "Local Axis Angle", f"{elem_ang:.2f}°")
+            self.add_row(table, "Effective Axis Angle", f"{mat_ang + elem_ang:.2f}°")
+            self.add_row(table, "Reverse Local 3", "Yes" if rev3 else "No")
+            if is_tributary:
+                self.add_row(table, "Load Distribution", getattr(sec, 'load_distribution', 'Two-Way'))
 
             self.add_row(table, "Meshing & Stiffness Modifiers", "", sub_header=True)
             if is_tributary:
@@ -511,6 +534,47 @@ class ObjectInfoDialog(QDialog):
             self.add_row(table, "Link Property", prop_name, bold=True)
 
             prop = getattr(self.model, 'link_properties', {}).get(prop_name)
+            cur_rgba = resolve_link_color(self.obj, prop)
+            btn_col = QPushButton()
+            btn_col.setObjectName("secondary")
+            btn_col.setIconSize(QSize(24, 14))
+
+            def _refresh_link_color_btn(rgba):
+                qc = QColor(int(round(rgba[0] * 255)), int(round(rgba[1] * 255)), int(round(rgba[2] * 255)))
+                pm = QPixmap(24, 14)
+                pm.fill(qc)
+                pt = QPainter(pm)
+                pt.setPen(QColor(COLORS["border"]))
+                pt.drawRect(0, 0, 23, 13)
+                pt.end()
+                btn_col.setIcon(QIcon(pm))
+                btn_col.setText(f" {qc.name().upper()}")
+
+            _refresh_link_color_btn(cur_rgba)
+            is_locked = bool(getattr(self.parent(), "is_locked", False))
+            btn_col.setEnabled(not is_locked)
+
+            def _pick_link_color():
+                now_rgba = resolve_link_color(self.obj, prop)
+                init_c = QColor(int(round(now_rgba[0] * 255)), int(round(now_rgba[1] * 255)), int(round(now_rgba[2] * 255)))
+                chosen = QColorDialog.getColor(init_c, self, "Select Link Color")
+                if not chosen.isValid():
+                    return
+                new_rgba = [chosen.redF(), chosen.greenF(), chosen.blueF(), 1.0]
+                mw = self.parent()
+                lid = self.obj.get("id")
+                if mw is not None and hasattr(mw, "add_command") and lid is not None:
+                    from app.commands import CmdAssignLinkColor
+                    mw.add_command(CmdAssignLinkColor(self.model, [lid], new_rgba, main_window=mw))
+                else:
+                    self.obj["color"] = new_rgba
+                    if mw is not None and hasattr(mw, "draw_both_canvases"):
+                        mw.draw_both_canvases()
+                _refresh_link_color_btn(new_rgba)
+
+            btn_col.clicked.connect(_pick_link_color)
+            self.add_row(table, "Display Color", btn_col)
+
             if prop:
                 fixed = prop.get('is_fixed', [False]*6)
                 labels = ["U1", "U2", "U3", "R1", "R2", "R3"]
@@ -626,19 +690,25 @@ class ObjectInfoDialog(QDialog):
 
         elif hasattr(load, 'wx') and hasattr(load, 'wy') and hasattr(load, 'wz'):
             disp_type = "Distributed"
-            comps = []
-            if load.wx != 0: comps.append(f"Wx={to_F(load.wx)/unit_registry.length_scale:.2f}")
-            if load.wy != 0: comps.append(f"Wy={to_F(load.wy)/unit_registry.length_scale:.2f}")
-            if load.wz != 0: comps.append(f"Wz={to_F(load.wz)/unit_registry.length_scale:.2f}")
-            disp_val = " / ".join(comps) + f" {W_unit}"
             coord = getattr(load, 'coord_system', 'Global')
+            comps = []
+            if str(coord).upper() == "LOCAL":
+                w1, w2, w3 = load.wx, load.wz, -load.wy
+                if w1 != 0: comps.append(f"W1={to_F(w1)/unit_registry.length_scale:.2f}")
+                if w2 != 0: comps.append(f"W2={to_F(w2)/unit_registry.length_scale:.2f}")
+                if w3 != 0: comps.append(f"W3={to_F(w3)/unit_registry.length_scale:.2f}")
+            else:
+                if load.wx != 0: comps.append(f"Wx={to_F(load.wx)/unit_registry.length_scale:.2f}")
+                if load.wy != 0: comps.append(f"Wy={to_F(load.wy)/unit_registry.length_scale:.2f}")
+                if load.wz != 0: comps.append(f"Wz={to_F(load.wz)/unit_registry.length_scale:.2f}")
+            disp_val = " / ".join(comps) + f" {W_unit}"
             proj = " (Proj)" if getattr(load, 'projected', False) else ""
             disp_dir = f"{coord}{proj}"
             disp_loc = "Full Span"
 
         elif hasattr(load, 'ux'):                        
             disp_type = "Ground Disp."
-            disp_dir = "Global"
+            disp_dir = str(getattr(load, 'coord_system', 'GLOBAL')).upper()
             disp_loc = "Joint"
             val_strs = []
             if getattr(load, 'ux', 0) != 0: val_strs.append(f"Ux={to_L(load.ux):.3f}")
@@ -651,7 +721,7 @@ class ObjectInfoDialog(QDialog):
 
         elif hasattr(load, 'fx'):                        
             disp_type = "Joint Force"
-            disp_dir = "Global"
+            disp_dir = str(getattr(load, 'coord_system', 'GLOBAL')).upper()
             disp_loc = "Joint"
             val_strs = []
             if load.fx != 0: val_strs.append(f"Fx={to_F(load.fx):.2f}")

@@ -87,7 +87,7 @@ Unlike commercial "black box" software, Open//Structures's transparency **combin
 **For Students:**
 - See exactly how FEM works under the hood
 - Inspect stiffness matrices, transformation matrices, and FEF vectors
-- Understand the math behind commercial software like SAP2000 or ETABS
+- Understand the math behind commercial structural analysis software
 - No "black box" - every calculation is transparent
 - **Verified accuracy** - results you can trust for learning
 
@@ -373,7 +373,7 @@ Civil Engineering Student | Middle East Technical University (METU)
 ## ❓ FAQ
 
 **Q: Is this suitable for real engineering design?**  
-A: No - Open//Structures is an **educational tool**. Use commercial software (SAP2000, ETABS, etc.) for actual building design. However, Open//Structures's results are validated to match commercial software accuracy for learning purposes.
+A: No - Open//Structures is an **educational tool**. Use licensed commercial structural engineering software for actual building design. However, Open//Structures's results are validated to match industry-standard FEM accuracy for learning purposes.
 
 **Q: How accurate are the results?**  
 A: Open//Structures has been validated against industry-standard commercial FEM software and shows 6-7 decimal place agreement for all analysis types. See the Validation section above for details.

@@ -662,6 +662,7 @@ class NonprismaticSectionDialog(QDialog):
         spin_len = QDoubleSpinBox()
         spin_len.setDecimals(4)
         spin_len.setRange(0.0001, 1e6)
+        spin_len.setKeyboardTracking(False)
         disp_len = seg.length * self._l_scale if seg.length_type == "Absolute" else seg.length
         spin_len.setValue(disp_len if disp_len > 0 else 1.0)
 
@@ -702,6 +703,8 @@ class NonprismaticSectionDialog(QDialog):
         cb_ei22 = self.table.cellWidget(row, 5)
 
         ltype = cb_ltype.currentText() if cb_ltype else "Absolute"
+        if spin_len is not None:
+            spin_len.interpretText()
         raw_val = spin_len.value() if spin_len else 1.0
         length_si = (raw_val / self._l_scale) if ltype == "Absolute" else raw_val
 

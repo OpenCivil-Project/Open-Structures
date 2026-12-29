@@ -73,7 +73,7 @@ class CommandPalette(QFrame):
         self.setStyleSheet(f"""
             QFrame#CmdPalette {{
                 background-color: {_rgba(COLORS['bg_panel'], glass_alpha('dialog'))};
-                border: 1px solid {_rgba(COLORS['accent'], 230)};
+                border: 1px solid {_rgba(COLORS.get('accent_border', COLORS['accent']), 230)};
                 border-radius: {RADIUS}px;
             }}
             QLineEdit {{
@@ -107,8 +107,8 @@ class CommandPalette(QFrame):
                 background-color: {COLORS['bg_btn_hover']};
             }}
             QListWidget::item:selected {{
-                background-color: {COLORS['accent']};
-                color: {COLORS['text_on_accent']};
+                background-color: {COLORS['selection_bg']};
+                color: {COLORS['selection_text']};
             }}
             QScrollBar:vertical {{
                 background: transparent;

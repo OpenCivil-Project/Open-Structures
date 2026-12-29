@@ -236,15 +236,15 @@ class SolidFrameLoadTransfer:
 
     @staticmethod
     def _direction(direction, value, rotation, coord, point=False):
-        d=str(direction).upper(); vector=np.zeros(3)
-        if 'GRAVITY' in d:
-            vector[2]=(-value if point else value)
-            coord='Global'
-        elif 'X' in d or '1' in d: vector[0]=value
-        elif 'Y' in d or '2' in d: vector[1]=value
-        elif 'Z' in d or '3' in d: vector[2]=value
-        else: raise ValueError(f'Unknown solid member-load direction {direction!r}.')
-        return vector if str(coord).upper() == 'GLOBAL' else rotation.T @ vector
+        from core.frame_axes import parse_frame_load_direction
+        idx, sign, is_loc = parse_frame_load_direction(
+            direction, coord, gravity_sign=-1.0 if point else 1.0
+        )
+        if idx is None:
+            raise ValueError(f'Unknown solid member-load direction {direction!r}.')
+        vector = np.zeros(3)
+        vector[idx] = sign * value
+        return (rotation.T @ vector) if is_loc else vector
 
     def _apply(self, result, section, force, moment, point, factor=1.):
         nodal=section.forces(np.asarray(force),np.asarray(moment),np.asarray(point))*factor

@@ -262,7 +262,8 @@ def _prepare(raw, stage, prior, transition=None):
     old_nodes = {str(n['id']): n for n in (prior or {}).get('raw', {}).get('nodes', [])}
     old_supports = (prior or {}).get('support_references', {})
     support_refs = {}
-    free = np.ones(dm.total_dofs, dtype=bool)
+    free = dm.node_free_mask_joint() if getattr(dm, 'has_rotated_nodes', False) else np.ones(dm.total_dofs, dtype=bool)
+    initial_joint = np.asarray(dm.Q_joint.T @ initial).ravel() if getattr(dm, 'has_rotated_nodes', False) else initial
     prescribed = np.zeros(dm.total_dofs)
     for node in dm.nodes:
         nid, start = str(node['id']), node['idx']*6
@@ -271,9 +272,10 @@ def _prepare(raw, stage, prior, transition=None):
         pos = np.asarray(saved, dtype=float).copy()
         old_restraints = old.get('restraints', [False] * 6)
         for j in range(6):
-            free[start + j] = not node['restraints'][j] and bool(dm.active_dofs[j])
+            if not getattr(dm, 'has_rotated_nodes', False):
+                free[start + j] = not node['restraints'][j] and bool(dm.active_dofs[j])
             if node['restraints'][j] and not old_restraints[j]:
-                pos[j] = initial[start + j] if prior else 0.
+                pos[j] = initial_joint[start + j] if prior else 0.
         support_refs[nid] = pos.tolist()
         prescribed[start:start+6] = pos
     for action in (transition or {}).get('actions', []):
@@ -295,7 +297,7 @@ def _prepare(raw, stage, prior, transition=None):
     elif old_signature == signature:
         offset = _vector(dm, (prior or {}).get('constraint_offsets', {}))
     else:
-        offset = initial - T @ initial[kept]
+        offset = initial - T @ initial_joint[kept]
     state = {'references': refs, 'support_references': support_refs,
              'constraint_offsets': _nodal(dm, offset), 'constraint_signature': signature,
              'raw': raw, 'method': stage.get('method', 'Linear Static'),
@@ -351,7 +353,8 @@ def _remap_end_state(dm, assembler, prior, initial):
     node_rot = {n['idx']: by_id[str(n['id'])].copy() for n in dm.nodes
                 if by_id.get(str(n['id'])) is not None}
     active = {str(el['id']) for el in dm.elements}
-    U_sys = initial[assembler.kept_dofs] if assembler.T is not None else initial.copy()
+    initial_j = np.asarray(dm.Q_joint.T @ initial).ravel() if getattr(dm, 'has_rotated_nodes', False) else initial
+    U_sys = initial_j[assembler.kept_dofs] if assembler.T is not None else initial.copy()
     # Carried nonlinear history belongs to retained elements only. Removing and
     # later activating an element is defined as reinstallation, with virgin history.
     return CaseEndState(U_sys=U_sys.copy(), node_rot_R=node_rot,
@@ -452,7 +455,8 @@ def _nonlinear(raw, stage, prior, callback, transition=None):
             sh = next(s for s in dm.shells if str(s.id) == key.split(':', 1)[1])
             result['shell_forces'][str(sh.id)] = sh.recover(relative)
     state['result'] = copy.deepcopy(result)
-    state['case_end_state'].U_sys = U[assembler.kept_dofs].copy() if assembler.T is not None else U.copy()
+    U_j = np.asarray(dm.Q_joint.T @ U).ravel() if getattr(dm, 'has_rotated_nodes', False) else U
+    state['case_end_state'].U_sys = U_j[assembler.kept_dofs].copy() if assembler.T is not None else U.copy()
     state['case_end_state'].P_final_full = assembler.P.copy()
     for eid, force in result['element_forces'].items():
         state['case_end_state'].axial_force[eid] = float(.5 * (force[6] - force[0]))
@@ -529,7 +533,8 @@ def _frozen_linear(raw, stage, prior, transition=None):
     result['frozen_history_note'] = 'Forces use the committed tangent with frozen material history.'
     state['matrices'], state['element_forces'] = matrices, copy.deepcopy(result['element_forces'])
     state['result'] = copy.deepcopy(result)
-    state['case_end_state'].U_sys = U[assembler.kept_dofs].copy() if assembler.T is not None else U.copy()
+    U_j = np.asarray(dm.Q_joint.T @ U).ravel() if getattr(dm, 'has_rotated_nodes', False) else U
+    state['case_end_state'].U_sys = U_j[assembler.kept_dofs].copy() if assembler.T is not None else U.copy()
     state['case_end_state'].P_final_full = assembler.P.copy()
     for eid, force in result['element_forces'].items():
         state['case_end_state'].axial_force[eid] = float(.5 * (force[6] - force[0]))

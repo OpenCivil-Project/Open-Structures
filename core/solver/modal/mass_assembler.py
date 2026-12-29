@@ -5,6 +5,7 @@ from core.nonprismatic import (
     compute_nonprismatic_lumped_mass,
     compute_nonprismatic_varying_fef,
 )
+from core.frame_axes import parse_frame_load_direction
 
 class GlobalMassAssembler:
     def __init__(self, data_manager):
@@ -133,14 +134,13 @@ class GlobalMassAssembler:
             if dists[0] > tol or dists[-1] < L_total - tol:
                 return 0.0, False
             dir_str = str(load.get('load_direction', 'Gravity')).upper()
+            idx_dir, sign_dir, is_loc = parse_frame_load_direction(dir_str, coord_sys, gravity_sign=1.0)
             gz = []
             for m in mags:
                 vec = np.zeros(3)
-                if "GRAVITY" in dir_str: vec[2] = m
-                elif "X" in dir_str or "1" in dir_str: vec[0] = m
-                elif "Y" in dir_str or "2" in dir_str: vec[1] = m
-                elif "Z" in dir_str or "3" in dir_str: vec[2] = m
-                vec_g = vec if coord_sys == 'GLOBAL' else R_3x3.T @ vec
+                if idx_dir is not None:
+                    vec[idx_dir] = sign_dir * m
+                vec_g = (R_3x3.T @ vec) if is_loc else vec
                 gz.append(vec_g[2] * proj_factor)
             gz = np.array(gz)
             if not np.allclose(gz, gz[0], rtol=1e-7, atol=1e-9):
@@ -470,16 +470,15 @@ class GlobalMassAssembler:
                     dists = np.array(load.get('distances', [0, 0.25, 0.75, 1.0]))
                     if load.get('is_relative', True): dists = dists * L_total
                     dir_str = str(load.get('load_direction', 'Gravity')).upper()
+                    idx_dir, sign_dir, is_loc = parse_frame_load_direction(dir_str, coord_sys, gravity_sign=1.0)
                     
                     w_vectors_local = []
                     for m in mags:
                         vec = np.zeros(3)
-                        if "GRAVITY" in dir_str: vec[2] = m 
-                        elif "X" in dir_str or "1" in dir_str: vec[0] = m
-                        elif "Y" in dir_str or "2" in dir_str: vec[1] = m
-                        elif "Z" in dir_str or "3" in dir_str: vec[2] = m
+                        if idx_dir is not None:
+                            vec[idx_dir] = sign_dir * m
                         
-                        if coord_sys == 'GLOBAL': vec_local = R_3x3 @ vec
+                        if not is_loc: vec_local = R_3x3 @ vec
                         else: vec_local = vec
                         
                         vec_local *= proj_factor
@@ -640,17 +639,14 @@ class GlobalMassAssembler:
                 
                 dir_str = str(load.get('dir', 'Gravity')).upper()
                 P_val = load['force'] * multiplier
+                coord_sys = load.get('coord', 'Global')
+                idx_dir, sign_dir, is_loc = parse_frame_load_direction(dir_str, coord_sys, gravity_sign=-1.0)
                 
                 vec_defined = np.zeros(3)
-                if "GRAVITY" in dir_str: vec_defined[2] = -P_val
-                elif "X" in dir_str or "1" in dir_str: vec_defined[0] = P_val
-                elif "Y" in dir_str or "2" in dir_str: vec_defined[1] = P_val
-                elif "Z" in dir_str or "3" in dir_str: vec_defined[2] = P_val
+                if idx_dir is not None:
+                    vec_defined[idx_dir] = sign_dir * P_val
                 
-                coord_sys = load.get('coord', 'Global')
-                if "GRAVITY" in dir_str: coord_sys = 'Global'
-                
-                if coord_sys == 'Global':
+                if not is_loc:
                     vec_global = vec_defined
                 else:
                     idx_i, idx_j = el['node_indices']

@@ -7,7 +7,8 @@ from PyQt6.QtWidgets import QDialog, QMessageBox
 
 VIEW_SETTING_KEYS = (
     'view_extruded', 'show_slabs', 'show_joints', 'show_supports', 'show_loads',
-    'show_local_axes', 'show_constraints', 'show_releases', 'load_type_filter',
+    'show_local_axes', 'show_joint_local_axes', 'show_area_local_axes',
+    'show_constraints', 'show_releases', 'load_type_filter',
     'visible_load_patterns', 'show_grid', 'show_ghost_structure', 'show_hinges',
     'show_opensees_sections', 'opensees_section_case',
     'tributary_loads', 'tributary_heatmap', 'tributary_mesh',
@@ -22,7 +23,7 @@ _PROJECT_DIALOG_NAMES = frozenset((
     'area_insertion_dlg', '_area_uniform_load_dlg', '_area_gravity_load_dlg',
     '_area_mesh_dlg', '_cable_load_dlg', '_sel_by_story_dlg', '_sel_by_area_sec_dlg',
     '_desel_by_area_sec_dlg', '_sel_by_sec_dlg', '_desel_by_sec_dlg',
-    'forces_dialog', 'reactions_dialog', '_deformed_dlg', '_plot_functions_dlg',
+    'forces_dialog', 'shell_forces_dialog', 'reactions_dialog', '_deformed_dlg', '_plot_functions_dlg',
     '_pushover_dlg', '_os_diag_dlg', '_hinge_results_dlg', '_node_res_dlg',
     '_sec_viewer_dlg', '_solid_analysis_dialog', '_progress_dialog',
     '_view_options_dialog',
@@ -32,7 +33,7 @@ _PROJECT_DIALOG_NAMES = frozenset((
 _OPTIONAL_DIALOG_NAMES = frozenset((
     'draw_dialog', 'draw_area_dialog', 'draw_link1_dialog', 'draw_link2_dialog',
     'quick_area_dialog', 'cross_brace_dialog', 'beam_col_dialog', 'replicate_dialog', 'move_dialog',
-    'divide_frame_dialog', 'forces_dialog', 'reactions_dialog', '_deformed_dlg',
+    'divide_frame_dialog', 'forces_dialog', 'shell_forces_dialog', 'reactions_dialog', '_deformed_dlg',
     '_plot_functions_dlg', '_pushover_dlg', '_os_diag_dlg', '_hinge_results_dlg',
     '_node_res_dlg', '_sec_viewer_dlg', '_solid_analysis_dialog', '_progress_dialog',
     '_area_uniform_load_dlg', '_area_gravity_load_dlg',
@@ -69,12 +70,20 @@ def apply_project_view_settings(window, settings):
     graphics = window.graphics_settings
     preserved = {key: value for key, value in graphics.items()
                  if key in ('msaa_level', 'background_color', 'edge_color',
-                            'shell_edge_color', 'ui_theme', 'extrude_opacity')
+                            'shell_edge_color', 'ui_theme', 'extrude_opacity',
+                            'fxaa_strength', 'glass_strength', 'glass_transparency',
+                            'ui_animations')
                  or key.startswith('crosshair_')}
     for key in VIEW_SETTING_KEYS:
         graphics.pop(key, None)
     graphics.update(settings or {})
     graphics.update(preserved)
+    # Antialiasing is an app preference derived from msaa_level; old .mf files
+    # may carry a stale "antialias": false that must never override it.
+    try:
+        graphics['antialias'] = int(graphics.get('msaa_level', 1)) > 0
+    except (TypeError, ValueError):
+        graphics['antialias'] = True
     window._apply_canvas_view_settings(graphics)
     window.update_graphics_settings(graphics)
 
@@ -215,7 +224,7 @@ def clear_project_session(window):
                      'hovered_link_id', 'hovered_tendon_id', 'hovered_cable_id',
                      '_live_model', '_last_draw_model', '_zoom_coord_cache', '_bbox_cache',
                      '_area_geom_cache', '_boundary_node_cache', '_snap_extra_key',
-                     '_snap_screen_xy', '_zoom_hit_cache'):
+                     '_snap_screen_xy', '_zoom_hit_cache', '_last_support_rebuild_scale'):
             setattr(canvas, name, None)
         canvas.current_model = None
         canvas._view_mode = '3D'
@@ -225,7 +234,7 @@ def clear_project_session(window):
         canvas.deflection_cache = {}
         canvas._node_screen_cache = {}
         for name in ('clear_hover_popup', 'hide_preview_line', 'hide_quick_area_preview',
-                     'hide_area_preview', 'hide_inspection_dot'):
+                     'hide_area_preview', 'hide_inspection_dot', 'clear_linked_view_plane'):
             callback = getattr(canvas, name, None)
             if callback is not None:
                 callback()

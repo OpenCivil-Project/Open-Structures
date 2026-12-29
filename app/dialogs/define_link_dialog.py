@@ -1,21 +1,38 @@
 import numpy as np
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, 
                              QPushButton, QLineEdit, QGroupBox, QGridLayout, 
-                             QCheckBox, QMessageBox, QListWidget, QComboBox,
-                             QTabWidget, QWidget, QRadioButton, QButtonGroup)
-from PyQt6.QtCore import Qt
+                             QCheckBox, QMessageBox, QListWidget, QListWidgetItem, QComboBox,
+                             QTabWidget, QWidget, QRadioButton, QButtonGroup, QColorDialog)
+from PyQt6.QtCore import Qt, QSize
+from PyQt6.QtGui import QColor, QIcon, QPixmap, QPainter
 
+from app.ui.theme import apply_dialog_style, COLORS
 from core.units import UnitConverter, unit_registry
+from core.properties import normalize_link_color
 from core.integrity_checks import check_link_property_in_use, is_duplicate_name, next_unique_name
+
+
+def _make_color_swatch_icon(rgba, width=20, height=14):
+    rgb = normalize_link_color(rgba)
+    col = QColor(int(round(rgb[0] * 255)), int(round(rgb[1] * 255)), int(round(rgb[2] * 255)))
+    pm = QPixmap(width, height)
+    pm.fill(col)
+    p = QPainter(pm)
+    p.setPen(QColor(COLORS["border"]))
+    p.drawRect(0, 0, width - 1, height - 1)
+    p.end()
+    return QIcon(pm)
 
 class LinkPropertyDataDialog(QDialog):
     def __init__(self, parent=None, prop_name="LINK1", prop_data=None, existing_names=None, original_name=None):
         super().__init__(parent)
+        apply_dialog_style(self)
         self.setWindowTitle("Link/Support Property Data")
         self.setModal(True)
         self.setMinimumWidth(650)
         
         self.prop_data = prop_data if prop_data else {}
+        self.selected_color = normalize_link_color(self.prop_data.get("color"))
         self._existing_names = existing_names
         self._original_name = original_name
         
@@ -64,6 +81,20 @@ class LinkPropertyDataDialog(QDialog):
         gen_layout.addWidget(self.in_r2, 1, 3)
         gen_layout.addWidget(QLabel("Rot. Inertia 3:"), 2, 2)
         gen_layout.addWidget(self.in_r3, 2, 3)
+
+        color_row = QHBoxLayout()
+        color_row.setContentsMargins(0, 0, 0, 0)
+        color_row.setSpacing(6)
+        self.btn_color = QPushButton()
+        self.btn_color.setObjectName("secondary")
+        self.btn_color.setIconSize(QSize(28, 14))
+        self.btn_color.setToolTip("Click to choose the display color for links using this property")
+        self.btn_color.clicked.connect(self._pick_color)
+        self._update_color_button()
+        color_row.addWidget(self.btn_color)
+        color_row.addStretch()
+        gen_layout.addWidget(QLabel("Display Color:"), 3, 0)
+        gen_layout.addLayout(color_row, 3, 1, 1, 3)
         
         gen_group.setLayout(gen_layout)
         main_layout.addWidget(gen_group)
@@ -85,13 +116,12 @@ class LinkPropertyDataDialog(QDialog):
         
         self.tabs = QTabWidget()
         
-        self.tab_stiffness, self.k_inputs, self.k_is_coupled = self._build_matrix_tab()
-        self.tab_damping, self.c_inputs, self.c_is_coupled = self._build_matrix_tab()
+        self.tab_stiffness, self.k_inputs, self.k_is_coupled, self.lbl_k_units = self._build_matrix_tab(is_damping=False)
+        self.tab_damping, self.c_inputs, self.c_is_coupled, self.lbl_c_units = self._build_matrix_tab(is_damping=True)
         
         self.tabs.addTab(self.tab_stiffness, "Linear Stiffness")
         self.tabs.addTab(self.tab_damping, "Linear Damping")
-        
-        self.tabs.setTabEnabled(1, False)
+        self.tabs.setTabEnabled(1, True)
         
         main_layout.addWidget(self.tabs)
         
@@ -100,14 +130,30 @@ class LinkPropertyDataDialog(QDialog):
         btn_layout = QHBoxLayout()
         btn_layout.addStretch()
         self.btn_ok = QPushButton("OK")
+        self.btn_ok.setObjectName("primary")
         self.btn_cancel = QPushButton("Cancel")
+        self.btn_cancel.setObjectName("secondary")
         self.btn_ok.clicked.connect(self.accept_data)
         self.btn_cancel.clicked.connect(self.reject)
         btn_layout.addWidget(self.btn_ok)
         btn_layout.addWidget(self.btn_cancel)
         main_layout.addLayout(btn_layout)
 
-    def _build_matrix_tab(self):
+    def _update_color_button(self):
+        rgb = normalize_link_color(self.selected_color)
+        qcol = QColor(int(round(rgb[0] * 255)), int(round(rgb[1] * 255)), int(round(rgb[2] * 255)))
+        self.btn_color.setIcon(_make_color_swatch_icon(rgb, width=28, height=14))
+        self.btn_color.setText(f" {qcol.name().upper()}")
+
+    def _pick_color(self):
+        rgb = normalize_link_color(self.selected_color)
+        initial = QColor(int(round(rgb[0] * 255)), int(round(rgb[1] * 255)), int(round(rgb[2] * 255)))
+        chosen = QColorDialog.getColor(initial, self, "Select Link Color")
+        if chosen.isValid():
+            self.selected_color = [chosen.redF(), chosen.greenF(), chosen.blueF(), 1.0]
+            self._update_color_button()
+
+    def _build_matrix_tab(self, is_damping=False):
         tab = QWidget()
         layout = QVBoxLayout(tab)
         
@@ -124,6 +170,10 @@ class LinkPropertyDataDialog(QDialog):
         radio_layout.addWidget(rb_coupled)
         radio_layout.addStretch()
         layout.addLayout(radio_layout)
+
+        lbl_units = QLabel("")
+        lbl_units.setObjectName("hint")
+        layout.addWidget(lbl_units)
         
         grid_layout = QGridLayout()
         inputs = []
@@ -176,7 +226,7 @@ class LinkPropertyDataDialog(QDialog):
         rb_coupled.toggled.connect(toggle_grid)
         
         toggle_grid()
-        return tab, inputs, rb_coupled
+        return tab, inputs, rb_coupled, lbl_units
 
     def _scale_mass(self, val, to_display=True):
                                         
@@ -196,8 +246,19 @@ class LinkPropertyDataDialog(QDialog):
         else: factor = f                                                       
         return val * factor if to_display else val / factor
 
+    def _scale_damping(self, val, r, c, to_display=True):
+        """Viscous damping has units (Force * s / Length) for translations and (Force * Length * s / rad) for rotations."""
+        return self._scale_stiffness(val, r, c, to_display=to_display)
+
+    def _refresh_unit_labels(self):
+        f_u = self.local_units.force_unit_name
+        l_u = self.local_units.length_unit_name
+        self.lbl_k_units.setText(f"Units — Translational: {f_u}/{l_u}   |   Rotational: {f_u}·{l_u}/rad")
+        self.lbl_c_units.setText(f"Units — Translational: {f_u}·s/{l_u}   |   Rotational: {f_u}·{l_u}·s/rad")
+
     def _populate_ui_from_si(self, si_data):
         """Injects raw SI data into the UI, converting it to the active display unit."""
+        self._refresh_unit_labels()
         self.in_mass.setText(f"{self._scale_mass(si_data.get('mass', 0.0)):.4f}")
         self.in_weight.setText(f"{self.local_units.to_display_force(si_data.get('weight', 0.0)):.4f}")
         
@@ -205,7 +266,7 @@ class LinkPropertyDataDialog(QDialog):
         self.in_r2.setText(f"{self._scale_rot_inertia(si_data.get('r2', 0.0)):.4f}")
         self.in_r3.setText(f"{self._scale_rot_inertia(si_data.get('r3', 0.0)):.4f}")
         
-        k_si = si_data.get('stiffness', np.zeros((6,6)))
+        k_si = np.asarray(si_data.get('stiffness', np.zeros((6, 6))), dtype=float)
         if np.any(k_si - np.diag(np.diagonal(k_si))):
             self.k_is_coupled.setChecked(True)
             
@@ -214,10 +275,13 @@ class LinkPropertyDataDialog(QDialog):
                 val_disp = self._scale_stiffness(k_si[r, c], r, c)
                 self.k_inputs[r][c].setText(f"{val_disp:.4g}")
                 
-        c_si = si_data.get('damping', np.zeros((6,6)))
+        c_si = np.asarray(si_data.get('damping', np.zeros((6, 6))), dtype=float)
+        if np.any(c_si - np.diag(np.diagonal(c_si))):
+            self.c_is_coupled.setChecked(True)
         for r in range(6):
             for c in range(6):
-                self.c_inputs[r][c].setText("0.0")
+                val_disp = self._scale_damping(c_si[r, c], r, c)
+                self.c_inputs[r][c].setText(f"{val_disp:.4g}")
 
     def _extract_si_from_ui(self):
         """Reads the UI, converts from active display unit back to raw SI."""
@@ -235,20 +299,29 @@ class LinkPropertyDataDialog(QDialog):
                 'r2': self._scale_rot_inertia(r2_disp, False),
                 'r3': self._scale_rot_inertia(r3_disp, False),
                 'is_fixed': [chk.isChecked() for chk in self.fix_checks],
-                'stiffness': np.zeros((6,6)),
-                'damping': np.zeros((6,6))
+                'stiffness': np.zeros((6, 6)),
+                'damping': np.zeros((6, 6)),
+                'color': list(normalize_link_color(self.selected_color)),
             }
             
-            is_coupled = self.k_is_coupled.isChecked()
+            is_coupled_k = self.k_is_coupled.isChecked()
             for r in range(6):
                 for c in range(6):
-                    if is_coupled or r == c:
+                    if is_coupled_k or r == c:
                         disp_k = float(self.k_inputs[r][c].text() or 0.0)
                         si_data['stiffness'][r, c] = self._scale_stiffness(disp_k, r, c, False)
-                        
-            if is_coupled:
+            if is_coupled_k:
                 si_data['stiffness'] = (si_data['stiffness'] + si_data['stiffness'].T) / 2.0
-                
+
+            is_coupled_c = self.c_is_coupled.isChecked()
+            for r in range(6):
+                for c in range(6):
+                    if is_coupled_c or r == c:
+                        disp_c = float(self.c_inputs[r][c].text() or 0.0)
+                        si_data['damping'][r, c] = self._scale_damping(disp_c, r, c, False)
+            if is_coupled_c:
+                si_data['damping'] = (si_data['damping'] + si_data['damping'].T) / 2.0
+
             return si_data
         except ValueError:
             return None
@@ -292,20 +365,26 @@ class LinkPropertyDataDialog(QDialog):
 class LinkManagerDialog(QDialog):
     def __init__(self, model, parent=None):
         super().__init__(parent)
+        apply_dialog_style(self)
         self.model = model
         self.setWindowTitle("Define Link Properties")
-        self.setMinimumSize(350, 400)
+        self.setMinimumSize(380, 400)
         
         layout = QHBoxLayout(self)
         
         self.list_widget = QListWidget()
+        self.list_widget.setIconSize(QSize(16, 12))
         self.refresh_list()
         layout.addWidget(self.list_widget)
         
         btn_layout = QVBoxLayout()
         self.btn_add = QPushButton("Add New Property...")
+        self.btn_add.setObjectName("secondary")
         self.btn_mod = QPushButton("Modify/Show Property...")
+        self.btn_mod.setObjectName("secondary")
         self.btn_del = QPushButton("Delete Property")
+        self.btn_del.setObjectName("danger")
+        self.btn_del.setProperty("hold_to_confirm", False)
         
         self.btn_add.clicked.connect(self.add_prop)
         self.btn_mod.clicked.connect(self.mod_prop)
@@ -317,6 +396,7 @@ class LinkManagerDialog(QDialog):
         btn_layout.addStretch()
         
         self.btn_ok = QPushButton("OK")
+        self.btn_ok.setObjectName("primary")
         self.btn_ok.clicked.connect(self.accept)
         btn_layout.addWidget(self.btn_ok)
         
@@ -325,7 +405,9 @@ class LinkManagerDialog(QDialog):
     def refresh_list(self):
         self.list_widget.clear()
         if hasattr(self.model, 'link_properties'):
-            self.list_widget.addItems(list(self.model.link_properties.keys()))
+            for name, prop in self.model.link_properties.items():
+                item = QListWidgetItem(_make_color_swatch_icon(prop.get("color"), width=16, height=12), name)
+                self.list_widget.addItem(item)
 
     def add_prop(self):
         if not hasattr(self.model, 'link_properties') or self.model.link_properties is None:

@@ -23,6 +23,7 @@ from PyQt6 import sip
 from PyQt6.QtCore import (
     QEasingCurve,
     QEvent,
+    QLocale,
     QObject,
     QParallelAnimationGroup,
     QPoint,
@@ -49,13 +50,19 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
+    QAbstractScrollArea,
+    QAbstractSlider,
+    QAbstractSpinBox,
     QApplication,
     QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
     QHBoxLayout,
     QLineEdit,
     QMenu,
     QMenuBar,
     QPushButton,
+    QScrollBar,
     QSizePolicy,
     QStyle,
     QStyleOptionButton,
@@ -69,9 +76,13 @@ from PyQt6.QtWidgets import (
 _PREFS_PATH = os.path.join(os.path.expanduser("~"), ".OpenStructures_prefs.json")
 
 _DEFAULT_COLORS = {
-    "accent": "#0078D7",
-    "accent_hover": "#005A9E",
-    "accent_pressed": "#004275",
+    "accent": "#4A7FB0",
+    "accent_hover": "#3B6B96",
+    "accent_pressed": "#2E567A",
+    "accent_bg": "#D6E4F0",
+    "accent_bg_hover": "#C4D8EA",
+    "accent_bg_pressed": "#B3CCE6",
+    "accent_border": "#9BBCD8",
     "danger": "#555555",
     "danger_fill": "#D93025",
     "success_fill": "#16A34A",
@@ -83,16 +94,19 @@ _DEFAULT_COLORS = {
     "bg_btn_hover": "#F0F0F0",
     "bg_disabled": "#F5F5F5",
     "border": "#D0D0D0",
-    "border_focus": "#0078D7",
+    "border_focus": "#7EA8CE",
     "border_input": "#A8A8A8",
     "border_light": "#E8E8E8",
     "text_primary": "#1A1A1A",
     "text_secondary": "#555555",
     "text_disabled": "#AAAAAA",
-    "text_on_accent": "#FFFFFF",
+    "text_on_accent": "#1A1A1A",
+    "selection_bg": "#D6E4F0",
+    "selection_text": "#1A1A1A",
     "skeleton_base": "#E4E6EA",
     "skeleton_highlight": "#F4F6F9",
     "toggle_track_off": "#C8CCD2",
+    "toggle_track_on": "#7FAAD4",
 }
 
 
@@ -335,9 +349,9 @@ class _ToggleSquashOverlay(QWidget):
 
         if enabled:
             track_off = QColor(c.get("toggle_track_off", c["border"]))
-            track_on = QColor(c["accent"])
+            track_on = QColor(c.get("toggle_track_on", c["accent"]))
             track_color = _lerp_color(track_off, track_on, t)
-            border_color = QColor(c["accent"] if (self._hovered or t > 0.5) else c["border"])
+            border_color = QColor(c.get("accent_border", c["accent"]) if (self._hovered or t > 0.5) else c["border"])
         else:
             track_color = QColor(c["bg_disabled"])
             border_color = QColor(c["border_light"])
@@ -349,20 +363,21 @@ class _ToggleSquashOverlay(QWidget):
 
         # Subtle hover halo inside track
         if enabled and self._hovered:
-            halo = QColor(c["accent"])
-            halo.setAlpha(42)
+            halo = QColor(c.get("accent_border", c["accent"]))
+            halo.setAlpha(60)
             p.setPen(QPen(halo, 1.5))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRoundedRect(QRectF(1.0, 1.0, w - 2.0, h - 2.0), radius - 1.0, radius - 1.0)
 
         # Thumb / partial dash
         margin = 2.0
+        thumb_on = QColor("#FFFFFF")
         if cb.checkState() == Qt.CheckState.PartiallyChecked and abs(t - 0.5) < 0.08:
             dash_w = 10.0 + sq * 2.5
             dash_h = 4.0 - sq * 0.5
             dash_rect = QRectF((w - dash_w) / 2.0, (h - dash_h) / 2.0, dash_w, dash_h)
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(c["text_on_accent"] if enabled else c["text_disabled"]))
+            p.setBrush(thumb_on if enabled else QColor(c["text_disabled"]))
             p.drawRoundedRect(dash_rect, dash_h / 2.0, dash_h / 2.0)
         else:
             thumb_w = self.THUMB_D + sq * 5.0
@@ -373,7 +388,7 @@ class _ToggleSquashOverlay(QWidget):
             thumb_rect = QRectF(thumb_x, thumb_y, thumb_w, thumb_h)
 
             if enabled:
-                thumb_fill = _lerp_color(QColor(c["bg_panel"]), QColor(c["text_on_accent"]), t)
+                thumb_fill = _lerp_color(QColor(c["bg_panel"]), thumb_on, t)
                 p.setPen(QPen(QColor(0, 0, 0, 35) if t < 0.5 else Qt.GlobalColor.transparent, 0.8))
             else:
                 thumb_fill = QColor(c["text_disabled"])
@@ -859,9 +874,9 @@ class _TabPillOverlay(QWidget):
         p.setClipRegion(clip_region)
 
         pill_path = QPainterPath()
-        pill_path.addRoundedRect(self._pill_rect, 6.0, 6.0)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(c["accent"]))
+        pill_path.addRoundedRect(self._pill_rect.adjusted(0.5, 0.5, -0.5, -0.5), 5.0, 5.0)
+        p.setPen(QPen(QColor(c.get("accent_border", c["accent"])), 1.0))
+        p.setBrush(QColor(c.get("accent_bg", c["accent"])))
         p.drawPath(pill_path)
 
         # Draw active tab text/icon directly with QPainter (bypasses QStyleSheetStyle
@@ -1232,8 +1247,8 @@ class _ProgressButtonOverlay(QWidget):
         clip = QPainterPath()
         clip.addRoundedRect(track_rect, radius, radius)
 
-        track_bg = _lerp_color(QColor(c["accent"]), QColor(c["bg_input"]), m)
-        border_col = QColor(c["border"])
+        track_bg = _lerp_color(QColor(c.get("accent_bg", c["accent"])), QColor(c["bg_input"]), m)
+        border_col = QColor(c.get("accent_border", c["border"]))
         p.setPen(QPen(border_col, 1.0))
         p.setBrush(track_bg)
         p.drawPath(clip)
@@ -1246,7 +1261,7 @@ class _ProgressButtonOverlay(QWidget):
         elif self.finished_state == "error":
             fill_col = QColor(c.get("danger_fill", "#D93025"))
         else:
-            fill_col = QColor(c["accent"])
+            fill_col = QColor(c.get("toggle_track_on", c["accent"]))
 
         if self.indeterminate and self.finished_state is None:
             bar_w = max(24.0, track_rect.width() * 0.34)
@@ -1284,7 +1299,8 @@ class _ProgressButtonOverlay(QWidget):
                 frac = 1.0 if self.finished_state is not None else max(0.0, min(1.0, self.progress))
                 filled_clip = QRectF(track_rect.left(), track_rect.top(), track_rect.width() * frac, track_rect.height())
                 p.setClipRect(filled_clip, Qt.ClipOperation.IntersectClip)
-                p.setPen(QColor(c["text_on_accent"]))
+                fill_txt = QColor("#FFFFFF") if self.finished_state is not None else QColor(c["text_on_accent"])
+                p.setPen(fill_txt)
                 p.drawText(track_rect, Qt.AlignmentFlag.AlignCenter, label)
 
         p.restore()
@@ -1847,12 +1863,120 @@ class ExpandableSearchBar(QWidget):
 
 
 # ---------------------------------------------------------------------------
+# Global SpinBox Formatting & Adaptive Step Patches
+# ---------------------------------------------------------------------------
+
+_SPINBOX_PATCHED = False
+_measuring_spinbox_hint = False
+_orig_double_text_from_value = None
+_orig_double_size_hint = None
+_orig_double_min_size_hint = None
+_orig_double_set_single_step = None
+_orig_double_set_step_type = None
+
+
+def _widget_ptr(widget) -> int | None:
+    if widget is None or sip.isdeleted(widget):
+        return None
+    try:
+        return int(sip.unwrapinstance(widget))
+    except Exception:
+        return None
+
+
+def install_spinbox_patches() -> None:
+    """Idempotent. Strip trailing decimal zeros on QDoubleSpinBox while preserving
+    exact sizeHint/minimumSizeHint and tracking explicit setSingleStep calls."""
+    global _SPINBOX_PATCHED
+    global _orig_double_text_from_value, _orig_double_size_hint, _orig_double_min_size_hint
+    global _orig_double_set_single_step, _orig_double_set_step_type
+    if _SPINBOX_PATCHED:
+        return
+    _SPINBOX_PATCHED = True
+
+    _orig_double_text_from_value = QDoubleSpinBox.textFromValue
+    _orig_double_size_hint = QDoubleSpinBox.sizeHint
+    _orig_double_min_size_hint = QDoubleSpinBox.minimumSizeHint
+    _orig_double_set_single_step = QDoubleSpinBox.setSingleStep
+    _orig_double_set_step_type = QDoubleSpinBox.setStepType
+
+    def _clean_text_from_value(self: QDoubleSpinBox, value: float) -> str:
+        s = _orig_double_text_from_value(self, value)
+        if (
+            _measuring_spinbox_hint
+            or self.property("keep_trailing_zeros") is True
+            or self.decimals() <= 0
+        ):
+            return s
+        if "e" in s or "E" in s:
+            return s
+        dec = self.locale().decimalPoint() or "."
+        if dec and dec in s:
+            s = s.rstrip("0")
+            if s.endswith(dec):
+                s = s[:-len(dec)]
+        if s in ("", "-0", "+0"):
+            return "0"
+        return s
+
+    def _patched_size_hint(self: QDoubleSpinBox):
+        global _measuring_spinbox_hint
+        prev = _measuring_spinbox_hint
+        _measuring_spinbox_hint = True
+        try:
+            return _orig_double_size_hint(self)
+        finally:
+            _measuring_spinbox_hint = prev
+
+    def _patched_min_size_hint(self: QDoubleSpinBox):
+        global _measuring_spinbox_hint
+        prev = _measuring_spinbox_hint
+        _measuring_spinbox_hint = True
+        try:
+            return _orig_double_min_size_hint(self)
+        finally:
+            _measuring_spinbox_hint = prev
+
+    def _patched_set_single_step(self: QDoubleSpinBox, val: float) -> None:
+        self.setProperty("_explicit_single_step", True)
+        if (
+            self.stepType() == QAbstractSpinBox.StepType.AdaptiveDecimalStepType
+            and not self.property("_explicit_step_type")
+        ):
+            _orig_double_set_step_type(self, QAbstractSpinBox.StepType.DefaultStepType)
+        _orig_double_set_single_step(self, val)
+
+    def _patched_set_step_type(
+        self: QDoubleSpinBox, step_type: QAbstractSpinBox.StepType
+    ) -> None:
+        self.setProperty("_explicit_step_type", True)
+        _orig_double_set_step_type(self, step_type)
+
+    QDoubleSpinBox.textFromValue = _clean_text_from_value
+    QDoubleSpinBox.sizeHint = _patched_size_hint
+    QDoubleSpinBox.minimumSizeHint = _patched_min_size_hint
+    QDoubleSpinBox.setSingleStep = _patched_set_single_step
+    QDoubleSpinBox.setStepType = _patched_set_step_type
+
+
+def _ensure_adaptive_spinbox_step(spin: QDoubleSpinBox) -> None:
+    if (
+        not spin.property("_explicit_single_step")
+        and not spin.property("_explicit_step_type")
+        and spin.property("adaptive_step") is not False
+        and spin.stepType() == QAbstractSpinBox.StepType.DefaultStepType
+    ):
+        setter = _orig_double_set_step_type or QDoubleSpinBox.setStepType
+        setter(spin, QAbstractSpinBox.StepType.AdaptiveDecimalStepType)
+
+
+# ---------------------------------------------------------------------------
 # App-wide Interaction Manager
 # ---------------------------------------------------------------------------
 
 class _InteractionManager(QObject):
     """App-wide event filter wiring Toggle Squash, Hold to Confirm,
-    Tab Pill Glide, and Origin-Aware Menus automatically."""
+    Tab Pill Glide, Origin-Aware Menus, Wheel Guard, and Click-to-Select-All."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1860,6 +1984,9 @@ class _InteractionManager(QObject):
         self._last_press_pos: QPoint | None = None
         self._last_press_time: float = 0.0
         self._controllers: dict[int, QObject] = {}
+        self._forwarding_wheel: bool = False
+        self._armed_select_ptr: int | None = None
+        self._release_select_ptr: int | None = None
 
     def _retain(self, widget: QWidget, ctrl: QObject) -> None:
         try:
@@ -1943,29 +2070,151 @@ class _InteractionManager(QObject):
             grp.stop()
         menu.setWindowOpacity(1.0)
 
+    @staticmethod
+    def _resolve_wheel_control(obj: QWidget) -> QWidget | None:
+        if isinstance(obj, QLineEdit):
+            p = obj.parentWidget()
+            if isinstance(p, (QAbstractSpinBox, QComboBox)):
+                return p
+            return None
+        if isinstance(obj, QComboBox):
+            return None if obj.view().isVisible() else obj
+        if isinstance(obj, QAbstractSpinBox):
+            return obj
+        if isinstance(obj, QAbstractSlider) and not isinstance(obj, QScrollBar):
+            return obj
+        if isinstance(obj, QTabBar):
+            return obj
+        return None
+
+    def _handle_wheel(self, obj: QObject, event) -> bool:
+        if self._forwarding_wheel or not isinstance(obj, QWidget):
+            return False
+        popup = QApplication.activePopupWidget()
+        if popup is not None and (obj is popup or popup.isAncestorOf(obj)):
+            return False
+        ctrl = self._resolve_wheel_control(obj)
+        if ctrl is None:
+            return False
+        if ctrl.property("allow_wheel") is True or obj.property("allow_wheel") is True:
+            return False
+
+        areas: list[QAbstractScrollArea] = []
+        p = ctrl.parentWidget()
+        while p is not None:
+            if isinstance(p, QAbstractScrollArea):
+                areas.append(p)
+            if p.isWindow():
+                break
+            p = p.parentWidget()
+
+        if areas:
+            px_y = event.pixelDelta().y()
+            px_x = event.pixelDelta().x()
+            ang_y = event.angleDelta().y()
+            ang_x = event.angleDelta().x()
+            horiz = px_y == 0 and ang_y == 0 and (px_x != 0 or ang_x != 0)
+            chosen = None
+            for area in areas:
+                bar = area.horizontalScrollBar() if horiz else area.verticalScrollBar()
+                if bar is not None and bar.isEnabled() and bar.maximum() > 0:
+                    chosen = bar
+                    break
+            if chosen is None:
+                chosen = areas[0].horizontalScrollBar() if horiz else areas[0].verticalScrollBar()
+            if chosen is not None:
+                px = px_x if horiz else px_y
+                if px:
+                    chosen.setValue(chosen.value() - px)
+                else:
+                    self._forwarding_wheel = True
+                    try:
+                        QApplication.sendEvent(chosen, event)
+                    finally:
+                        self._forwarding_wheel = False
+        event.accept()
+        return True
+
+    @staticmethod
+    def _deferred_select_all(le: QLineEdit) -> None:
+        if le is None or sip.isdeleted(le) or le.hasSelectedText():
+            return
+        p = le.parentWidget()
+        if isinstance(p, QAbstractSpinBox) and not sip.isdeleted(p):
+            if p.hasFocus() or le.hasFocus():
+                p.selectAll()
+        elif le.hasFocus():
+            le.selectAll()
+
     def eventFilter(self, obj, event):
         try:
             t = event.type()
-            if t in (QEvent.Type.Polish, QEvent.Type.Show):
+            if t == QEvent.Type.Wheel:
+                if self._handle_wheel(obj, event):
+                    return True
+            elif t in (QEvent.Type.Polish, QEvent.Type.Show):
                 if isinstance(obj, QCheckBox):
                     _ensure_toggle_squash(obj)
                 elif isinstance(obj, QPushButton):
                     _ensure_hold_confirm(obj)
                 elif isinstance(obj, QTabBar):
                     _ensure_tab_glide(obj)
+                elif isinstance(obj, QDoubleSpinBox):
+                    _ensure_adaptive_spinbox_step(obj)
                 if t == QEvent.Type.Show and isinstance(obj, QMenu):
                     self._animate_menu_show(obj)
             elif t == QEvent.Type.Hide:
                 if isinstance(obj, QMenu):
                     self._cleanup_menu_hide(obj)
-            elif t == QEvent.Type.Destroy:
+            elif t == QEvent.Type.DeferredDelete:
                 if isinstance(obj, QWidget):
                     try:
                         self._controllers.pop(int(sip.unwrapinstance(obj)), None)
                     except Exception:
                         pass
+            elif t == QEvent.Type.FocusIn:
+                if isinstance(obj, QWidget) and event.reason() == Qt.FocusReason.MouseFocusReason:
+                    le = None
+                    if isinstance(obj, QAbstractSpinBox):
+                        if not obj.isReadOnly() and obj.property("select_on_focus") is not False:
+                            le = obj.lineEdit()
+                    elif isinstance(obj, QLineEdit):
+                        p = obj.parentWidget()
+                        if isinstance(p, QAbstractSpinBox):
+                            if not p.isReadOnly() and p.property("select_on_focus") is not False:
+                                le = obj
+                        elif (
+                            not obj.isReadOnly()
+                            and obj.echoMode() == QLineEdit.EchoMode.Normal
+                            and obj.property("select_on_focus") is not False
+                        ):
+                            le = obj
+                    self._armed_select_ptr = _widget_ptr(le)
+                    self._release_select_ptr = None
             elif t == QEvent.Type.MouseButtonPress:
                 self._record_press(obj, event)
+                if isinstance(obj, QWidget) and event.button() == Qt.MouseButton.LeftButton:
+                    armed = self._armed_select_ptr
+                    self._armed_select_ptr = None
+                    if isinstance(obj, QLineEdit) and armed is not None and _widget_ptr(obj) == armed:
+                        self._release_select_ptr = armed
+                    else:
+                        self._release_select_ptr = None
+            elif t == QEvent.Type.MouseButtonDblClick:
+                if isinstance(obj, QWidget):
+                    self._armed_select_ptr = None
+                    self._release_select_ptr = None
+            elif t == QEvent.Type.MouseButtonRelease:
+                if isinstance(obj, QWidget) and event.button() == Qt.MouseButton.LeftButton:
+                    rel = self._release_select_ptr
+                    self._release_select_ptr = None
+                    if (
+                        isinstance(obj, QLineEdit)
+                        and rel is not None
+                        and _widget_ptr(obj) == rel
+                        and not obj.hasSelectedText()
+                    ):
+                        QTimer.singleShot(0, lambda le=obj: self._deferred_select_all(le))
         except Exception:
             pass
         return False
@@ -1974,9 +2223,13 @@ class _InteractionManager(QObject):
 def install(app: QApplication) -> None:
     """Idempotent. Installs the app-wide micro-interaction manager."""
     global _manager
+    install_spinbox_patches()
     if app is None:
         return
     if _manager is not None and not sip.isdeleted(_manager):
         return
     _manager = _InteractionManager(app)
     app.installEventFilter(_manager)
+
+
+install_spinbox_patches()

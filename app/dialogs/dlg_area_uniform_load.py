@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import (
     QLabel, QComboBox, QLineEdit, QPushButton, QRadioButton,
     QButtonGroup, QMessageBox, QSizePolicy
 )
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QLocale, Qt
 from PyQt6.QtGui import QDoubleValidator
 from core.units import unit_registry
 
@@ -25,6 +25,8 @@ class AreaUniformLoadDialog(QDialog):
 
     def __init__(self, model, parent=None):
         super().__init__(parent)
+        from app.ui.theme import apply_dialog_style
+        apply_dialog_style(self)
         self.model = model
         
         self.setWindowFlag(Qt.WindowType.Tool)
@@ -70,7 +72,9 @@ class AreaUniformLoadDialog(QDialog):
         load_row = QHBoxLayout()
         load_row.setSpacing(6)
         self.edit_load = QLineEdit("0")
-        self.edit_load.setValidator(QDoubleValidator(-1e18, 1e18, 6, self))
+        val = QDoubleValidator(-1e18, 1e18, 12, self)
+        val.setLocale(QLocale.c())
+        self.edit_load.setValidator(val)
         self.edit_load.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.edit_load.setMinimumWidth(120)
 

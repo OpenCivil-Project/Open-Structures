@@ -60,7 +60,7 @@ def newmark_elastic_sdof(accel_ms2, dt, T, zeta, m=1.0):
 def exact_analytical_sdof(accel_ms2, dt, T, zeta, m=1.0):
     """
     Exact analytical SDOF time-history integration (Piecewise Exact Method).
-    Matches SAP2000's Linear Modal Time History algorithm exactly.
+    Standard Linear Modal Time History integration algorithm.
     """
     import numpy as np
     

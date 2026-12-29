@@ -34,7 +34,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtGui import QKeySequence
 from PyQt6.QtWidgets import QApplication
 from core.opensees_port.os_capabilities import is_opensees
-from app.ui.theme import COLORS, section_map_palette, on_theme_changed, off_theme_changed
+from app.ui.theme import apply_dialog_style, COLORS, section_map_palette, on_theme_changed, off_theme_changed
 from core.nonprismatic import is_nonprismatic_section
 from core.properties import (
     HingeProperty, compute_rebar_positions, RectangularSection, OctagonalSection, TeeSection,
@@ -452,6 +452,7 @@ class HingePropertyDialog(QDialog):
 
     def __init__(self, model, parent=None, hinge_prop=None):
         super().__init__(parent)
+        apply_dialog_style(self)
         self.model = model
         self.editing_prop = hinge_prop                                     
 
@@ -874,6 +875,7 @@ class FiberLayoutDialog(QDialog):
 
     def __init__(self, model, preview_section, fibers, parent=None):
         super().__init__(parent)
+        apply_dialog_style(self)
         self.model = model
         self.preview_section = preview_section
         self.fibers = [dict(f) for f in fibers]
@@ -947,6 +949,7 @@ class FiberLayoutDialog(QDialog):
         area_spin = QDoubleSpinBox()
         area_spin.setDecimals(6)
         area_spin.setRange(0.0, 1.0e6)
+        area_spin.setKeyboardTracking(False)
         area_spin.setValue(fiber.get("area", 0.0))
         area_spin.valueChanged.connect(self._refresh_preview)
         self.table.setCellWidget(row, 0, area_spin)
@@ -954,6 +957,7 @@ class FiberLayoutDialog(QDialog):
         c3_spin = QDoubleSpinBox()
         c3_spin.setDecimals(6)
         c3_spin.setRange(-1.0e6, 1.0e6)
+        c3_spin.setKeyboardTracking(False)
         c3_spin.setValue(fiber.get("coord3", 0.0))
         c3_spin.valueChanged.connect(self._refresh_preview)
         self.table.setCellWidget(row, 1, c3_spin)
@@ -961,6 +965,7 @@ class FiberLayoutDialog(QDialog):
         c2_spin = QDoubleSpinBox()
         c2_spin.setDecimals(6)
         c2_spin.setRange(-1.0e6, 1.0e6)
+        c2_spin.setKeyboardTracking(False)
         c2_spin.setValue(fiber.get("coord2", 0.0))
         c2_spin.valueChanged.connect(self._refresh_preview)
         self.table.setCellWidget(row, 2, c2_spin)
@@ -1000,6 +1005,11 @@ class FiberLayoutDialog(QDialog):
         self.preview_widget.set_fibers(self._collect_fibers())
 
     def _on_accept(self):
+        for row in range(self.table.rowCount()):
+            for col in (0, 1, 2):
+                w = self.table.cellWidget(row, col)
+                if w is not None:
+                    w.interpretText()
         self.fibers = self._collect_fibers()
         self.accept()
 
@@ -1011,6 +1021,7 @@ class HingePropertyManagerDialog(QDialog):
 
     def __init__(self, model, parent=None):
         super().__init__(parent)
+        apply_dialog_style(self)
         self.model = model
         self.setWindowTitle("Define Frame Hinge Properties")
         self.setMinimumSize(560, 380)

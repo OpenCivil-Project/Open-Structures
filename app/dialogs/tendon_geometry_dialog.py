@@ -414,7 +414,7 @@ class ModifyAxesDialog(QDialog):
 class TendonQuickStartDialog(QDialog):
     """
     Generates a starting layout_points list for one of 9 quick-start
-    profile shapes. This is a convenience SEED, exactly like SAP's own
+    profile shapes. This is a convenience SEED generator
     Quick Start tool — the resulting points land in the main table where
     they can (and typically should) be fine-tuned to the project's exact
     eccentricities.
@@ -628,7 +628,7 @@ class TendonQuickStartDialog(QDialog):
 
 class TendonGeometryDialog(QDialog):
     """
-    Full SAP-parity tendon geometry dialog. Works on a local (working-copy)
+    Full tendon geometry dialog. Works on a local (working-copy)
     dataset; nothing touches the real TendonObject until OK is pressed.
 
     Usage (both draw-then-configure and later "Tendon Information..." edit

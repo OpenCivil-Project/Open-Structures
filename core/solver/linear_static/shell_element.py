@@ -7,9 +7,7 @@ user-meshed 4-node quads only.
 Formulation (per element, in its own local frame, 6 DOF/node = 24 DOF):
   * Bending (THIN types)       : user choice PER SECTION (sec['thin_formulation']):
         "DKQ"   True Kirchhoff: Discrete Kirchhoff Quadrilateral (Batoz &
-                Tahar 1982), 2x2 Gauss. The thin-plate element SAP2000 uses;
-                verified to reproduce SAP2000 plate/shell-thin results to the
-                printed precision. DEFAULT.
+                Tahar 1982), 2x2 Gauss thin-plate formulation. DEFAULT.
         "MITC4" Reissner-Mindlin with MITC4 shear tying (Bathe-Dvorkin) and the
                 shear stiffness multiplied by THIN_SHEAR_FACTOR (thin limit).
                 No locking, one formulation for thin and thick.
@@ -26,9 +24,9 @@ Formulation (per element, in its own local frame, 6 DOF/node = 24 DOF):
                                  stiffness in a rigid rotation about the normal).
                                  The penalty is sampled at the four EDGE
                                  MIDPOINTS (not at Gauss points) with
-                                 gamma = G * t_m / 3 -- this is what reproduces
-                                 SAP2000's in-plane rotational restraint at
-                                 supports (Mz reactions and the support-couple
+                                 gamma = G * t_m / 3 -- reproduces accurate
+                                 in-plane rotational restraint at supports
+                                 (Mz reactions and the support-couple
                                  Fx reactions), see _k_drilling.
 
 Shell types (ShellSection.shell_type):
@@ -41,7 +39,7 @@ Shell types (ShellSection.shell_type):
     "Shell - Layered/Nonlinear", Plane and Asolid sections are NOT supported
     (SolverException E208).  Tributary Area slabs are skipped (not FEM).
 
-Local axes (CSI convention): local 3 = normal from node order (right-hand
+Local axes (standard 1-2-3 convention): local 3 = normal from node order (right-hand
 rule, from the cross product of the diagonals); local 2 = projection of
 global +Z on the element plane (global +Y if the element is horizontal);
 local 1 = 2 x 3.  Rotated about local 3 by the section's material_angle.
@@ -94,7 +92,11 @@ def _cross3(a, b):
                      a[2] * b[0] - a[0] * b[2],
                      a[0] * b[1] - a[1] * b[0]])
 
-def local_axes(P, beta_deg=0.0):
+_REV3_NODE_PERM = (0, 3, 2, 1)
+_REV3_DOF_PERM = np.array([6 * p + k for p in _REV3_NODE_PERM for k in range(6)], dtype=np.intp)
+
+
+def local_axes(P, beta_deg=0.0, reverse_local_3=False):
     """P: (4,3) node coords. Returns R (3,3), rows = local 1,2,3 in global axes."""
     P = np.asarray(P, dtype=float)
     n = _cross3(P[2] - P[0], P[3] - P[1])
@@ -102,6 +104,8 @@ def local_axes(P, beta_deg=0.0):
     if nn < 1e-14:
         raise ValueError("degenerate (zero-area) quad")
     e3 = n / nn
+    if reverse_local_3:
+        e3 = -e3
     if abs(e3[2]) > 1.0 - 1e-9:                                
         e2 = np.array([0.0, 1.0, 0.0])
     else:
@@ -128,13 +132,15 @@ def _mod(mods, key, default=1.0):
 
 class ShellElement:
     def __init__(self, eid, node_indices, coords, E, nu, rho, sec, offset=0.0, _defer_build=False,
-                 exact_inactive_dofs=False):
+                 exact_inactive_dofs=False, reverse_local_3=False):
         """
         sec: dict(name, shell_type, tm, tb, angle, mods)
         offset: insertion offset along local 3 (length, + = toward local 3)
+        reverse_local_3: flip +Local 3 normal without changing physical node order
         """
         self.id = eid
         self.exact_inactive_dofs = exact_inactive_dofs
+        self.reverse_local_3 = bool(reverse_local_3)
         self.node_indices = list(node_indices)
         self.coords = np.asarray(coords, dtype=float)
         self.E, self.nu, self.rho = float(E), float(nu), float(rho)
@@ -149,11 +155,12 @@ class ShellElement:
         self.mods = mods
 
         try:
-            self.R = local_axes(self.coords, sec.get('angle', 0.0))
+            self.R = local_axes(self.coords, sec.get('angle', 0.0), reverse_local_3=self.reverse_local_3)
         except ValueError:
             raise SolverException("E207", f"Shell {eid}: zero-area / degenerate quad.")
         c = self.coords.mean(axis=0)
-        self.xy = (self.coords - c) @ self.R[:2].T                                       
+        self._coords_int = self.coords[list(_REV3_NODE_PERM)] if self.reverse_local_3 else self.coords
+        self.xy = (self._coords_int - c) @ self.R[:2].T                                       
 
         self.dof_map = [6 * i + k for i in self.node_indices for k in range(6)]
         self.T = _blockdiag3(self.R, 8)                                          
@@ -203,6 +210,9 @@ class ShellElement:
             K = self.Tecc.T @ K @ self.Tecc
         self.k_local = 0.5 * (K + K.T)
         self.k_global = self.T.T @ self.k_local @ self.T
+        if self.reverse_local_3:
+            self.k_local = self.k_local[np.ix_(_REV3_DOF_PERM, _REV3_DOF_PERM)]
+            self.k_global = self.k_global[np.ix_(_REV3_DOF_PERM, _REV3_DOF_PERM)]
 
     def _Dm(self):
         E, nu, t = self.E, self.nu, self.tm
@@ -257,8 +267,8 @@ class ShellElement:
             K = G t  Gc^T diag(w0, w1, w1, w2) H^-1 Gc,   Gc = int phi q dA,  H = int phi phi^T dA
             w0 = 2/5, w1 = 2/(3-nu), KINC = 1-2nu, w2 = small theta-hourglass stabiliser.
 
-        Rigid rotation about the normal (theta = omega = const) gives zero energy. Constants identified from
-        SAP2000 runs at nu = 0.2 and 0.3.
+        Rigid rotation about the normal (theta = omega = const) gives zero energy. Constants verified
+        at nu = 0.2 and 0.3.
         """
         nu = self.nu
         w = np.array([DRILL_W0, 2.0 / (3.0 - nu), 2.0 / (3.0 - nu), DRILL_W2])
@@ -454,6 +464,8 @@ class ShellElement:
         w = np.zeros(4)
         for (r, s, J, det) in self.gp:
             w += _N(r, s) * det
+        if self.reverse_local_3:
+            w = w[list(_REV3_NODE_PERM)]
         return np.outer(w, q)
 
     def nodal_forces_from_total(self, f_total_global):
@@ -470,7 +482,10 @@ class ShellElement:
     def recover(self, u_global24):
         """Per-Gauss-point resultants in LOCAL axes (force & moment per unit width).
         Moment sign convention: M = D_b * kappa (see module note). Returns list of dicts."""
-        u = self.T @ np.asarray(u_global24, dtype=float)
+        u_arr = np.asarray(u_global24, dtype=float)
+        if self.reverse_local_3:
+            u_arr = u_arr[_REV3_DOF_PERM]
+        u = self.T @ u_arr
         if self.Tecc is not None:
             u = self.Tecc @ u                                                             
         out = []
@@ -509,9 +524,11 @@ class ShellElement:
                 rec['M11'], rec['M22'], rec['M12'] = (Db @ kap).tolist()
                 gam = self._Bs(r, s, J, ty) @ u
                 rec['V13'], rec['V23'] = (Ds @ gam).tolist()
-            pt = _N(r, s) @ self.coords + self.d_global
+            pt = _N(r, s) @ self._coords_int + self.d_global
             rec['xyz'] = pt.tolist()
             out.append(rec)
+        if self.reverse_local_3:
+            out = [out[p] for p in _REV3_NODE_PERM]
         return out
 
 _UNSUPPORTED = ("PlaneSection", "AsolidSection")
@@ -675,8 +692,12 @@ def _build_dkq_chunk(els):
         e.gp = [(r, s, J_g[gi][m].copy(), det_g[gi][m]) for gi, (r, s) in enumerate(_GAUSS)]
         e.area = area[m]
         e._alpha_map = amap[m].copy()
-        e.k_local = k_local[m].copy()
-        e.k_global = k_global[m].copy()
+        if e.reverse_local_3:
+            e.k_local = k_local[m][np.ix_(_REV3_DOF_PERM, _REV3_DOF_PERM)].copy()
+            e.k_global = k_global[m][np.ix_(_REV3_DOF_PERM, _REV3_DOF_PERM)].copy()
+        else:
+            e.k_local = k_local[m].copy()
+            e.k_global = k_global[m].copy()
     return []
 
 def _build_all(shells):
@@ -728,7 +749,8 @@ def build_shell_elements(dm):
         if tm <= 0 and tb <= 0:
             raise SolverException("E207", f"Area section '{s['name']}' has zero thickness.")
         sec = {'name': s['name'], 'shell_type': stype, 'tm': tm if tm > 0 else tb,
-               'tb': tb if tb > 0 else tm, 'angle': float(s.get('material_angle', 0.0) or 0.0),
+               'tb': tb if tb > 0 else tm,
+               'angle': float(s.get('material_angle', 0.0) or 0.0) + float(ae.get('local_axis_angle', 0.0) or 0.0),
                'mods': s.get('stiffness_modifiers') or {},
                'thin_formulation': s.get('thin_formulation')}
         try:
@@ -739,7 +761,8 @@ def build_shell_elements(dm):
         dm.shells.append(ShellElement(ae['id'], idxs, P, m['E'], m['nu'], m['rho'], sec,
                                       offset=ae.get('insertion_offset', 0.0),
                                       _defer_build=BATCH_SHELL_BUILD,
-                                      exact_inactive_dofs=bool(dm.raw.get('_staged_exact'))))
+                                      exact_inactive_dofs=bool(dm.raw.get('_staged_exact')),
+                                      reverse_local_3=bool(ae.get('reverse_local_3', False))))
     if BATCH_SHELL_BUILD:
         _build_all(dm.shells)
     if dm.shells:

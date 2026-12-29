@@ -11,7 +11,7 @@ def build_release_notes_html(notices, releases, colors):
     secondary = escape(str(colors["text_secondary"]))
     background = escape(str(colors["bg_table_alt"]))
     border = escape(str(colors["border"]))
-    blue = "#005A9E"
+    blue = escape(str(colors.get("accent", "#4A7FB0")))
     parts = [
         f'<html><body style="font-family: Segoe UI; font-size: 12px; color: {primary};">'
     ]

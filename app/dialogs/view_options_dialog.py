@@ -3,7 +3,7 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QCheckBox,
                              QScrollArea, QWidget, QLabel, QTabWidget, QComboBox)
 from PyQt6.QtCore import Qt
 
-from app.ui.theme import apply_dialog_style, set_theme, current_theme
+from app.ui.theme import apply_dialog_style, set_theme, current_theme, COLORS
 from core.opensees_port.os_case_scope import section_mesh_case_type
 
 class ViewOptionsDialog(QDialog):
@@ -61,14 +61,18 @@ class ViewOptionsDialog(QDialog):
         self.cb_constraints = QCheckBox("Show Diaphragms")
         self.cb_constraints.setToolTip("Show Master Nodes and Spiderwebs")
         self.cb_constraints.setStyleSheet("color: green;")
-        for w in (self.cb_nodes, self.cb_supports, self.cb_constraints):
+        self.chk_joint_axes = QCheckBox("Local Axes")
+        self.chk_joint_axes.setToolTip(
+            "Show joint local axes: 1 red, 2 green, 3 blue."
+        )
+        for w in (self.cb_nodes, self.cb_supports, self.cb_constraints, self.chk_joint_axes):
             joint_vbox.addWidget(w)
         joint_group.setLayout(joint_vbox)
 
         frame_group = QGroupBox("Frames / Cables")
         frame_vbox = QVBoxLayout()
         self.chk_axes = QCheckBox("Local Axes")
-        self.chk_axes.setStyleSheet("color: blue;")
+        self.chk_axes.setStyleSheet(f"color: {COLORS['accent']};")
         self.chk_axes.setToolTip(
             "Show the frame local axes: 1 red, 2 green, 3 blue."
         )
@@ -166,12 +170,22 @@ class ViewOptionsDialog(QDialog):
         v_general.addStretch()
         self.tabs.addTab(page_general, "General")
 
+        area_group = QGroupBox("Areas / Shells")
+        area_vbox = QVBoxLayout()
+        self.chk_area_axes = QCheckBox("Local Axes")
+        self.chk_area_axes.setToolTip(
+            "Show area local axes: 1 red, 2 green, 3 blue."
+        )
+        area_vbox.addWidget(self.chk_area_axes)
+        area_group.setLayout(area_vbox)
+
         page_objects = QWidget()
         v_objects = QVBoxLayout(page_objects)
         v_objects.addWidget(joint_group)
         v_objects.addWidget(frame_group)
+        v_objects.addWidget(area_group)
         v_objects.addStretch()
-        self.tabs.addTab(page_objects, "Joints / Frames")
+        self.tabs.addTab(page_objects, "Joints / Frames / Areas")
 
         page_loads = QWidget()
         v_loads = QVBoxLayout(page_loads)
@@ -237,6 +251,8 @@ class ViewOptionsDialog(QDialog):
         self.cb_tributary_heatmap.setChecked(getattr(cvs, 'show_tributary_heatmap', False))
         
         self.chk_axes.setChecked(cvs.show_local_axes)
+        self.chk_joint_axes.setChecked(bool(getattr(cvs, 'show_joint_local_axes', False)))
+        self.chk_area_axes.setChecked(bool(getattr(cvs, 'show_area_local_axes', False)))
 
         lt = getattr(cvs, 'load_type_filter', 'both')
         if lt == 'nodal':   self.rb_nodal.setChecked(True)
@@ -313,6 +329,8 @@ class ViewOptionsDialog(QDialog):
             'tributary_loads':   self.cb_tributary_loads.isChecked(),
             'tributary_heatmap': self.cb_tributary_heatmap.isChecked(),
             'axes':              self.chk_axes.isChecked(),
+            'joint_axes':        self.chk_joint_axes.isChecked(),
+            'area_axes':         self.chk_area_axes.isChecked(),
             'load_type':         load_type,
             'visible_patterns':  visible_patterns,
         }

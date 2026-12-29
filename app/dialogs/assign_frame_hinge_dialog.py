@@ -18,6 +18,8 @@ class AssignFrameHingeDialog(QDialog):
     """
     def __init__(self, main_window):
         super().__init__(main_window)
+        from app.ui.theme import apply_dialog_style
+        apply_dialog_style(self)
         self.main_window = main_window
         self.model = main_window.model
 
@@ -75,7 +77,8 @@ class AssignFrameHingeDialog(QDialog):
 
         layout.addWidget(QLabel("Hinges currently on selected frame(s):"))
         self.lbl_hinges = QLabel("")
-        self.lbl_hinges.setStyleSheet("color: #666; font-style: italic;")
+        from app.ui.theme import COLORS
+        self.lbl_hinges.setStyleSheet(f"color: {COLORS['text_secondary']}; font-style: italic;")
         layout.addWidget(self.lbl_hinges)
         self.table = QTableWidget()
         self.table.setColumnCount(3)

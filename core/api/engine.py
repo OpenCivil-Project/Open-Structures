@@ -130,10 +130,36 @@ def solve_model(model, case_name):
     _save_project_model(model)
     
     print(f"\n -> Solving Case: '{case_name}' [{case.case_type}]...")
+
+    solve_input_path = model.active_model_path
+    solve_out_path = out_path
+    mesh_info = None
+    if (
+        case.case_type in ("Linear Static", "Modal")
+        and hasattr(model, "has_solver_mesh")
+        and model.has_solver_mesh()
+    ):
+        mesh_info = model.write_solver_copy(model.active_model_path)
+        if mesh_info:
+            solve_input_path = mesh_info["dest_path"]
+            solve_out_path = os.path.join(mesh_info["work_dir"], os.path.basename(out_path))
+
+    def _finalize_mesh_output(ok):
+        if not mesh_info:
+            return
+        from app.solver_mesh_remap import remap_results_file, finalize_mesh_dir
+        import shutil
+        if ok and os.path.exists(solve_out_path):
+            remap_results_file(solve_out_path, list(model.nodes.keys()), dest_dir=project_dir)
+            if os.path.exists(out_path):
+                os.remove(out_path)
+            shutil.move(solve_out_path, out_path)
+        finalize_mesh_dir(mesh_info["work_dir"], mesh_info["dest_path"])
     
     if case.case_type == "Linear Static":
         success = run_linear_static_analysis(
-            model.active_model_path, out_path, target_case_name=case_name)
+            solve_input_path, solve_out_path, target_case_name=case_name)
+        _finalize_mesh_output(success)
         if success:
             model.active_results_path = out_path
             print(f"\u2705 SUCCESS! Static results saved to:\n   {out_path}")
@@ -153,7 +179,8 @@ def solve_model(model, case_name):
 
     elif case.case_type == "Modal":
                                                                         
-        success = run_modal_analysis(model.active_model_path, out_path, target_case_name=case_name)
+        success = run_modal_analysis(solve_input_path, solve_out_path, target_case_name=case_name)
+        _finalize_mesh_output(success)
         
         if success:
             model.active_modal_results_path = out_path

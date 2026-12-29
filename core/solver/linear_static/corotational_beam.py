@@ -101,7 +101,7 @@ def compute_corotational_element(state: ElementCorotState,
     force (distributed loads, trapezoidal distributed loads, self-weight,
     and point loads/moments applied along the span rather than at a node).
     Point loads applied directly AT a node never went through fef_local at
-    all, which is why they already matched SAP2000 while these did not.
+    all, which is why they already matched benchmark outputs while these did not.
 
     fef_local is added into the LOCAL force vector before rotation into
     global axes, so it rotates rigidly with the element's current

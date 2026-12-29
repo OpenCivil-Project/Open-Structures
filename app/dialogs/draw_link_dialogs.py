@@ -1,12 +1,29 @@
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QLabel, QComboBox, 
                              QFormLayout, QPushButton, QGroupBox, QHBoxLayout)
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import Qt, pyqtSignal, QSize
+from PyQt6.QtGui import QColor, QIcon, QPixmap, QPainter
+
+from app.ui.theme import apply_dialog_style, COLORS
+from core.properties import normalize_link_color
+
+
+def _link_swatch_icon(rgba):
+    rgb = normalize_link_color(rgba)
+    pm = QPixmap(14, 12)
+    pm.fill(QColor(int(round(rgb[0] * 255)), int(round(rgb[1] * 255)), int(round(rgb[2] * 255))))
+    p = QPainter(pm)
+    p.setPen(QColor(COLORS["border"]))
+    p.drawRect(0, 0, 13, 11)
+    p.end()
+    return QIcon(pm)
+
 
 class DrawLink2JDialog(QDialog):
     signal_dialog_closed = pyqtSignal()
 
     def __init__(self, model, parent=None):
         super().__init__(parent)
+        apply_dialog_style(self)
         self.model = model
         self.setWindowTitle("Draw 2-Joint Link")
         
@@ -19,6 +36,7 @@ class DrawLink2JDialog(QDialog):
         form_layout = QFormLayout()
         
         self.prop_combo = QComboBox()
+        self.prop_combo.setIconSize(QSize(14, 12))
         self.refresh_properties()
         form_layout.addRow("Link Property:", self.prop_combo)
         
@@ -31,7 +49,7 @@ class DrawLink2JDialog(QDialog):
         lbl = QLabel("• <b>Left Click:</b> Draw link segment<br>"
                      "• <b>Right Click:</b> Stop chain<br>"
                      "• <b>Esc:</b> Exit draw mode")
-        lbl.setStyleSheet("color: #555; font-size: 12px;")
+        lbl.setObjectName("hint")
         inst_layout.addWidget(lbl)
         inst_group.setLayout(inst_layout)
         main_layout.addWidget(inst_group)
@@ -39,6 +57,7 @@ class DrawLink2JDialog(QDialog):
         btn_layout = QHBoxLayout()
         btn_layout.addStretch() 
         self.close_btn = QPushButton("Close")
+        self.close_btn.setObjectName("secondary")
         self.close_btn.clicked.connect(self.close)
         btn_layout.addWidget(self.close_btn)
         
@@ -49,9 +68,10 @@ class DrawLink2JDialog(QDialog):
         self.prop_combo.clear()
         
         if not hasattr(self.model, 'link_properties') or not self.model.link_properties:
-            self.prop_combo.addItem("DefaultLink")
+            self.prop_combo.addItem(_link_swatch_icon(None), "DefaultLink")
         else:
-            self.prop_combo.addItems(list(self.model.link_properties.keys()))
+            for name, prop in self.model.link_properties.items():
+                self.prop_combo.addItem(_link_swatch_icon(prop.get("color")), name)
             
         idx = self.prop_combo.findText(current)
         if idx >= 0: self.prop_combo.setCurrentIndex(idx)
@@ -68,6 +88,7 @@ class DrawLink1JDialog(QDialog):
 
     def __init__(self, model, parent=None):
         super().__init__(parent)
+        apply_dialog_style(self)
         self.model = model
         self.setWindowTitle("Draw 1-Joint Link (Grounded)")
         
@@ -80,6 +101,7 @@ class DrawLink1JDialog(QDialog):
         form_layout = QFormLayout()
         
         self.prop_combo = QComboBox()
+        self.prop_combo.setIconSize(QSize(14, 12))
         self.refresh_properties()
         form_layout.addRow("Link Property:", self.prop_combo)
         
@@ -91,7 +113,7 @@ class DrawLink1JDialog(QDialog):
         
         lbl = QLabel("• <b>Left Click:</b> Assign link to joint<br>"
                      "• <b>Esc:</b> Exit assignment mode")
-        lbl.setStyleSheet("color: #555; font-size: 12px;")
+        lbl.setObjectName("hint")
         inst_layout.addWidget(lbl)
         inst_group.setLayout(inst_layout)
         main_layout.addWidget(inst_group)
@@ -99,6 +121,7 @@ class DrawLink1JDialog(QDialog):
         btn_layout = QHBoxLayout()
         btn_layout.addStretch() 
         self.close_btn = QPushButton("Close")
+        self.close_btn.setObjectName("secondary")
         self.close_btn.clicked.connect(self.close)
         btn_layout.addWidget(self.close_btn)
         
@@ -108,9 +131,10 @@ class DrawLink1JDialog(QDialog):
         current = self.prop_combo.currentText()
         self.prop_combo.clear()
         if not hasattr(self.model, 'link_properties') or not self.model.link_properties:
-            self.prop_combo.addItem("DefaultLink")
+            self.prop_combo.addItem(_link_swatch_icon(None), "DefaultLink")
         else:
-            self.prop_combo.addItems(list(self.model.link_properties.keys()))
+            for name, prop in self.model.link_properties.items():
+                self.prop_combo.addItem(_link_swatch_icon(prop.get("color")), name)
         idx = self.prop_combo.findText(current)
         if idx >= 0: self.prop_combo.setCurrentIndex(idx)
 
