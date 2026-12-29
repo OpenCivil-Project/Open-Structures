@@ -2,7 +2,7 @@
     "status": "SUCCESS",
     "info": {
         "version": "0.32 Absolute",
-        "time_elapsed": "1.1292 sec",
+        "time_elapsed": "1.6391 sec",
         "dofs": 366,
         "case_name": "WIND_Y"
     },

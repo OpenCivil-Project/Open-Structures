@@ -14,7 +14,390 @@
         "last_run_case": "Run All Cases & Combinations",
         "show_analysis_log": true
     },
-    "graphics": {},
+    "graphics": {
+        "background_color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+        ],
+        "antialias": true,
+        "node_size": 6,
+        "node_color": [
+            1.0,
+            1.0,
+            0.0,
+            1.0
+        ],
+        "line_width": 2.0,
+        "extrude_opacity": 1.0,
+        "show_edges": true,
+        "edge_width": 1.5,
+        "edge_opacity": 0.0,
+        "edge_color": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+        ],
+        "slab_opacity": 0.4,
+        "area_load_display_mode": "smart",
+        "frame_load_display_mode": "smart",
+        "load_text_scale": 1.0,
+        "area_load_arrow_spacing": 90.0,
+        "ui_theme": "Light",
+        "hinge_color": [
+            0.0,
+            0.46666666865348816,
+            0.8392156958580017,
+            1.0
+        ],
+        "hinge_shape": "Square",
+        "shell_show_edges": true,
+        "shell_edge_color": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+        ],
+        "shell_edge_width": 1.1,
+        "lighting_enabled": true,
+        "light_azimuth": 214.0,
+        "light_elevation": 70.0,
+        "light_ambient": 0.85,
+        "light_diffuse": 0.69,
+        "light_specular": 0.88,
+        "light_shininess": 100.0,
+        "light_fresnel_intensity": 1.0,
+        "light_fresnel_power": 7.0,
+        "anim_speed": 1.0,
+        "deflection_scale": 3902.3,
+        "shadow_active": true,
+        "shadow_color": [
+            0.7,
+            0.7,
+            0.7,
+            0.5
+        ],
+        "snap_joints": true,
+        "snap_midpoints": true,
+        "snap_radius": 25,
+        "solid_analysis": {
+            "052d865b48dc8e9de4b47caf0ba28d7e0c81ecedf3649dbd076a56663a0c5cc5": {
+                "analysis_index": 1,
+                "constitutive_model": "concrete_damage",
+                "embedded_rebar_hardening": "0",
+                "manual_iterations": 40,
+                "manual_steps": 2,
+                "material_assumptions": [],
+                "material_fields": {
+                    "Gc": "15000",
+                    "Gf": "100",
+                    "H": "0",
+                    "fc": "30000000",
+                    "ft": "3e6",
+                    "fy": "30000000",
+                    "length_scale": "",
+                    "phase_Gc": ""
+                },
+                "material_name": "C30",
+                "mesh_size": ".2",
+                "section_reinforcement": true,
+                "settings": {
+                    "absolute_displacement_tolerance": null,
+                    "absolute_energy_tolerance": 1e-12,
+                    "absolute_force_tolerance": null,
+                    "arc_constraint_tolerance": 1e-08,
+                    "arc_load_weight": null,
+                    "arc_maximum_steps": 2000,
+                    "assembly_workers": 1,
+                    "backend": "legacy",
+                    "broyden_memory": 5,
+                    "cached_ordering": false,
+                    "control_method": "displacement",
+                    "control_tolerance": null,
+                    "convergence_criterion": "legacy",
+                    "cpu_threads": "auto",
+                    "damage_viscosity": 0.0,
+                    "element_type": "Tet10",
+                    "geometric_nonlinearity": null,
+                    "initial_fraction": 0.01,
+                    "iterative_tolerance": 1e-11,
+                    "line_search": null,
+                    "line_search_scheme": "legacy",
+                    "line_search_steps": null,
+                    "material_assumptions": [],
+                    "max_cutbacks": null,
+                    "max_iterations": null,
+                    "max_saved_states": null,
+                    "maximum_fraction": 0.05,
+                    "min_saved_states": null,
+                    "minimum_step": null,
+                    "newton_method": "full",
+                    "newton_refresh_interval": 3,
+                    "onset_fraction": 0.001,
+                    "onset_limiting": false,
+                    "onset_steps": 5,
+                    "preset": "Custom",
+                    "profile": false,
+                    "quadrature": null,
+                    "relative_displacement_tolerance": null,
+                    "relative_energy_tolerance": 1e-08,
+                    "relative_force_tolerance": null,
+                    "residual_merit": "legacy",
+                    "results_saved": null,
+                    "secant_fallback": false,
+                    "step_growth": 1.5,
+                    "stepping_method": "legacy",
+                    "steps": null,
+                    "target_displacement": null,
+                    "target_iterations": 6,
+                    "use_numba": false,
+                    "use_pyamg": false
+                },
+                "use_case_controls": false
+            },
+            "0954db9caaf32da9fae0c10bd48e56f553d7bbbb4407e1f15ed5097f87cb00ea": {
+                "analysis_index": 1,
+                "constitutive_model": "concrete_damage",
+                "embedded_rebar_hardening": "0",
+                "manual_iterations": 40,
+                "manual_steps": 2,
+                "material_assumptions": [],
+                "material_fields": {
+                    "Gc": "15000",
+                    "Gf": "100",
+                    "H": "0",
+                    "fc": "30000000",
+                    "ft": "3e6",
+                    "fy": "30000000",
+                    "length_scale": "",
+                    "phase_Gc": ""
+                },
+                "material_name": "C30",
+                "mesh_size": ".2",
+                "section_reinforcement": true,
+                "settings": {
+                    "absolute_displacement_tolerance": null,
+                    "absolute_energy_tolerance": 1e-12,
+                    "absolute_force_tolerance": null,
+                    "arc_constraint_tolerance": 1e-08,
+                    "arc_load_weight": null,
+                    "arc_maximum_steps": 2000,
+                    "assembly_workers": 1,
+                    "backend": "legacy",
+                    "broyden_memory": 5,
+                    "cached_ordering": false,
+                    "control_method": "displacement",
+                    "control_tolerance": null,
+                    "convergence_criterion": "legacy",
+                    "cpu_threads": "auto",
+                    "damage_viscosity": 0.0,
+                    "element_type": "Tet10",
+                    "geometric_nonlinearity": null,
+                    "initial_fraction": 0.01,
+                    "iterative_tolerance": 1e-11,
+                    "line_search": null,
+                    "line_search_scheme": "legacy",
+                    "line_search_steps": null,
+                    "material_assumptions": [],
+                    "max_cutbacks": null,
+                    "max_iterations": null,
+                    "max_saved_states": null,
+                    "maximum_fraction": 0.05,
+                    "min_saved_states": null,
+                    "minimum_step": null,
+                    "newton_method": "full",
+                    "newton_refresh_interval": 3,
+                    "onset_fraction": 0.001,
+                    "onset_limiting": false,
+                    "onset_steps": 5,
+                    "preset": "Custom",
+                    "profile": false,
+                    "quadrature": null,
+                    "relative_displacement_tolerance": null,
+                    "relative_energy_tolerance": 1e-08,
+                    "relative_force_tolerance": null,
+                    "residual_merit": "legacy",
+                    "results_saved": null,
+                    "secant_fallback": false,
+                    "step_growth": 1.5,
+                    "stepping_method": "legacy",
+                    "steps": null,
+                    "target_displacement": null,
+                    "target_iterations": 6,
+                    "use_numba": false,
+                    "use_pyamg": false
+                },
+                "use_case_controls": false
+            },
+            "1d3038cd9846ec632e02e0fceb0c29dc661a4b5fbebfac65d76dd0f4a95cc83c": {
+                "analysis_index": 0,
+                "constitutive_model": "concrete_damage",
+                "embedded_rebar_hardening": "0",
+                "manual_iterations": 40,
+                "manual_steps": 1,
+                "material_assumptions": [],
+                "material_fields": {
+                    "Gc": "15000",
+                    "Gf": "100",
+                    "H": "0",
+                    "fc": "30000000",
+                    "ft": "3e6",
+                    "fy": "30000000",
+                    "length_scale": "",
+                    "phase_Gc": ""
+                },
+                "material_name": "C30",
+                "mesh_size": ".2",
+                "section_reinforcement": true,
+                "settings": {
+                    "absolute_displacement_tolerance": null,
+                    "absolute_energy_tolerance": 1e-12,
+                    "absolute_force_tolerance": null,
+                    "arc_constraint_tolerance": 1e-08,
+                    "arc_load_weight": null,
+                    "arc_maximum_steps": 2000,
+                    "assembly_workers": 1,
+                    "backend": "legacy",
+                    "broyden_memory": 5,
+                    "cached_ordering": false,
+                    "control_method": "displacement",
+                    "control_tolerance": null,
+                    "convergence_criterion": "legacy",
+                    "cpu_threads": "auto",
+                    "damage_viscosity": 0.0,
+                    "element_type": "Tet10",
+                    "geometric_nonlinearity": null,
+                    "initial_fraction": 0.01,
+                    "iterative_tolerance": 1e-11,
+                    "line_search": null,
+                    "line_search_scheme": "legacy",
+                    "line_search_steps": null,
+                    "material_assumptions": [],
+                    "max_cutbacks": null,
+                    "max_iterations": null,
+                    "max_saved_states": null,
+                    "maximum_fraction": 0.05,
+                    "min_saved_states": null,
+                    "minimum_step": null,
+                    "newton_method": "full",
+                    "newton_refresh_interval": 3,
+                    "onset_fraction": 0.001,
+                    "onset_limiting": false,
+                    "onset_steps": 5,
+                    "preset": "Custom",
+                    "profile": false,
+                    "quadrature": null,
+                    "relative_displacement_tolerance": null,
+                    "relative_energy_tolerance": 1e-08,
+                    "relative_force_tolerance": null,
+                    "residual_merit": "legacy",
+                    "results_saved": null,
+                    "secant_fallback": false,
+                    "step_growth": 1.5,
+                    "stepping_method": "legacy",
+                    "steps": null,
+                    "target_displacement": null,
+                    "target_iterations": 6,
+                    "use_numba": false,
+                    "use_pyamg": false
+                },
+                "use_case_controls": true
+            },
+            "30025451454146672eb4fa154f0c15a52cb8cd3f4799cc0f7d7d42cc89bd4502": {
+                "analysis_index": 0,
+                "constitutive_model": "concrete_damage",
+                "embedded_rebar_hardening": "0",
+                "manual_iterations": 40,
+                "manual_steps": 1,
+                "material_assumptions": [],
+                "material_fields": {
+                    "Gc": "15000",
+                    "Gf": "100",
+                    "H": "0",
+                    "fc": "30000000",
+                    "ft": "3e6",
+                    "fy": "30000000",
+                    "length_scale": "",
+                    "phase_Gc": ""
+                },
+                "material_name": "C30",
+                "mesh_size": ".2",
+                "section_reinforcement": true,
+                "settings": {
+                    "absolute_displacement_tolerance": null,
+                    "absolute_energy_tolerance": 1e-12,
+                    "absolute_force_tolerance": null,
+                    "arc_constraint_tolerance": 1e-08,
+                    "arc_load_weight": null,
+                    "arc_maximum_steps": 2000,
+                    "assembly_workers": 1,
+                    "backend": "legacy",
+                    "broyden_memory": 5,
+                    "cached_ordering": false,
+                    "control_method": "displacement",
+                    "control_tolerance": null,
+                    "convergence_criterion": "legacy",
+                    "cpu_threads": "auto",
+                    "damage_viscosity": 0.0,
+                    "element_type": "Tet10",
+                    "geometric_nonlinearity": null,
+                    "initial_fraction": 0.01,
+                    "iterative_tolerance": 1e-11,
+                    "line_search": null,
+                    "line_search_scheme": "legacy",
+                    "line_search_steps": null,
+                    "material_assumptions": [],
+                    "max_cutbacks": null,
+                    "max_iterations": null,
+                    "max_saved_states": null,
+                    "maximum_fraction": 0.05,
+                    "min_saved_states": null,
+                    "minimum_step": null,
+                    "newton_method": "full",
+                    "newton_refresh_interval": 3,
+                    "onset_fraction": 0.001,
+                    "onset_limiting": false,
+                    "onset_steps": 5,
+                    "preset": "Custom",
+                    "profile": false,
+                    "quadrature": null,
+                    "relative_displacement_tolerance": null,
+                    "relative_energy_tolerance": 1e-08,
+                    "relative_force_tolerance": null,
+                    "residual_merit": "legacy",
+                    "results_saved": null,
+                    "secant_fallback": false,
+                    "step_growth": 1.5,
+                    "stepping_method": "legacy",
+                    "steps": null,
+                    "target_displacement": null,
+                    "target_iterations": 6,
+                    "use_numba": false,
+                    "use_pyamg": false
+                },
+                "use_case_controls": true
+            }
+        },
+        "view_extruded": false,
+        "show_slabs": true,
+        "show_joints": true,
+        "show_supports": true,
+        "show_loads": true,
+        "show_local_axes": false,
+        "show_joint_local_axes": false,
+        "show_area_local_axes": false,
+        "show_constraints": true,
+        "show_releases": true,
+        "load_type_filter": "both",
+        "visible_load_patterns": [],
+        "show_grid": true,
+        "show_ghost_structure": true,
+        "show_hinges": true,
+        "show_opensees_sections": false,
+        "opensees_section_case": null
+    },
     "rebar_sizes": [],
     "load_cases": [
         {
@@ -993,7 +1376,13 @@
                 true,
                 true
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 2,
@@ -1008,7 +1397,13 @@
                 true,
                 true
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 3,
@@ -1023,7 +1418,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 4,
@@ -1038,7 +1439,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 5,
@@ -1053,7 +1460,13 @@
                 true,
                 true
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 6,
@@ -1068,7 +1481,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 7,
@@ -1083,7 +1502,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 8,
@@ -1098,7 +1523,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 9,
@@ -1113,7 +1544,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 10,
@@ -1128,7 +1565,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 11,
@@ -1143,7 +1586,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 12,
@@ -1158,7 +1607,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 13,
@@ -1173,7 +1628,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 14,
@@ -1188,7 +1649,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 15,
@@ -1203,7 +1670,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 16,
@@ -1218,7 +1691,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 17,
@@ -1233,7 +1712,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 18,
@@ -1248,7 +1733,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 19,
@@ -1263,7 +1754,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 20,
@@ -1278,7 +1775,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 21,
@@ -1293,7 +1796,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 22,
@@ -1308,7 +1817,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 23,
@@ -1323,7 +1838,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 24,
@@ -1338,7 +1859,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 25,
@@ -1353,7 +1880,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 26,
@@ -1368,7 +1901,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 27,
@@ -1383,7 +1922,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 28,
@@ -1398,7 +1943,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 29,
@@ -1413,7 +1964,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 30,
@@ -1428,7 +1985,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 31,
@@ -1443,7 +2006,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 32,
@@ -1458,7 +2027,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 33,
@@ -1473,7 +2048,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 34,
@@ -1488,7 +2069,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 35,
@@ -1503,7 +2090,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 36,
@@ -1518,7 +2111,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 37,
@@ -1533,7 +2132,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 38,
@@ -1548,7 +2153,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 39,
@@ -1563,7 +2174,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 40,
@@ -1578,7 +2195,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 41,
@@ -1593,7 +2216,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 42,
@@ -1608,7 +2237,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 43,
@@ -1623,7 +2258,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 44,
@@ -1638,7 +2279,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 45,
@@ -1653,7 +2300,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 46,
@@ -1668,7 +2321,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 47,
@@ -1683,7 +2342,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 48,
@@ -1698,7 +2363,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 49,
@@ -1713,7 +2384,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 50,
@@ -1728,7 +2405,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 51,
@@ -1743,7 +2426,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 52,
@@ -1758,7 +2447,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 53,
@@ -1773,7 +2468,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 54,
@@ -1788,7 +2489,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 55,
@@ -1803,7 +2510,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 56,
@@ -1818,7 +2531,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 57,
@@ -1833,7 +2552,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 58,
@@ -1848,7 +2573,13 @@
                 true,
                 true
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 59,
@@ -1863,7 +2594,13 @@
                 true,
                 true
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 60,
@@ -1878,7 +2615,13 @@
                 true,
                 true
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 61,
@@ -1893,7 +2636,13 @@
                 true,
                 true
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         }
     ],
     "elements": [
@@ -3464,6 +4213,8 @@
             ],
             "sec_name": "ShearWall_250",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3476,6 +4227,8 @@
             ],
             "sec_name": "ShearWall_250",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3488,6 +4241,8 @@
             ],
             "sec_name": "ShearWall_250",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3500,6 +4255,8 @@
             ],
             "sec_name": "ShearWall_250",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3512,6 +4269,8 @@
             ],
             "sec_name": "ShearWall_250",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3524,6 +4283,8 @@
             ],
             "sec_name": "ShearWall_250",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3536,6 +4297,8 @@
             ],
             "sec_name": "ShearWall_250",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3548,6 +4311,8 @@
             ],
             "sec_name": "ShearWall_250",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3560,6 +4325,8 @@
             ],
             "sec_name": "ShearWall_250",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3572,6 +4339,8 @@
             ],
             "sec_name": "ShearWall_250",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3584,6 +4353,8 @@
             ],
             "sec_name": "ShearWall_250",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3596,6 +4367,8 @@
             ],
             "sec_name": "ShearWall_250",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3608,6 +4381,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3620,6 +4395,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3632,6 +4409,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3644,6 +4423,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3656,6 +4437,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3668,6 +4451,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3680,6 +4465,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3692,6 +4479,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3704,6 +4493,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3716,6 +4507,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3728,6 +4521,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3740,6 +4535,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3752,6 +4549,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3764,6 +4563,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3776,6 +4577,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3788,6 +4591,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3800,6 +4605,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3812,6 +4619,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3824,6 +4633,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3836,6 +4647,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3848,6 +4661,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3860,6 +4675,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3872,6 +4689,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         },
         {
@@ -3884,6 +4703,8 @@
             ],
             "sec_name": "FloorSlab_180",
             "insertion_offset": 0.0,
+            "local_axis_angle": 0.0,
+            "reverse_local_3": false,
             "solver_mesh": null
         }
     ],
@@ -3910,7 +4731,8 @@
             "membrane_thickness": 0.25,
             "bending_thickness": 0.25,
             "thin_formulation": "DKQ",
-            "modeling_type": "True FEM (Shell)"
+            "modeling_type": "True FEM (Shell)",
+            "load_distribution": "Two-Way"
         },
         {
             "type": "ShellSection",
@@ -3934,7 +4756,8 @@
             "membrane_thickness": 0.18,
             "bending_thickness": 0.18,
             "thin_formulation": "DKQ",
-            "modeling_type": "True FEM (Shell)"
+            "modeling_type": "True FEM (Shell)",
+            "load_distribution": "Two-Way"
         }
     ],
     "constraints": [],
@@ -4456,7 +5279,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4467,7 +5291,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4478,7 +5303,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4489,7 +5315,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4500,7 +5327,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4511,7 +5339,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4522,7 +5351,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4533,7 +5363,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4544,7 +5375,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4555,7 +5387,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4566,7 +5399,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4577,7 +5411,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4588,7 +5423,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4599,7 +5435,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4610,7 +5447,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4621,7 +5459,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4632,7 +5471,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4643,7 +5483,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4654,7 +5495,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4665,7 +5507,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4676,7 +5519,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4687,7 +5531,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4698,7 +5543,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4709,7 +5555,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4720,7 +5567,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4731,7 +5579,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4742,7 +5591,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4753,7 +5603,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4764,7 +5615,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4775,7 +5627,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4786,7 +5639,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4797,7 +5651,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4808,7 +5663,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4819,7 +5675,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4830,7 +5687,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4841,7 +5699,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4852,7 +5711,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4863,7 +5723,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4874,7 +5735,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4885,7 +5747,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4896,7 +5759,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4907,7 +5771,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4918,7 +5783,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4929,7 +5795,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         },
         {
             "pattern": "EQ_X",
@@ -4940,7 +5807,8 @@
             "fz": 0,
             "mx": 0,
             "my": 0,
-            "mz": 0
+            "mz": 0,
+            "coord": "GLOBAL"
         }
     ],
     "mass_sources": [

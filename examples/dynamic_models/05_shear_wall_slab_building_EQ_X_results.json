@@ -2,7 +2,7 @@
     "status": "SUCCESS",
     "info": {
         "version": "0.32 Absolute",
-        "time_elapsed": "0.9828 sec",
+        "time_elapsed": "1.7942 sec",
         "dofs": 366,
         "case_name": "EQ_X"
     },

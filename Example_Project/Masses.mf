@@ -21,7 +21,7 @@
             1.0,
             1.0
         ],
-        "antialias": false,
+        "antialias": true,
         "node_size": 6,
         "node_color": [
             1.0,
@@ -30,7 +30,7 @@
             1.0
         ],
         "line_width": 2.0,
-        "extrude_opacity": 0.3,
+        "extrude_opacity": 1.0,
         "show_edges": true,
         "edge_width": 1.5,
         "edge_opacity": 0.0,
@@ -397,7 +397,9 @@
         "visible_load_patterns": [
             "DEAD",
             "EQX"
-        ]
+        ],
+        "show_joint_local_axes": false,
+        "show_area_local_axes": false
     },
     "rebar_sizes": [
         {
@@ -781,9 +783,9 @@
         },
         {
             "name": "CASE1",
-            "type": "LTHA",
+            "type": "Time History",
             "loads": [],
-            "mass_source": "Default",
+            "mass_source": "MSSSRC1",
             "geom_nonlin": "None",
             "nl_params": {
                 "max_total_steps": 200,
@@ -857,6 +859,40 @@
                 "slip_concrete": "stiff",
                 "shear_spring": null
             },
+            "th_subtype": "Linear",
+            "th_dt": 0.0,
+            "th_duration": 0.0,
+            "th_free_vib_tail": 0.0,
+            "th_settle_buffer_s": 0.0,
+            "th_integrator": "Newmark",
+            "th_gamma": 0.5,
+            "th_beta": 0.25,
+            "th_alpha": 0.9,
+            "th_damping_mode": "Modal",
+            "th_t1": 0.0,
+            "th_t2": 0.0,
+            "th_zeta": 0.05,
+            "th_rayleigh_override": false,
+            "th_alpha_m": 0.0,
+            "th_beta_k": 0.0,
+            "th_rayleigh_stiffness": null,
+            "th_output_stride": 1,
+            "th_collapse_drift_limit": null,
+            "th_pattern_loads": [],
+            "th_initial_load_mode": "Hold",
+            "th_initial_conditions": [],
+            "th_loads": [
+                [
+                    "U1",
+                    "THFUNC1",
+                    9810.0
+                ],
+                [
+                    "U2",
+                    "THFUNC1",
+                    9810.0
+                ]
+            ],
             "num_modes": 12,
             "modal_fiber_hinges": false,
             "rsa_loads": [],
@@ -1436,6 +1472,9 @@
             "th_rayleigh_stiffness": null,
             "th_output_stride": 1,
             "th_collapse_drift_limit": null,
+            "th_pattern_loads": [],
+            "th_initial_load_mode": "Hold",
+            "th_initial_conditions": [],
             "th_loads": [
                 [
                     "U1",
@@ -1988,7 +2027,13 @@
                 true,
                 true
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 2,
@@ -2004,6 +2049,12 @@
                 false
             ],
             "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL",
             "mass": [
                 101971.62129779284,
                 101971.62129779284,
@@ -2026,7 +2077,13 @@
                 true,
                 true
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 4,
@@ -2041,7 +2098,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 5,
@@ -2056,7 +2119,13 @@
                 true,
                 true
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         },
         {
             "id": 6,
@@ -2071,7 +2140,13 @@
                 false,
                 false
             ],
-            "diaphragm": null
+            "diaphragm": null,
+            "local_axes_angles": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "spring_coord_system": "LOCAL"
         }
     ],
     "elements": [
@@ -2249,7 +2324,8 @@
             "membrane_thickness": 0.1,
             "bending_thickness": 0.1,
             "thin_formulation": "DKQ",
-            "modeling_type": "True FEM (Shell)"
+            "modeling_type": "True FEM (Shell)",
+            "load_distribution": "Two-Way"
         }
     ],
     "constraints": [],
@@ -2312,6 +2388,7 @@
             "include_self_mass": true,
             "include_patterns": false,
             "include_nodal_mass": true,
+            "consistent_mass": false,
             "load_patterns": []
         }
     ],

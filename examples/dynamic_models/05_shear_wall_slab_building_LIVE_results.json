@@ -2,7 +2,7 @@
     "status": "SUCCESS",
     "info": {
         "version": "0.32 Absolute",
-        "time_elapsed": "1.1322 sec",
+        "time_elapsed": "1.0637 sec",
         "dofs": 366,
         "case_name": "LIVE"
     },
