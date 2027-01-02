@@ -1,0 +1,49 @@
+Specimen Information
+Name:	Mugumura et al. 1989, AH-2
+Type:	Rectangular
+Comments:	
+Reference:	Atalay, M.B.; and Penzien, J. "The Seismic Behavior of Critical Regions of Reinforced Concrete Components as Influenced by Moment, Shear and Axial Force," Report No. EERC 75-19, University of California, Berkeley, December 1975, 226 pages.
+Material Properties
+Concrete Strength:	85.7 (MPa)
+Transverse Steel:	Grade:
+Yield Stress: 792.3 (MPa) Strength: 0 (MPa)
+Longitudinal Steel:	Grade:
+Corner Yield Stress: 399.6 (MPa) Strength: 0 (MPa)
+Intermediate Yield Stress: 399.6 (MPa) Strength: 0 (MPa)
+Geometry
+X-Section:	Width: 200 (mm) Depth: 200 (mm)
+Length:	L-Inflection: 500 (mm) L-Measured: 500 (mm)
+Test Configuration:	Double Ended
+Loading
+Axial Load:	2,156 (kN)
+P-D:	Shear provided
+L-Top:	0
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	12.7 (mm) corner bars | 12.7 (mm) intermediate bars
+Number of Bars:	12
+Perpendicular to Load:	Clear cover: 9 (mm) Number of intermediate bars: 2
+Parallel to Load:	Clear cover: 9 (mm) Number of intermediate bars: 2
+Reinforcement Ratio:	0.038
+Transverse Reinforcement
+Type:	RI: Rectangular and interlocking ties
+Number of Shear Legs:	4
+Region of Close Spacing:	Bar Diameter: 6 (mm) Hoop Sets: 0 Hoop Spacing: 35 (mm)
+Region of Wide Spacing:	Bar Diameter: 6 (mm) Hoop Sets: 0 Hoop Spacing: 0 (mm)
+Reinforcement Ratio:	0.016
+Non-Dimensional Properties
+Span-to-Depth Ratio:	2.5
+Axial Load Ratio:	0.629
+Test Results
+Failure Type:	Flexure
+Damage Observation:	Concrete Crushing: 0 (mm)
+Significant Concrete Spalling: 0 (mm)
+Long Bar Buckling: 0 (mm)
+Long Bar Fracture: 0 (mm)
+Spiral Fracture: 0 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=59
+Resources URL:	http://depts.washington.edu/columdat/rectcol/txfiles/mug89ah2.txt

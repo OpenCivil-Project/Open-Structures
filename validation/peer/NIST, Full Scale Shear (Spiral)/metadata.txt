@@ -1,0 +1,44 @@
+Specimen Information
+Name:	NIST, Full Scale Shear
+Type:	Spiral
+Comments:	
+Reference:	Stone, William C.; and Cheok, Geraldine S., Inelastic Behavior of Full-Scale Bridge Columns Subjected to Cyclic Loading, NIST BSS 166, Building Science Series, Center for Building Technology, National Engineering Laboratory, National Institute of Standard
+Material Properties
+Concrete Strength:	34.3 (MPa)
+Transverse Steel:	Yield Stress: 435 (MPa)
+Longitudinal Steel:	Yield Stress: 475 (MPa) Strength: 0 (MPa)
+Geometry
+Diameter:	1,520 (mm) Cross-Section: Circular
+Length:	L-Inflection: 4,570 (mm) L-Measured: 4,570 (mm)
+Test Configuration:	Cantilever
+Loading
+Axial Load:	4,450 (kN)
+P-D:	Shear provided
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	43 (mm)
+Number of Bars:	25
+Reinforcement Ratio:	0.02
+Transverse Reinforcement
+Diameter Spiral:	19.1 (mm)
+Hoop Spacing, Sv:	54 (mm)
+Cover to Center of Hoop Bar:	60.3 (mm)
+Reinforcement Ratio:	1.49
+Non-Dimensional Properties
+Span-to-Depth Ratio:	3.01
+Axial Load Ratio:	0.071
+Test Results
+Failure Type:	Flexure
+Damage Observation:	Concrete Crushing: 0 (mm)
+Significant Concrete Spalling: 142 (mm)
+Long Bar Buckling: 285 (mm)
+Long Bar Fracture: 356 (mm)
+Spiral Fracture: 356 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force-Displacement Hysteresis (graph)
+
+Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=307
+Resources URL:	http://depts.washington.edu/columdat/circol/txfiles/shearfs.txt

@@ -1,0 +1,49 @@
+Specimen Information
+Name:	Paultre and Legeron, 2000, No. 10013025
+Type:	Rectangular
+Comments:	
+Reference:	Legeron, F.; and Paultre, P., " Behavior of High-Strength Concrete Columns under Cyclic Flexure and Constant Axial Load", American Concrete Institute, ACI Structural Journal, Vol. 97, No. 4, July-August 2000, pp. 591-601.
+Material Properties
+Concrete Strength:	97.7 (MPa)
+Transverse Steel:	Grade: 400
+Yield Stress: 391 (MPa) Strength: 637 (MPa)
+Longitudinal Steel:	Grade: -
+Corner Yield Stress: 430 (MPa) Strength: 661 (MPa)
+Intermediate Yield Stress: 494 (MPa) Strength: 729 (MPa)
+Geometry
+X-Section:	Width: 305 (mm) Depth: 305 (mm)
+Length:	L-Inflection: 2,000 (mm) L-Measured: 2,000 (mm)
+Test Configuration:	Cantilever
+Loading
+Axial Load:	2,400 (kN)
+P-D:	P Ram rotation decreases V
+L-Top:	0
+L-Bottom:	500
+Longitudinal Reinforcement
+Diameter:	19.5 (mm) corner bars | 16 (mm) intermediate bars
+Number of Bars:	8
+Perpendicular to Load:	Clear cover: 19 (mm) Number of intermediate bars: 1
+Parallel to Load:	Clear cover: 19 (mm) Number of intermediate bars: 1
+Reinforcement Ratio:	0.0215
+Transverse Reinforcement
+Type:	RD: Rectangular and diagonal ties
+Number of Shear Legs:	3.4
+Region of Close Spacing:	Bar Diameter: 11.3 (mm) Hoop Sets: 15 Hoop Spacing: 130 (mm)
+Region of Wide Spacing:	Bar Diameter: 11.3 (mm) Hoop Sets: 0 Hoop Spacing: 0 (mm)
+Reinforcement Ratio:	0
+Non-Dimensional Properties
+Span-to-Depth Ratio:	6.56
+Axial Load Ratio:	0.264
+Test Results
+Failure Type:	Flexure
+Damage Observation:	Concrete Crushing: 0 (mm)
+Significant Concrete Spalling: 0 (mm)
+Long Bar Buckling: 0 (mm)
+Long Bar Fracture: 0 (mm)
+Spiral Fracture: 0 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=219
+Resources URL:	http://depts.washington.edu/columdat/rectcol/txfiles/10013025.txt

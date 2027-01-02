@@ -1,0 +1,42 @@
+Specimen Information
+Name:	Henry 1998, 415p
+Type:	Spiral
+Comments:	
+Reference:	Henry, L; Mahin, S.A.; Study of Buckling Longitudinal Bars in Reinforced Concrete Bridge Columns, Report to the California Department of Transportation, 1999
+Material Properties
+Concrete Strength:	37.2 (MPa)
+Transverse Steel:	Yield Stress: 606.8 (MPa)
+Longitudinal Steel:	Yield Stress: 462 (MPa) Strength: 0 (MPa)
+Geometry
+Diameter:	609.6 (mm) Cross-Section: Circular
+Length:	L-Inflection: 2,438.4 (mm) L-Measured: 2,438.4 (mm)
+Test Configuration:	Cantilever
+Loading
+Axial Load:	1,308 (kN)
+P-D:	P Ram rotation decreases V
+L-Bottom:	450
+Longitudinal Reinforcement
+Diameter:	15.9 (mm)
+Number of Bars:	22
+Reinforcement Ratio:	0.0149
+Transverse Reinforcement
+Diameter Spiral:	6.4 (mm)
+Hoop Spacing, Sv:	31.8 (mm)
+Cover to Center of Hoop Bar:	22.2 (mm)
+Reinforcement Ratio:	0.7
+Non-Dimensional Properties
+Span-to-Depth Ratio:	4
+Axial Load Ratio:	0.12
+Test Results
+Failure Type:	Flexure
+Damage Observation:	Concrete Crushing: 0 (mm)
+Significant Concrete Spalling: 0 (mm)
+Long Bar Buckling: 127 (mm)
+Long Bar Fracture: 135 (mm)
+Spiral Fracture: 127 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=392
+Resources URL:	http://depts.washington.edu/columdat/circol/txfiles/henr415p.txt

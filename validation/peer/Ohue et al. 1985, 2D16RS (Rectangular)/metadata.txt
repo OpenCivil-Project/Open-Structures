@@ -1,0 +1,49 @@
+Specimen Information
+Name:	Ohue et al. 1985, 2D16RS
+Type:	Rectangular
+Comments:	cover scaled from drawing, splitting-bond failure
+Reference:	Ohue, Minoru; Morimoto, Hisao, Fujii, Shigeru; and Morita, Shiro, "The Behavior of R.C. Short Columns Failing in Splitting Bond-Shear Under Dynamic Lateral Loading," Transactions of the Japan Concrete Institute, Vol. 7, 1985, pp. 293-300.
+Material Properties
+Concrete Strength:	32 (MPa)
+Transverse Steel:	Grade:
+Yield Stress: 316 (MPa) Strength: 0 (MPa)
+Longitudinal Steel:	Grade:
+Corner Yield Stress: 369 (MPa) Strength: 0 (MPa)
+Intermediate Yield Stress: 369 (MPa) Strength: 0 (MPa)
+Geometry
+X-Section:	Width: 200 (mm) Depth: 200 (mm)
+Length:	L-Inflection: 400 (mm) L-Measured: 400 (mm)
+Test Configuration:	Double Cantilever
+Loading
+Axial Load:	183 (kN)
+P-D:	Feff provided
+L-Top:	0
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	16 (mm) corner bars | 16 (mm) intermediate bars
+Number of Bars:	4
+Perpendicular to Load:	Clear cover: 11 (mm) Number of intermediate bars: 0
+Parallel to Load:	Clear cover: 11 (mm) Number of intermediate bars: 0
+Reinforcement Ratio:	0.0201
+Transverse Reinforcement
+Type:	R: Rectangular ties (around perimeter)
+Number of Shear Legs:	2
+Region of Close Spacing:	Bar Diameter: 5.5 (mm) Hoop Sets: 0 Hoop Spacing: 50 (mm)
+Region of Wide Spacing:	Bar Diameter: 5.5 (mm) Hoop Sets: 0 Hoop Spacing: 0 (mm)
+Reinforcement Ratio:	0.006
+Non-Dimensional Properties
+Span-to-Depth Ratio:	2
+Axial Load Ratio:	0.143
+Test Results
+Failure Type:	Flexure-Shear
+Damage Observation:	Concrete Crushing: 0 (mm)
+Significant Concrete Spalling: 0 (mm)
+Long Bar Buckling: 0 (mm)
+Long Bar Fracture: 0 (mm)
+Spiral Fracture: 0 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=33
+Resources URL:	http://depts.washington.edu/columdat/rectcol/txfiles/oh2d16rs.txt

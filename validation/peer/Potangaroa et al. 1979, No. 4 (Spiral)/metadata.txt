@@ -1,0 +1,44 @@
+Specimen Information
+Name:	Potangaroa et al. 1979, No. 4
+Type:	Spiral
+Comments:	tested to m=8
+Reference:	Priestley, M.J.N.; Park, R.; and Potangaroa, R.T., "Ductility of Sprirally-Confined Concrete Columns," Journal of the Structural Division, Proceedings of the ASCE, Vol.107, No. ST1, January 1981, pp. 181-202.
+Material Properties
+Concrete Strength:	32.9 (MPa)
+Transverse Steel:	Yield Stress: 423 (MPa)
+Longitudinal Steel:	Yield Stress: 303 (MPa) Strength: 409 (MPa)
+Geometry
+Diameter:	600 (mm) Cross-Section: Octagonal
+Length:	L-Inflection: 1,200 (mm) L-Measured: 1,200 (mm)
+Test Configuration:	Double Ended
+Loading
+Axial Load:	3,785 (kN)
+P-D:	Shear provided
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	24 (mm)
+Number of Bars:	16
+Reinforcement Ratio:	0.0243
+Transverse Reinforcement
+Diameter Spiral:	10 (mm)
+Hoop Spacing, Sv:	70 (mm)
+Cover to Center of Hoop Bar:	25 (mm)
+Reinforcement Ratio:	0.8
+Non-Dimensional Properties
+Span-to-Depth Ratio:	2
+Axial Load Ratio:	0.386
+Test Results
+Failure Type:	Flexure
+Damage Observation:	Concrete Crushing: 7.5 (mm)
+Significant Concrete Spalling: 15 (mm)
+Long Bar Buckling: 0 (mm)
+Long Bar Fracture: 0 (mm)
+Spiral Fracture: 0 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force-Displacement Hysteresis (graph)
+
+Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=264
+Resources URL:	http://depts.washington.edu/columdat/circol/txfiles/pot79n4.txt

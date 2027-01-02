@@ -1,0 +1,17 @@
+{
+  "status": "complete",
+  "controller": {
+    "pid": 14012,
+    "created": 1796457044.251098,
+    "started_at": "2026-12-05T07:52:06+00:00"
+  },
+  "plan_sha256": "1c79ef9234117c9529a3dc6578605e0e1dd30ff07427932223b300e3776a9279",
+  "current_wave": null,
+  "active": [],
+  "reserved": [],
+  "finished": 117,
+  "open_total": 117,
+  "next_specimens": [],
+  "error": null,
+  "updated_at": "2026-12-07T03:13:15+00:00"
+}

@@ -1,0 +1,44 @@
+Specimen Information
+Name:	Kunnath et al. 1997, A7
+Type:	Spiral
+Comments:	
+Reference:	Kunnath, Sashi, K.; El-Bahy, Ashraf; Taylor, Andrew; and Stone, William, Cumulative Seismic Damage of Reinforced Concrete Bridge Piers, Technical Report NCEER-97-0006, National Center for Earthquake Engineering Research, September 1997, 147 pages
+Material Properties
+Concrete Strength:	32.8 (MPa)
+Transverse Steel:	Yield Stress: 434 (MPa)
+Longitudinal Steel:	Yield Stress: 448 (MPa) Strength: 690 (MPa)
+Geometry
+Diameter:	305 (mm) Cross-Section: Circular
+Length:	L-Inflection: 1,372 (mm) L-Measured: 1,372 (mm)
+Test Configuration:	Cantilever
+Loading
+Axial Load:	222 (kN)
+P-D:	Shear provided
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	9.5 (mm)
+Number of Bars:	21
+Reinforcement Ratio:	0.0204
+Transverse Reinforcement
+Diameter Spiral:	4 (mm)
+Hoop Spacing, Sv:	19 (mm)
+Cover to Center of Hoop Bar:	14.5 (mm)
+Reinforcement Ratio:	0.94
+Non-Dimensional Properties
+Span-to-Depth Ratio:	4.5
+Axial Load Ratio:	0.093
+Test Results
+Failure Type:	Flexure
+Damage Observation:	Concrete Crushing: 20 (mm)
+Significant Concrete Spalling: 80 (mm)
+Long Bar Buckling: 80 (mm)
+Long Bar Fracture: 0 (mm)
+Spiral Fracture: 80 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force-Displacement Hysteresis (graph)
+
+Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=351
+Resources URL:	http://depts.washington.edu/columdat/circol/txfiles/kun97a7.txt

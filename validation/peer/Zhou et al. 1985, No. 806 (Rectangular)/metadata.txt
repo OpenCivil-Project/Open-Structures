@@ -1,0 +1,49 @@
+Specimen Information
+Name:	Zhou et al. 1985, No. 806
+Type:	Rectangular
+Comments:	L = 80mm, L/H = 1
+Reference:	Zhou, Xiaozhen; Higashi, Yoichi; Jiang, Weishan; and Shimizu, Yasushi, "Behavior of Reinforced Concrete Column Under High Axial Load," Transactions of the Japan Concrete Institute, Vol. 7, 1985, pp. 385-392.
+Material Properties
+Concrete Strength:	32.3 (MPa)
+Transverse Steel:	Grade:
+Yield Stress: 341 (MPa) Strength: 448 (MPa)
+Longitudinal Steel:	Grade:
+Corner Yield Stress: 336 (MPa) Strength: 379 (MPa)
+Intermediate Yield Stress: 336 (MPa) Strength: 379 (MPa)
+Geometry
+X-Section:	Width: 80 (mm) Depth: 80 (mm)
+Length:	L-Inflection: 80 (mm) L-Measured: 80 (mm)
+Test Configuration:	Double Cantilever
+Loading
+Axial Load:	124 (kN)
+P-D:	Feff provided
+L-Top:	0
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	6 (mm) corner bars | 6 (mm) intermediate bars
+Number of Bars:	4
+Perpendicular to Load:	Clear cover: 10 (mm) Number of intermediate bars: 0
+Parallel to Load:	Clear cover: 10 (mm) Number of intermediate bars: 0
+Reinforcement Ratio:	0.0177
+Transverse Reinforcement
+Type:	R: Rectangular ties (around perimeter)
+Number of Shear Legs:	2
+Region of Close Spacing:	Bar Diameter: 4 (mm) Hoop Sets: 2 Hoop Spacing: 80 (mm)
+Region of Wide Spacing:	Bar Diameter: 4 (mm) Hoop Sets: 0 Hoop Spacing: 0 (mm)
+Reinforcement Ratio:	0.005
+Non-Dimensional Properties
+Span-to-Depth Ratio:	1
+Axial Load Ratio:	0.6
+Test Results
+Failure Type:	Flexure-Shear
+Damage Observation:	Concrete Crushing: 0 (mm)
+Significant Concrete Spalling: 0 (mm)
+Long Bar Buckling: 0 (mm)
+Long Bar Fracture: 0 (mm)
+Spiral Fracture: 0 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=35
+Resources URL:	http://depts.washington.edu/columdat/rectcol/txfiles/zho806.txt

@@ -1,0 +1,49 @@
+Specimen Information
+Name:	Arakawa et al. 1989, OA5
+Type:	Rectangular
+Comments:	
+Reference:	Arakawa, Takashi; Arai, Yasuyuki; Mizoguchi, Mitsuo; and Yoshida, Minoru, "Shear Resisting Behavior of Short Reinforced Concrete Columns Under Biaxial Bending-Shear," Transactions of the Japan Concrete Institute, Vol. 11, 1989, pp. 317-324.
+Material Properties
+Concrete Strength:	33 (MPa)
+Transverse Steel:	Grade:
+Yield Stress: 249 (MPa) Strength: 0 (MPa)
+Longitudinal Steel:	Grade:
+Corner Yield Stress: 340 (MPa) Strength: 0 (MPa)
+Intermediate Yield Stress: 340 (MPa) Strength: 0 (MPa)
+Geometry
+X-Section:	Width: 180 (mm) Depth: 180 (mm)
+Length:	L-Inflection: 225 (mm) L-Measured: 225 (mm)
+Test Configuration:	Double Cantilever
+Loading
+Axial Load:	476 (kN)
+P-D:	Feff provided
+L-Top:	0
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	12.7 (mm) corner bars | 12.7 (mm) intermediate bars
+Number of Bars:	8
+Perpendicular to Load:	Clear cover: 10 (mm) Number of intermediate bars: 1
+Parallel to Load:	Clear cover: 10 (mm) Number of intermediate bars: 1
+Reinforcement Ratio:	0.0313
+Transverse Reinforcement
+Type:	R: Rectangular ties (around perimeter)
+Number of Shear Legs:	2
+Region of Close Spacing:	Bar Diameter: 4 (mm) Hoop Sets: 0 Hoop Spacing: 64.3 (mm)
+Region of Wide Spacing:	Bar Diameter: 4 (mm) Hoop Sets: 0 Hoop Spacing: 0 (mm)
+Reinforcement Ratio:	0.002
+Non-Dimensional Properties
+Span-to-Depth Ratio:	1.25
+Axial Load Ratio:	0.445
+Test Results
+Failure Type:	Shear
+Damage Observation:	Concrete Crushing: 0 (mm)
+Significant Concrete Spalling: 0 (mm)
+Long Bar Buckling: 0 (mm)
+Long Bar Fracture: 0 (mm)
+Spiral Fracture: 0 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=55
+Resources URL:	http://depts.washington.edu/columdat/rectcol/txfiles/ara89oa5.txt

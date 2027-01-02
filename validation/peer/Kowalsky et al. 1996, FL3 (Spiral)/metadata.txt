@@ -1,0 +1,44 @@
+Specimen Information
+Name:	Kowalsky et al. 1996, FL3
+Type:	Spiral
+Comments:	normal-weight concrete
+Reference:	Kowalsky, M.J.; Priestley, M.J.N.; and Seible, F, "Shear and Flexural Behavior of Lightweight Concrete Bridge Columns in Seismic Regions," American Concrete Institute, ACI Structural Journal, Vol. 96, No. 1, January-February 1999, pp. 136-148.
+Material Properties
+Concrete Strength:	38.6 (MPa)
+Transverse Steel:	Yield Stress: 445 (MPa)
+Longitudinal Steel:	Yield Stress: 477 (MPa) Strength: 0 (MPa)
+Geometry
+Diameter:	457 (mm) Cross-Section: Circular
+Length:	L-Inflection: 3,656 (mm) L-Measured: 3,656 (mm)
+Test Configuration:	Cantilever
+Loading
+Axial Load:	1,780 (kN)
+P-D:	Feff provided
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	15.9 (mm)
+Number of Bars:	30
+Reinforcement Ratio:	0.0362
+Transverse Reinforcement
+Diameter Spiral:	9.5 (mm)
+Hoop Spacing, Sv:	76 (mm)
+Cover to Center of Hoop Bar:	30.2 (mm)
+Reinforcement Ratio:	0.92
+Non-Dimensional Properties
+Span-to-Depth Ratio:	8
+Axial Load Ratio:	0.281
+Test Results
+Failure Type:	Flexure
+Damage Observation:	Concrete Crushing: 68 (mm)
+Significant Concrete Spalling: 102 (mm)
+Long Bar Buckling: 340 (mm)
+Long Bar Fracture: 340 (mm)
+Spiral Fracture: 0 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force-Displacement Hysteresis (graph)
+
+Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=368
+Resources URL:	http://depts.washington.edu/columdat/circol/txfiles/kow96fl3.txt

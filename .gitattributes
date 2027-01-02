@@ -1,0 +1,5 @@
+# Preserve exact bytes (no LF/CRLF conversion) for hash-pinned PEER sources, manifests, and scripts.
+validation/peer/** -text
+validation/peerV3/** -text
+validation/V13/** -text
+validation/V14/** -text

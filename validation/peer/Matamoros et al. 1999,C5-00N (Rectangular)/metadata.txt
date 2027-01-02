@@ -1,0 +1,48 @@
+Specimen Information
+Name:	Matamoros et al. 1999,C5-00N
+Type:	Rectangular
+Comments:	
+Reference:	Matamoros, A.B.; "Study of Drift Limits for High-Strength Concrete Columns," Department of Civil Engineering, University of Illinois at Urbana-Champaign, Urbana, Illinois, Oct 1999.
+Material Properties
+Concrete Strength:	37.9 (MPa)
+Transverse Steel:	Grade:
+Yield Stress: 513.7 (MPa) Strength: 760.2 (MPa)
+Longitudinal Steel:	Grade:
+Corner Yield Stress: 572.3 (MPa) Strength: 729.1 (MPa)
+Intermediate Yield Stress: 572.3 (MPa) Strength: 729.1 (MPa)
+Geometry
+X-Section:	Width: 203 (mm) Depth: 203 (mm)
+Length:	L-Inflection: 610 (mm) L-Measured: 610 (mm)
+Test Configuration:	Cantilever
+Loading
+Axial Load:	0 (kN)
+P-D:	Shear provided
+L-Top:	0
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	15.9 (mm) corner bars | 15.9 (mm) intermediate bars
+Number of Bars:	4
+Perpendicular to Load:	Clear cover: 24 (mm) Number of intermediate bars: 0
+Parallel to Load:	Clear cover: 14.6 (mm) Number of intermediate bars: 0
+Reinforcement Ratio:	0.0193
+Transverse Reinforcement
+Type:	R: Rectangular ties (around perimeter)
+Number of Shear Legs:	2
+Region of Close Spacing:	Bar Diameter: 9.5 (mm) Hoop Sets: 0 Hoop Spacing: 76.2 (mm)
+Reinforcement Ratio:	0.01
+Non-Dimensional Properties
+Span-to-Depth Ratio:	3
+Axial Load Ratio:	0
+Test Results
+Failure Type:	Flexure
+Damage Observation:	Concrete Crushing: 0 (mm)
+Significant Concrete Spalling: 0 (mm)
+Long Bar Buckling: 0 (mm)
+Long Bar Fracture: 0 (mm)
+Spiral Fracture: 0 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=181
+Resources URL:	http://depts.washington.edu/columdat/rectcol/txfiles/mat500n.txt

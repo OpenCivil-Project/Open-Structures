@@ -1,0 +1,44 @@
+Specimen Information
+Name:	Arakawa et al. 1987, No. 9
+Type:	Spiral
+Comments:	
+Reference:	Arakawa, Takashi; He, Ming-Xuan; Arai, Yasuyuk; and Mizoguchi, Mitsuo, "Shear Resisting Behavior of Reinforced Concrete Columns With Spiral Hoops," Transactions of the Japan Concrete Institute, Vol.10, 1998, pp. 155-162.
+Material Properties
+Concrete Strength:	30.5 (MPa)
+Transverse Steel:	Yield Stress: 368 (MPa)
+Longitudinal Steel:	Yield Stress: 366 (MPa) Strength: 0 (MPa)
+Geometry
+Diameter:	275 (mm) Cross-Section: Octagonal
+Length:	L-Inflection: 300 (mm) L-Measured: 300 (mm)
+Test Configuration:	Double Cantilever
+Loading
+Axial Load:	215 (kN)
+P-D:	Feff provided
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	16 (mm)
+Number of Bars:	16
+Reinforcement Ratio:	0.0513
+Transverse Reinforcement
+Diameter Spiral:	6 (mm)
+Hoop Spacing, Sv:	50 (mm)
+Cover to Center of Hoop Bar:	20 (mm)
+Reinforcement Ratio:	0.94
+Non-Dimensional Properties
+Span-to-Depth Ratio:	1.09
+Axial Load Ratio:	0.113
+Test Results
+Failure Type:	Shear
+Damage Observation:	Concrete Crushing: 0 (mm)
+Significant Concrete Spalling: 0 (mm)
+Long Bar Buckling: 0 (mm)
+Long Bar Fracture: 0 (mm)
+Spiral Fracture: 0 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force-Displacement Hysteresis (graph)
+
+Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=326
+Resources URL:	http://depts.washington.edu/columdat/circol/txfiles/arak9.txt

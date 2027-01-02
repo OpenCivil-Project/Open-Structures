@@ -1,0 +1,46 @@
+Specimen Information
+Name:	Calderone et al. 2000, 328
+Type:	Spiral
+Comments:	
+Reference:	Calderone, A.J., Lehman, D.E.; Moehle, J.P.; "Behavior of Reinforced Concrete Bridge Columns Having Varying Aspect Ratios and Varying Lengths of Confinement," Pacific Earthquake Engineering Research Center, PEER 2000/08, 2000
+Material Properties
+Concrete Strength:	34.5 (MPa)
+Transverse Steel:	Yield Stress: 606.8 (MPa)
+Longitudinal Steel:	Yield Stress: 441.3 (MPa) Strength: 602 (MPa)
+Geometry
+Diameter:	609.6 (mm) Cross-Section: Circular
+Length:	L-Inflection: 1,828.8 (mm) L-Measured: 1,828.8 (mm)
+Test Configuration:	Cantilever
+Loading
+Axial Load:	911.84 (kN)
+P-D:	P Ram rotation decreases V
+L-Bottom:	450
+Longitudinal Reinforcement
+Diameter:	19 (mm)
+Number of Bars:	28
+Reinforcement Ratio:	0.0273
+Transverse Reinforcement
+Diameter Spiral:	6.4 (mm)
+Hoop Spacing, Sv:	25.4 (mm)
+Cover to Center of Hoop Bar:	28.6 (mm)
+Reinforcement Ratio:	0.89
+Non-Dimensional Properties
+Span-to-Depth Ratio:	3
+Axial Load Ratio:	0.091
+Test Results
+Failure Type:	Flexure
+Damage Observation:	Concrete Crushing: 0 (mm)
+Significant Concrete Spalling: 0 (mm)
+Long Bar Buckling: 125 (mm)
+Long Bar Fracture: 132 (mm)
+Spiral Fracture: 132 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force-Displacement Hysteresis (graph)
+
+Force Displacement Data (data)
+
+PEER-2000/08 (report)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=374
+Resources URL:	http://depts.washington.edu/columdat/circol/txfiles/leh328.txt

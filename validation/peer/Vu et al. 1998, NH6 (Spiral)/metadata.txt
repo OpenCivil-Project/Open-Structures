@@ -1,0 +1,44 @@
+Specimen Information
+Name:	Vu et al. 1998, NH6
+Type:	Spiral
+Comments:	
+Reference:	Vu, Nganha D.; Priestley, M.J.Nigel; Seible, Frieder; Benzoni, Gianmario,Seismic Response of Well Confined Circular Reinforced Concrete Columns with Low Aspect Ratios, 5th Caltrans Seismic Research Workshop, 1998
+Material Properties
+Concrete Strength:	35 (MPa)
+Transverse Steel:	Yield Stress: 434.4 (MPa)
+Longitudinal Steel:	Yield Stress: 486.2 (MPa) Strength: 0 (MPa)
+Geometry
+Diameter:	457 (mm) Cross-Section: Circular
+Length:	L-Inflection: 910 (mm) L-Measured: 910 (mm)
+Test Configuration:	Double Cantilever
+Loading
+Axial Load:	1,914 (kN)
+P-D:	Feff provided
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	19 (mm)
+Number of Bars:	30
+Reinforcement Ratio:	0.0521
+Transverse Reinforcement
+Diameter Spiral:	12.7 (mm)
+Hoop Spacing, Sv:	40 (mm)
+Cover to Center of Hoop Bar:	26.4 (mm)
+Reinforcement Ratio:	3.04
+Non-Dimensional Properties
+Span-to-Depth Ratio:	1.99
+Axial Load Ratio:	0.333
+Test Results
+Failure Type:	Flexure
+Damage Observation:	Concrete Crushing: 0 (mm)
+Significant Concrete Spalling: 0 (mm)
+Long Bar Buckling: 0 (mm)
+Long Bar Fracture: 0 (mm)
+Spiral Fracture: 0 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force-Displacement Hysteresis (graph)
+
+Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=365
+Resources URL:	http://depts.washington.edu/columdat/circol/txfiles/vu98nh6.txt

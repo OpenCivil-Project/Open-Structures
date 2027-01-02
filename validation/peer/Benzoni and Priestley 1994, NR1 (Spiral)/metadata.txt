@@ -1,0 +1,44 @@
+Specimen Information
+Name:	Benzoni and Priestley 1994, NR1
+Type:	Spiral
+Comments:	
+Reference:	Priestley, M.J.Nigel; Benzoni, Gianmario, Seismic Performance of Circular Columns with Low Longitudinal Reinforcement Ratios, ACI Structural Journal, vol93, No.4, July-August, 1996, pp. 474-485
+Material Properties
+Concrete Strength:	30 (MPa)
+Transverse Steel:	Yield Stress: 361 (MPa)
+Longitudinal Steel:	Yield Stress: 462 (MPa) Strength: 0 (MPa)
+Geometry
+Diameter:	610 (mm) Cross-Section: Circular
+Length:	L-Inflection: 914.5 (mm) L-Measured: 914.5 (mm)
+Test Configuration:	Cantilever
+Loading
+Axial Load:	503 (kN)
+P-D:	Feff provided
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	12.7 (mm)
+Number of Bars:	12
+Reinforcement Ratio:	0.0052
+Transverse Reinforcement
+Diameter Spiral:	6.4 (mm)
+Hoop Spacing, Sv:	76.2 (mm)
+Cover to Center of Hoop Bar:	15.9 (mm)
+Reinforcement Ratio:	0.28
+Non-Dimensional Properties
+Span-to-Depth Ratio:	1.5
+Axial Load Ratio:	0.057
+Test Results
+Failure Type:	Flexure-Shear
+Damage Observation:	Concrete Crushing: 14.4 (mm)
+Significant Concrete Spalling: 0 (mm)
+Long Bar Buckling: 57.6 (mm)
+Long Bar Fracture: 0 (mm)
+Spiral Fracture: 57.6 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force-Displacement Hysteresis (graph)
+
+Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=357
+Resources URL:	http://depts.washington.edu/columdat/circol/txfiles/benz94u1.txt

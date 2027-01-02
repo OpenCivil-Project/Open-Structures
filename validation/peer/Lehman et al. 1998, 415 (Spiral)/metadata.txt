@@ -1,0 +1,48 @@
+Specimen Information
+Name:	Lehman et al. 1998, 415
+Type:	Spiral
+Comments:	
+Reference:	Lehman, D.E.; Moehle, J.P.; "Seismic Performance of Well-Confined Concrete Bridge Columns," Pacific Earthquake Engineering Research Center, PEER 1998/01, Dec. 2000
+Material Properties
+Concrete Strength:	31 (MPa)
+Transverse Steel:	Yield Stress: 606.8 (MPa)
+Longitudinal Steel:	Yield Stress: 462 (MPa) Strength: 630 (MPa)
+Geometry
+Diameter:	609.6 (mm) Cross-Section: Circular
+Length:	L-Inflection: 2,438.4 (mm) L-Measured: 2,438.4 (mm)
+Test Configuration:	Cantilever
+Loading
+Axial Load:	653.86 (kN)
+P-D:	P Ram rotation decreases V
+L-Bottom:	450
+Longitudinal Reinforcement
+Diameter:	15.9 (mm)
+Number of Bars:	22
+Reinforcement Ratio:	0.0149
+Transverse Reinforcement
+Diameter Spiral:	6.4 (mm)
+Hoop Spacing, Sv:	31.8 (mm)
+Cover to Center of Hoop Bar:	22.2 (mm)
+Reinforcement Ratio:	0.7
+Non-Dimensional Properties
+Span-to-Depth Ratio:	4
+Axial Load Ratio:	0.072
+Test Results
+Failure Type:	Flexure
+Damage Observation:	Concrete Crushing: 38.1 (mm)
+Significant Concrete Spalling: 0 (mm)
+Long Bar Buckling: 127 (mm)
+Long Bar Fracture: 178 (mm)
+Spiral Fracture: 135 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force-Displacement Hysteresis (graph)
+
+Force Displacement Data (data)
+
+PEER-1998/01 (report)
+
+Column 415 Final Damage State (photo)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=369
+Resources URL:	http://depts.washington.edu/columdat/circol/txfiles/leh415.txt

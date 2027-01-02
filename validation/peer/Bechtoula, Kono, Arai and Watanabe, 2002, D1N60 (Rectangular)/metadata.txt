@@ -1,0 +1,49 @@
+Specimen Information
+Name:	Bechtoula, Kono, Arai and Watanabe, 2002, D1N60
+Type:	Rectangular
+Comments:	
+Reference:	Kono, Susumu; and Watanabe, Fumio, " Damage Evaluation of Reinforced Concrete Columns Under Multiaxial Cyclic Loadings", The Second U.S.-Japan Workshop on Performance-Based Earthquake Engineering Methodology for Reinfoced Concrete Building Structures, Sap
+Material Properties
+Concrete Strength:	37.6 (MPa)
+Transverse Steel:	Grade: -
+Yield Stress: 485 (MPa) Strength: 606.1 (MPa)
+Longitudinal Steel:	Grade: -
+Corner Yield Stress: 461 (MPa) Strength: 634.3 (MPa)
+Intermediate Yield Stress: 461 (MPa) Strength: 634.3 (MPa)
+Geometry
+X-Section:	Width: 250 (mm) Depth: 250 (mm)
+Length:	L-Inflection: 625 (mm) L-Measured: 625 (mm)
+Test Configuration:	Cantilever
+Loading
+Axial Load:	1,410 (kN)
+P-D:	Shear provided
+L-Top:	0
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	12.7 (mm) corner bars | 12.7 (mm) intermediate bars
+Number of Bars:	12
+Perpendicular to Load:	Clear cover: 18.5 (mm) Number of intermediate bars: 2
+Parallel to Load:	Clear cover: 18.5 (mm) Number of intermediate bars: 2
+Reinforcement Ratio:	0.0243
+Transverse Reinforcement
+Type:	RU: Rectangular ties and U-bars
+Number of Shear Legs:	4
+Region of Close Spacing:	Bar Diameter: 4 (mm) Hoop Sets: 0 Hoop Spacing: 40 (mm)
+Region of Wide Spacing:	Bar Diameter: 4 (mm) Hoop Sets: 0 Hoop Spacing: 0 (mm)
+Reinforcement Ratio:	0
+Non-Dimensional Properties
+Span-to-Depth Ratio:	2.5
+Axial Load Ratio:	0.6
+Test Results
+Failure Type:	Flexure
+Damage Observation:	Concrete Crushing: 0 (mm)
+Significant Concrete Spalling: 0 (mm)
+Long Bar Buckling: 0 (mm)
+Long Bar Fracture: 0 (mm)
+Spiral Fracture: 0 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=244
+Resources URL:	http://depts.washington.edu/columdat/rectcol/txfiles/Bechtoula_Kono_D1N60.txt

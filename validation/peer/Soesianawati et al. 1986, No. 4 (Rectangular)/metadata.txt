@@ -1,0 +1,48 @@
+Specimen Information
+Name:	Soesianawati et al. 1986, No. 4
+Type:	Rectangular
+Comments:	
+Reference:	Soesianawati, M.T.; Park, R; and Priestley, M.J.N., "Limited Ductility Design of Reinforced Concrete Columns," Report 86-10, Department of Civil Engineering, University of Canterbury, Christchurch, New Zealand, March 1986, 208 pages.
+Material Properties
+Concrete Strength:	40 (MPa)
+Transverse Steel:	Grade: 275
+Yield Stress: 255 (MPa) Strength: 402 (MPa)
+Longitudinal Steel:	Grade: 380
+Corner Yield Stress: 446 (MPa) Strength: 702 (MPa)
+Intermediate Yield Stress: 446 (MPa) Strength: 702 (MPa)
+Geometry
+X-Section:	Width: 400 (mm) Depth: 400 (mm)
+Length:	L-Inflection: 1,600 (mm) L-Measured: 1,600 (mm)
+Test Configuration:	Double Ended
+Loading
+Axial Load:	1,920 (kN)
+P-D:	Shear provided
+L-Top:	0
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	16 (mm) corner bars | 16 (mm) intermediate bars
+Number of Bars:	12
+Perpendicular to Load:	Clear cover: 13 (mm) Number of intermediate bars: 2
+Parallel to Load:	Clear cover: 13 (mm) Number of intermediate bars: 2
+Reinforcement Ratio:	0.0151
+Transverse Reinforcement
+Type:	RO: Rectangular and octagonal ties
+Number of Shear Legs:	4
+Region of Close Spacing:	Bar Diameter: 6 (mm) Hoop Sets: 7 Hoop Spacing: 94 (mm)
+Reinforcement Ratio:	0.006
+Non-Dimensional Properties
+Span-to-Depth Ratio:	4
+Axial Load Ratio:	0.3
+Test Results
+Failure Type:	Flexure
+Damage Observation:	Concrete Crushing: 16.4 (mm)
+Significant Concrete Spalling: 24.6 (mm)
+Long Bar Buckling: 41 (mm)
+Long Bar Fracture: 0 (mm)
+Spiral Fracture: 0 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=10
+Resources URL:	http://depts.washington.edu/columdat/rectcol/txfiles/soes86u4.txt

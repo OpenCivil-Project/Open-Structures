@@ -1,0 +1,49 @@
+Specimen Information
+Name:	Bett et al. 1985 , No. 1-1
+Type:	Rectangular
+Comments:	
+Reference:	Bett, Bart J.; Klingner, Richard E.; and Jirsa, James O., "Behavior of Strengthened and Repaired Reinforced Concrete Columns Under Cyclic Deformations," PMFSEL Report No. 85-3 Department of Civil Engineering, University of Texas at Austin, Austin, Texas,
+Material Properties
+Concrete Strength:	29.9 (MPa)
+Transverse Steel:	Grade:
+Yield Stress: 414 (MPa) Strength: 607 (MPa)
+Longitudinal Steel:	Grade:
+Corner Yield Stress: 462 (MPa) Strength: 772 (MPa)
+Intermediate Yield Stress: 462 (MPa) Strength: 772 (MPa)
+Geometry
+X-Section:	Width: 305 (mm) Depth: 305 (mm)
+Length:	L-Inflection: 457 (mm) L-Measured: 457 (mm)
+Test Configuration:	Double Cantilever
+Loading
+Axial Load:	288 (kN)
+P-D:	P Ram rotation increases V
+L-Top:	1,683
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	19 (mm) corner bars | 19 (mm) intermediate bars
+Number of Bars:	8
+Perpendicular to Load:	Clear cover: 25 (mm) Number of intermediate bars: 1
+Parallel to Load:	Clear cover: 25 (mm) Number of intermediate bars: 1
+Reinforcement Ratio:	0.0244
+Transverse Reinforcement
+Type:	RD: Rectangular and diagonal ties
+Number of Shear Legs:	2
+Region of Close Spacing:	Bar Diameter: 6 (mm) Hoop Sets: 5 Hoop Spacing: 210 (mm)
+Region of Wide Spacing:	Bar Diameter: 6 (mm) Hoop Sets: 0 Hoop Spacing: 0 (mm)
+Reinforcement Ratio:	0.003
+Non-Dimensional Properties
+Span-to-Depth Ratio:	1.5
+Axial Load Ratio:	0.104
+Test Results
+Failure Type:	Shear
+Damage Observation:	Concrete Crushing: 11.4 (mm)
+Significant Concrete Spalling: 0 (mm)
+Long Bar Buckling: 0 (mm)
+Long Bar Fracture: 0 (mm)
+Spiral Fracture: 0 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=101
+Resources URL:	http://depts.washington.edu/columdat/rectcol/txfiles/bettno11.txt

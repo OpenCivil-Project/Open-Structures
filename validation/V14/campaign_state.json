@@ -1,0 +1,70 @@
+{
+  "status": "running",
+  "controller": {
+    "pid": 12828,
+    "created": 1797355136.557456,
+    "started_at": "2026-12-15T17:32:00+00:00"
+  },
+  "plan_sha256": "c6fbe911043ba1cdd5382f2b590b4cec3c7df39e85768523cfd8782763faa923",
+  "current_wave": 4,
+  "finished": 224,
+  "open_total": 242,
+  "active": [
+    {
+      "id": 251,
+      "attempt": 7,
+      "phase": "stage 0 anchors",
+      "proposal": "physical Concrete01 + Steel02 / ModifiedKentPark",
+      "retry_of": null,
+      "stall_seconds": 60,
+      "max_wall_seconds": 1800,
+      "reserved_at": "2026-12-15T18:26:52+00:00",
+      "folder": "validation/V14/results/specimens/251/attempts/007",
+      "worker_state": "reserved",
+      "launcher_pid": 15348,
+      "best": {
+        "id": 251,
+        "specimen": "Takemura and Kawashima, 1997, Test 4 (JSCE-7) (Rectangular)",
+        "force_error": 0.3710043448002242,
+        "energy_error": 1.504675323233867,
+        "assumed_bond": false,
+        "receipt": "validation/V13/results/specimens/251/attempts/022/outcome.json",
+        "origin": "V13"
+      }
+    },
+    {
+      "id": 249,
+      "attempt": 33,
+      "phase": "stage 2 refinement",
+      "proposal": "4 dimensions at the new center",
+      "retry_of": null,
+      "stall_seconds": 60,
+      "max_wall_seconds": 1800,
+      "reserved_at": "2026-12-15T18:42:41+00:00",
+      "folder": "validation/V14/results/specimens/249/attempts/033",
+      "worker_state": "reserved",
+      "launcher_pid": 4308,
+      "best": {
+        "id": 249,
+        "specimen": "Takemura and Kawashima, 1997, Test 2 (JSCE-5) (Rectangular)",
+        "force_error": 0.4672125890536069,
+        "energy_error": 0.999776514689052,
+        "assumed_bond": false,
+        "receipt": "validation/V13/results/specimens/249/attempts/021/outcome.json",
+        "origin": "V13"
+      }
+    }
+  ],
+  "error": null,
+  "updated_at": "2026-12-15T18:45:51+00:00",
+  "next_specimens": [
+    338,
+    337,
+    333,
+    248,
+    104,
+    57,
+    58,
+    59
+  ]
+}

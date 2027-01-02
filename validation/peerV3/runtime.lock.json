@@ -1,0 +1,25 @@
+{
+  "python": "3.12.8",
+  "os": "Windows",
+  "architecture": "AMD64",
+  "executable": "E:\\MetuFire\\OpenCivil\\venv\\Scripts\\python.exe",
+  "executable_sha256": "1c4e9fbd9259294528031a567cef76b0a45254b66d612cf58de267928d1defbb",
+  "base_executable": "E:\\MetuFire\\OpenCivil\\scratch\\cpython-3.12.8-amd64\\python.exe",
+  "base_executable_sha256": "1a078825122b059f04b6c1545909f1d3ed0838dd24ab80d1c7fa60ca68ff9af5",
+  "python_dll_sha256": "3b56fa10d3797c231468cee42caeaaaff40dbede7bc0d142ec4878493f48e07d",
+  "engine_version": "3.8.0",
+  "native_module": "E:\\MetuFire\\OpenCivil\\venv\\Lib\\site-packages\\openseespywin\\opensees.pyd",
+  "native_sha256": "25ba42e1672526137d765d9c3631d1403e091f54f5afcdb9242f9243c63c3a96",
+  "gmsh_dll_sha256": "00a8efdf8b4f0b4b3344582f86637329476dc71a7b59510e853464ed7633e9ab",
+  "packages": {
+    "openseespy": "3.8.0.0",
+    "openseespywin": "3.8.0.0",
+    "numpy": "1.26.4",
+    "scipy": "1.17.0",
+    "psutil": "7.1.3",
+    "PyQt6": "6.10.2",
+    "gmsh": "4.15.1"
+  },
+  "stdlib_zip_sha256": "9b3697310fa506b4a098adf7a037342b1112b10fa036d378cc9420e68768f6a6",
+  "isolated_search_path_sha256": "22bcedb3ece60f44bca7a4d8a7573cb709bc8e24b2d659123619a7167319703d"
+}

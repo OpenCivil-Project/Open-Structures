@@ -1,0 +1,4 @@
+UNAVAILABLE: The PEER specimen page provides no Resources force-displacement link.
+No numerical force-displacement data was supplied or manufactured.
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=236
+Comments:	Missing FD data, L, Lmeas, Ltop

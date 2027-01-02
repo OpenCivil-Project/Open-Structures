@@ -1,0 +1,44 @@
+Specimen Information
+Name:	Ng et al. 1978, No. 2
+Type:	Spiral
+Comments:	Specimen had pier cap
+Reference:	Ng Kit Heng; Priestley, M.J.N.; and Park, R., Seismic Behaviour of Circular Reinforced Concrete Bridge Piers, Report 78-14, Department of Civil Engineering, University of Canterbury, Christchurch, New Zealand, February 1978, 129 pages.
+Material Properties
+Concrete Strength:	35.1 (MPa)
+Transverse Steel:	Yield Stress: 263 (MPa)
+Longitudinal Steel:	Yield Stress: 305 (MPa) Strength: 411 (MPa)
+Geometry
+Diameter:	250 (mm) Cross-Section: Octagonal
+Length:	L-Inflection: 1,340 (mm) L-Measured: 1,340 (mm)
+Test Configuration:	Cantilever with Hammer Head
+Loading
+Axial Load:	16.9 (kN)
+P-D:	Feff provided
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	13 (mm)
+Number of Bars:	10
+Reinforcement Ratio:	0.0256
+Transverse Reinforcement
+Diameter Spiral:	4.4 (mm)
+Hoop Spacing, Sv:	14 (mm)
+Cover to Center of Hoop Bar:	10.8 (mm)
+Reinforcement Ratio:	1.87
+Non-Dimensional Properties
+Span-to-Depth Ratio:	5.36
+Axial Load Ratio:	0.009
+Test Results
+Failure Type:	Flexure
+Damage Observation:	Concrete Crushing: 0 (mm)
+Significant Concrete Spalling: 0 (mm)
+Long Bar Buckling: 0 (mm)
+Long Bar Fracture: 0 (mm)
+Spiral Fracture: 0 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force-Displacement Hysteresis (graph)
+
+Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=258
+Resources URL:	http://depts.washington.edu/columdat/circol/txfiles/ng78no2.txt

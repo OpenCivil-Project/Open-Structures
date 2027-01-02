@@ -1,0 +1,49 @@
+Specimen Information
+Name:	Saatcioglu and Grira 1999, BG-6
+Type:	Rectangular
+Comments:	Transverse reinforcement welded grid
+Reference:	Saatcioglu, Murat; and Grira, Mongi, "Confinement of Reinforced Concrete Columns with Welded Reinforcement Grids," American Concrete Institute, ACI Structural Journal, Vol. 96, No. 1, January-February 1999, pp. 29-39.
+Material Properties
+Concrete Strength:	34 (MPa)
+Transverse Steel:	Grade:
+Yield Stress: 570 (MPa) Strength: 680 (MPa)
+Longitudinal Steel:	Grade:
+Corner Yield Stress: 477.8 (MPa) Strength: 700 (MPa)
+Intermediate Yield Stress: 477.8 (MPa) Strength: 700 (MPa)
+Geometry
+X-Section:	Width: 350 (mm) Depth: 350 (mm)
+Length:	L-Inflection: 1,645 (mm) L-Measured: 1,645 (mm)
+Test Configuration:	Cantilever
+Loading
+Axial Load:	1,900 (kN)
+P-D:	P Ram rotation decreases V
+L-Top:	0
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	29.9 (mm) corner bars | 29.9 (mm) intermediate bars
+Number of Bars:	4
+Perpendicular to Load:	Clear cover: 29 (mm) Number of intermediate bars: 0
+Parallel to Load:	Clear cover: 29 (mm) Number of intermediate bars: 0
+Reinforcement Ratio:	0.0229
+Transverse Reinforcement
+Type:	RI: Rectangular and interlocking ties
+Number of Shear Legs:	4
+Region of Close Spacing:	Bar Diameter: 9.5 (mm) Hoop Sets: 22 Hoop Spacing: 76 (mm)
+Region of Wide Spacing:	Bar Diameter: 9.5 (mm) Hoop Sets: 0 Hoop Spacing: 0 (mm)
+Reinforcement Ratio:	0.027
+Non-Dimensional Properties
+Span-to-Depth Ratio:	4.7
+Axial Load Ratio:	0.456
+Test Results
+Failure Type:	Flexure
+Damage Observation:	Concrete Crushing: 32.9 (mm)
+Significant Concrete Spalling: 0 (mm)
+Long Bar Buckling: 0 (mm)
+Long Bar Fracture: 0 (mm)
+Spiral Fracture: 0 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=170
+Resources URL:	http://depts.washington.edu/columdat/rectcol/txfiles/saatbg6.txt

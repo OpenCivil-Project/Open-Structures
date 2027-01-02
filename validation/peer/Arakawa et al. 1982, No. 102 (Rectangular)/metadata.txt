@@ -1,0 +1,49 @@
+Specimen Information
+Name:	Arakawa et al. 1982, No. 102
+Type:	Rectangular
+Comments:	flexible support
+Reference:	Arakawa, Takashi; Arai, Yasuyuki; Egashira, Keiichi; and Fujita, Yutaka, "Effects of the Rate of Cyclic Loading on the Load-Carrying Capacity and Inelastic Behavior of Reinforced Concrete Columns," Transactions of the Japan Concrete Institute, Vol. 4, 198
+Material Properties
+Concrete Strength:	20.6 (MPa)
+Transverse Steel:	Grade:
+Yield Stress: 323 (MPa) Strength: 0 (MPa)
+Longitudinal Steel:	Grade:
+Corner Yield Stress: 392.8 (MPa) Strength: 0 (MPa)
+Intermediate Yield Stress: 392.8 (MPa) Strength: 0 (MPa)
+Geometry
+X-Section:	Width: 250 (mm) Depth: 250 (mm)
+Length:	L-Inflection: 375 (mm) L-Measured: 375 (mm)
+Test Configuration:	Double Cantilever
+Loading
+Axial Load:	429 (kN)
+P-D:	Feff provided
+L-Top:	0
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	9.5 (mm) corner bars | 9.5 (mm) intermediate bars
+Number of Bars:	6
+Perpendicular to Load:	Clear cover: 0 (mm) Number of intermediate bars: 1
+Parallel to Load:	Clear cover: 0 (mm) Number of intermediate bars: 0
+Reinforcement Ratio:	0.0068
+Transverse Reinforcement
+Type:	I: Interlocking ties
+Number of Shear Legs:	3
+Region of Close Spacing:	Bar Diameter: 5.5 (mm) Hoop Sets: 0 Hoop Spacing: 32 (mm)
+Region of Wide Spacing:	Bar Diameter: 5.5 (mm) Hoop Sets: 0 Hoop Spacing: 0 (mm)
+Reinforcement Ratio:	0.012
+Non-Dimensional Properties
+Span-to-Depth Ratio:	1.5
+Axial Load Ratio:	0.333
+Test Results
+Failure Type:	Flexure
+Damage Observation:	Concrete Crushing: 0 (mm)
+Significant Concrete Spalling: 0 (mm)
+Long Bar Buckling: 0 (mm)
+Long Bar Fracture: 0 (mm)
+Spiral Fracture: 0 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=27
+Resources URL:	http://depts.washington.edu/columdat/rectcol/txfiles/ara82102.txt

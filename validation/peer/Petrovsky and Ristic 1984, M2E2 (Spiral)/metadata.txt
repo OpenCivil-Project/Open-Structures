@@ -1,0 +1,44 @@
+Specimen Information
+Name:	Petrovsky and Ristic 1984, M2E2
+Type:	Spiral
+Comments:	
+Reference:	Petrovski, Jakim; and Ristic, Danilo, Reversed Cyclic Loading Test of Bridge Column Models, Report IZIIZ 84-164, Institute of Earthquake Engineering and Engineering Seismology, September 1984, 62 pages.
+Material Properties
+Concrete Strength:	34.4 (MPa)
+Transverse Steel:	Yield Stress: 240 (MPa)
+Longitudinal Steel:	Yield Stress: 240 (MPa) Strength: 0 (MPa)
+Geometry
+Diameter:	307 (mm) Cross-Section: Circular
+Length:	L-Inflection: 895 (mm) L-Measured: 895 (mm)
+Test Configuration:	Cantilever
+Loading
+Axial Load:	254 (kN)
+P-D:	Not defined in report
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	12 (mm)
+Number of Bars:	12
+Reinforcement Ratio:	0.0183
+Transverse Reinforcement
+Diameter Spiral:	6 (mm)
+Hoop Spacing, Sv:	75 (mm)
+Cover to Center of Hoop Bar:	36 (mm)
+Reinforcement Ratio:	0.63
+Non-Dimensional Properties
+Span-to-Depth Ratio:	2.92
+Axial Load Ratio:	0.1
+Test Results
+Failure Type:	Flexure-Shear
+Damage Observation:	Concrete Crushing: 0 (mm)
+Significant Concrete Spalling: 0 (mm)
+Long Bar Buckling: 0 (mm)
+Long Bar Fracture: 0 (mm)
+Spiral Fracture: 0 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force-Displacement Hysteresis (graph)
+
+Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=302
+Resources URL:	http://depts.washington.edu/columdat/circol/txfiles/petm2e2.txt

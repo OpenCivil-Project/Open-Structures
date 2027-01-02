@@ -1,0 +1,44 @@
+Specimen Information
+Name:	BRI No. 3 (Japan), ws27bs
+Type:	Spiral
+Comments:	square cross-section
+Reference:	Kenchiku Kenkyu Siryo No. 21, "Aseismic Analysis of Building Structural Members: a List of Experimental Results on Deformation Ability of Reinforced Concrete Columns Under Large Deflection (No.3)," Building Research Institute, Ministry of Construction, Ja
+Material Properties
+Concrete Strength:	31.6 (MPa)
+Transverse Steel:	Yield Stress: 334.5 (MPa)
+Longitudinal Steel:	Yield Stress: 345 (MPa) Strength: 0 (MPa)
+Geometry
+Diameter:	250 (mm) Cross-Section: Square
+Length:	L-Inflection: 500 (mm) L-Measured: 500 (mm)
+Test Configuration:	Double Cantilever
+Loading
+Axial Load:	322 (kN)
+P-D:	Shear provided
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	15.9 (mm)
+Number of Bars:	8
+Reinforcement Ratio:	0.0254
+Transverse Reinforcement
+Diameter Spiral:	8.9 (mm)
+Hoop Spacing, Sv:	42 (mm)
+Cover to Center of Hoop Bar:	40 (mm)
+Reinforcement Ratio:	3.41
+Non-Dimensional Properties
+Span-to-Depth Ratio:	2
+Axial Load Ratio:	0.163
+Test Results
+Failure Type:	Flexure
+Damage Observation:	Concrete Crushing: 0 (mm)
+Significant Concrete Spalling: 0 (mm)
+Long Bar Buckling: 0 (mm)
+Long Bar Fracture: 0 (mm)
+Spiral Fracture: 0 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force-Displacement Hysteresis (graph)
+
+Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=319
+Resources URL:	http://depts.washington.edu/columdat/circol/txfiles/j3ws27bs.txt

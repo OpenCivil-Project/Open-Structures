@@ -1,0 +1,44 @@
+Specimen Information
+Name:	Hose et al., 1997, SRPH1
+Type:	Spiral
+Comments:	
+Reference:	Hose, Y.D., Seible, F. and Priestley, M.J.N., Strategic Relocation of Plastic Hinges in Bridge Columns, Structural Systems Research Project, 97/05, University of California, San Diego, La Jolla, September 1997
+Material Properties
+Concrete Strength:	41.1 (MPa)
+Transverse Steel:	Yield Stress: 414 (MPa)
+Longitudinal Steel:	Yield Stress: 455 (MPa) Strength: 746 (MPa)
+Geometry
+Diameter:	610 (mm) Cross-Section: Circular
+Length:	L-Inflection: 3,660 (mm) L-Measured: 3,660 (mm)
+Test Configuration:	Cantilever
+Loading
+Axial Load:	1,780 (kN)
+P-D:	Feff provided
+L-Bottom:	0
+Longitudinal Reinforcement
+Diameter:	22.2 (mm)
+Number of Bars:	20
+Reinforcement Ratio:	0.0266
+Transverse Reinforcement
+Diameter Spiral:	9.5 (mm)
+Hoop Spacing, Sv:	57 (mm)
+Cover to Center of Hoop Bar:	27.8 (mm)
+Reinforcement Ratio:	0.89
+Non-Dimensional Properties
+Span-to-Depth Ratio:	6
+Axial Load Ratio:	0.148
+Test Results
+Failure Type:	Flexure
+Damage Observation:	Concrete Crushing: 60 (mm)
+Significant Concrete Spalling: 80 (mm)
+Long Bar Buckling: 320 (mm)
+Long Bar Fracture: 320 (mm)
+Spiral Fracture: 0 (mm)
+Loss of Axial Load Capacity: 0 (mm)
+Resources:	Force-Displacement Hysteresis (graph)
+
+Force Displacement Data (data)
+Record Information
+Version:	1 (April 8, 2003)
+Source specimen URL:	https://nisee.berkeley.edu/spd/servlet/display?format=html&id=359
+Resources URL:	http://depts.washington.edu/columdat/circol/txfiles/hos97h1.txt
