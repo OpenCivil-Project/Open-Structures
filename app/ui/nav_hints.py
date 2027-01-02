@@ -17,6 +17,7 @@ NAV_CONTROLS = [
     ("Scroll",              "Zoom"),
     ("Middle-drag",         "Pan"),
     ("Shift + Middle-drag", "Rotate"),
+    ("Double Middle-click", "Fit View"),
 ]
 
 _SETTINGS_KEY = "ui/nav_hint_shown_count_v2"                                                           

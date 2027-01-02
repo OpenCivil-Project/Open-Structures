@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="coreBase" x1="141.7" y1="49.2" x2="882.3" y2="974.8" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f2238"/>
+      <stop offset="55%" stop-color="#0a1626"/>
+      <stop offset="100%" stop-color="#060d18"/>
+    </linearGradient>
+    <radialGradient id="coreGlow" cx="512.0" cy="493.5" r="379.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#169ce8" stop-opacity="0.36"/>
+      <stop offset="55%" stop-color="#0e60a4" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#06101e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="trussGrad" x1="118.6" y1="49.2" x2="905.4" y2="974.8" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#47c2ff"/>
+      <stop offset="50%" stop-color="#1894d8"/>
+      <stop offset="100%" stop-color="#0d6da8"/>
+    </linearGradient>
+    <linearGradient id="frameGrad" x1="188.0" y1="49.2" x2="836.0" y2="974.8" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#70dcff"/>
+      <stop offset="35%" stop-color="#29aff0"/>
+      <stop offset="75%" stop-color="#0e84c8"/>
+      <stop offset="100%" stop-color="#095f98"/>
+    </linearGradient>
+    <linearGradient id="rimGrad" x1="141.7" y1="49.2" x2="882.3" y2="974.8" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#c3f2ff" stop-opacity="0.80"/>
+      <stop offset="48%" stop-color="#38bdf8" stop-opacity="0.39"/>
+      <stop offset="100%" stop-color="#0e74b4" stop-opacity="0.29"/>
+    </linearGradient>
+    <linearGradient id="slashGrad" x1="0" y1="350.0" x2="0" y2="674.0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="52%" stop-color="#eef9ff"/>
+      <stop offset="100%" stop-color="#9be0ff"/>
+    </linearGradient>
+    <clipPath id="hexClip">
+      <path d="M 499.17 56.56 Q 512.00 49.15 524.83 56.56 L 900.01 273.17 Q 912.84 280.58 912.84 295.39 L 912.84 728.61 Q 912.84 743.42 900.01 750.83 L 524.83 967.44 Q 512.00 974.85 499.17 967.44 L 123.99 750.83 Q 111.16 743.42 111.16 728.61 L 111.16 295.39 Q 111.16 280.58 123.99 273.17 Z"/>
+    </clipPath>
+    <mask id="trussMask">
+      <rect x="0" y="0" width="1024" height="1024" fill="#ffffff"/>
+      <path d="M 478.53 356.71 Q 481.68 350.00 489.09 350.00 L 552.04 350.00 Q 559.44 350.00 556.29 356.71 L 410.31 667.29 Q 407.16 674.00 399.76 674.00 L 336.81 674.00 Q 329.41 674.00 332.56 667.29 Z" fill="#000000" stroke="#000000" stroke-width="74.06" stroke-linejoin="round" stroke-linecap="round"/>
+      <path d="M 613.69 356.71 Q 616.84 350.00 624.24 350.00 L 687.19 350.00 Q 694.59 350.00 691.44 356.71 L 545.47 667.29 Q 542.32 674.00 534.91 674.00 L 471.96 674.00 Q 464.56 674.00 467.71 667.29 Z" fill="#000000" stroke="#000000" stroke-width="74.06" stroke-linejoin="round" stroke-linecap="round"/>
+    </mask>
+  </defs>
+
+  <!-- Dark structural core -->
+  <path d="M 499.17 56.56 Q 512.00 49.15 524.83 56.56 L 900.01 273.17 Q 912.84 280.58 912.84 295.39 L 912.84 728.61 Q 912.84 743.42 900.01 750.83 L 524.83 967.44 Q 512.00 974.85 499.17 967.44 L 123.99 750.83 Q 111.16 743.42 111.16 728.61 L 111.16 295.39 Q 111.16 280.58 123.99 273.17 Z" fill="url(#coreBase)"/>
+  <path d="M 499.17 56.56 Q 512.00 49.15 524.83 56.56 L 900.01 273.17 Q 912.84 280.58 912.84 295.39 L 912.84 728.61 Q 912.84 743.42 900.01 750.83 L 524.83 967.44 Q 512.00 974.85 499.17 967.44 L 123.99 750.83 Q 111.16 743.42 111.16 728.61 L 111.16 295.39 Q 111.16 280.58 123.99 273.17 Z" fill="url(#coreGlow)"/>
+
+  <!-- Interior space-truss web with // clearance window -->
+  <g clip-path="url(#hexClip)" mask="url(#trussMask)">
+    <g stroke="url(#trussGrad)" stroke-width="18.51" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <line x1="512.00" y1="49.15" x2="512.00" y2="512.00"/>
+      <line x1="512.00" y1="49.15" x2="277.51" y2="376.62"/>
+      <line x1="512.00" y1="49.15" x2="746.49" y2="376.62"/>
+      <line x1="912.84" y1="280.58" x2="512.00" y2="512.00"/>
+      <line x1="912.84" y1="280.58" x2="512.00" y2="241.23"/>
+      <line x1="912.84" y1="280.58" x2="746.49" y2="647.38"/>
+      <line x1="912.84" y1="743.42" x2="512.00" y2="512.00"/>
+      <line x1="912.84" y1="743.42" x2="746.49" y2="376.62"/>
+      <line x1="912.84" y1="743.42" x2="512.00" y2="782.77"/>
+      <line x1="512.00" y1="974.85" x2="512.00" y2="512.00"/>
+      <line x1="512.00" y1="974.85" x2="746.49" y2="647.38"/>
+      <line x1="512.00" y1="974.85" x2="277.51" y2="647.38"/>
+      <line x1="111.16" y1="743.42" x2="512.00" y2="512.00"/>
+      <line x1="111.16" y1="743.42" x2="512.00" y2="782.77"/>
+      <line x1="111.16" y1="743.42" x2="277.51" y2="376.62"/>
+      <line x1="111.16" y1="280.58" x2="512.00" y2="512.00"/>
+      <line x1="111.16" y1="280.58" x2="277.51" y2="647.38"/>
+      <line x1="111.16" y1="280.58" x2="512.00" y2="241.23"/>
+    </g>
+    <g stroke="url(#trussGrad)" stroke-width="16.20" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <line x1="512.00" y1="241.23" x2="746.49" y2="647.38"/>
+      <line x1="746.49" y1="376.62" x2="512.00" y2="782.77"/>
+      <line x1="746.49" y1="647.38" x2="277.51" y2="647.38"/>
+      <line x1="512.00" y1="782.77" x2="277.51" y2="376.62"/>
+      <line x1="277.51" y1="647.38" x2="512.00" y2="241.23"/>
+      <line x1="277.51" y1="376.62" x2="746.49" y2="376.62"/>
+    </g>
+  </g>
+
+  <!-- Luminous outer hexagon frame + specular rim -->
+  <path d="M 499.17 56.56 Q 512.00 49.15 524.83 56.56 L 900.01 273.17 Q 912.84 280.58 912.84 295.39 L 912.84 728.61 Q 912.84 743.42 900.01 750.83 L 524.83 967.44 Q 512.00 974.85 499.17 967.44 L 123.99 750.83 Q 111.16 743.42 111.16 728.61 L 111.16 295.39 Q 111.16 280.58 123.99 273.17 Z" fill="none" stroke="url(#frameGrad)" stroke-width="28.70" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M 498.37 48.99 Q 512.00 41.12 525.63 48.99 L 906.17 268.69 Q 919.80 276.56 919.80 292.30 L 919.80 731.70 Q 919.80 747.44 906.17 755.31 L 525.63 975.01 Q 512.00 982.88 498.37 975.01 L 117.83 755.31 Q 104.20 747.44 104.20 731.70 L 104.20 292.30 Q 104.20 276.56 117.83 268.69 Z" fill="none" stroke="url(#rimGrad)" stroke-width="6.02" stroke-linejoin="round"/>
+
+  <!-- Hero // double-slash emblem -->
+  <g transform="translate(0 8.33)" fill="#020a16" fill-opacity="0.59">
+    <path d="M 478.53 356.71 Q 481.68 350.00 489.09 350.00 L 552.04 350.00 Q 559.44 350.00 556.29 356.71 L 410.31 667.29 Q 407.16 674.00 399.76 674.00 L 336.81 674.00 Q 329.41 674.00 332.56 667.29 Z"/>
+    <path d="M 613.69 356.71 Q 616.84 350.00 624.24 350.00 L 687.19 350.00 Q 694.59 350.00 691.44 356.71 L 545.47 667.29 Q 542.32 674.00 534.91 674.00 L 471.96 674.00 Q 464.56 674.00 467.71 667.29 Z"/>
+  </g>
+  <g fill="url(#slashGrad)">
+    <path d="M 478.53 356.71 Q 481.68 350.00 489.09 350.00 L 552.04 350.00 Q 559.44 350.00 556.29 356.71 L 410.31 667.29 Q 407.16 674.00 399.76 674.00 L 336.81 674.00 Q 329.41 674.00 332.56 667.29 Z"/>
+    <path d="M 613.69 356.71 Q 616.84 350.00 624.24 350.00 L 687.19 350.00 Q 694.59 350.00 691.44 356.71 L 545.47 667.29 Q 542.32 674.00 534.91 674.00 L 471.96 674.00 Q 464.56 674.00 467.71 667.29 Z"/>
+  </g>
+</svg>

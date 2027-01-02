@@ -317,12 +317,19 @@ class MainWindow(QMainWindow):
         self.resize(1200, 800)
 
                                                                   
-        icon_path = os.path.join(root_dir, "app", "graphic", "logo.png")
-        
-        if not os.path.exists(icon_path):
-             icon_path = os.path.join(current_dir, "logo.ico")
+        icon_path = next(
+            (
+                p for p in (
+                    os.path.join(root_dir, "app", "graphic", "logo.ico"),
+                    os.path.join(root_dir, "app", "graphic", "logo.png"),
+                    os.path.join(current_dir, "logo.ico"),
+                )
+                if os.path.exists(p)
+            ),
+            None,
+        )
 
-        if os.path.exists(icon_path):
+        if icon_path:
             self.setWindowIcon(QIcon(icon_path))
 
         self.draw_mode_active = False
@@ -9643,8 +9650,17 @@ def main(startup=None, run_event_loop=True):
                 )
                 viewer = SolidResultsViewer(dm_proxy, data['stress_results'], U_full=data.get('U_full'))
 
-                icon_path = os.path.join(root_dir, "app", "graphic", "logo.png")
-                if os.path.exists(icon_path):
+                icon_path = next(
+                    (
+                        p for p in (
+                            os.path.join(root_dir, "app", "graphic", "logo.ico"),
+                            os.path.join(root_dir, "app", "graphic", "logo.png"),
+                        )
+                        if os.path.exists(p)
+                    ),
+                    None,
+                )
+                if icon_path:
                     from PyQt6.QtGui import QIcon
                     viewer.setWindowIcon(QIcon(icon_path))
                     

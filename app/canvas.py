@@ -423,6 +423,7 @@ class MCanvas3D(FrameLoadDisplayMixin, AreaLoadDisplayMixin, gl.GLViewWidget):
         self.drag_current = None
         self.is_selecting = False
         self._is_navigating = False
+        self._middle_orbit_active = False
 
         self.blink_state = True
 
@@ -432,8 +433,8 @@ class MCanvas3D(FrameLoadDisplayMixin, AreaLoadDisplayMixin, gl.GLViewWidget):
         self._node_screen_cache = {}
         self._screen_cache_key = None
                                     
-        self.pivot_dot = gl.GLScatterPlotItem(pos=np.array([[0,0,0]]), size=6, 
-                                              color=(1, 1, 0, 0.3), pxMode=True)
+        self.pivot_dot = gl.GLScatterPlotItem(pos=np.array([[0,0,0]]), size=8, 
+                                              color=(1.0, 0.72, 0.0, 0.85), pxMode=True)
         self.pivot_dot.setGLOptions('translucent')
         self.pivot_dot.setVisible(False)
         self.addItem(self.pivot_dot)
@@ -7227,6 +7228,10 @@ void main() {
             self._is_navigating = True
             self.update()
 
+        elif event.button() == Qt.MouseButton.MiddleButton:
+            self._is_navigating = True
+            self._middle_orbit_active = False
+
         elif event.button() == Qt.MouseButton.RightButton:
             self._is_navigating = True
             self.signal_right_clicked.emit()
@@ -7273,9 +7278,16 @@ void main() {
                 dx = event.pos().x() - self._prev_mouse_pos.x()
                 dy = event.pos().y() - self._prev_mouse_pos.y()
                 modifiers = QApplication.keyboardModifiers()
-                if modifiers == Qt.KeyboardModifier.ShiftModifier:
+                if is_middle_pan and modifiers == Qt.KeyboardModifier.ShiftModifier:
+                    if not getattr(self, '_middle_orbit_active', False):
+                        self._middle_orbit_active = True
+                        origin = self._prev_mouse_pos
+                        hit = self._find_zoom_target(origin.x(), origin.y(), strict_only=True)
+                        if hit is not None:
+                            self.camera.set_pivot(hit)
                     self.camera.rotate(dx, dy)
                 else:
+                    self._middle_orbit_active = False
                     self.camera.pan(dx, dy, self.width(), self.height())
             self._prev_mouse_pos = event.pos()
             
@@ -7341,12 +7353,14 @@ void main() {
 
         _now = time.perf_counter()
         _zc = getattr(self, '_zoom_hit_cache', None)
-        if (_zc is not None and (_now - _zc[0]) < 0.25
-                and abs(pos.x() - _zc[1]) < 6 and abs(pos.y() - _zc[2]) < 6):
+        _zoom_in = delta > 0
+        if (_zc is not None and (_now - _zc[0]) < 0.45
+                and abs(pos.x() - _zc[1]) < 10 and abs(pos.y() - _zc[2]) < 10
+                and len(_zc) >= 5 and _zc[4] == _zoom_in):
             hit = _zc[3]
         else:
             hit = self._find_zoom_target(pos.x(), pos.y())
-        self._zoom_hit_cache = (_now, pos.x(), pos.y(), hit)
+        self._zoom_hit_cache = (_now, pos.x(), pos.y(), hit, _zoom_in)
 
         self.camera.zoom(delta, pos.x(), pos.y(), self.width(), self.height(), hit_point=hit)
 
@@ -7409,11 +7423,171 @@ void main() {
             self.drag_start = None
             self.drag_current = None
             
+        if event.button() == Qt.MouseButton.MiddleButton:
+            self._middle_orbit_active = False
+
         self._is_navigating = False
         self._schedule_label_rebuild(delay_ms=80)
         self._mouse_pressed = False
         self.update()
         super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.MiddleButton:
+            self._middle_orbit_active = False
+            self._is_navigating = False
+            self.fit_view_or_selection()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def fit_view_or_selection(self):
+        """Fit camera to current selection if active, otherwise fit the full model or grid."""
+        model = self.current_model
+        if not model:
+            return
+
+        use_ltha = (
+            hasattr(self, '_is_ltha_deflected')
+            and self._is_ltha_deflected()
+            and getattr(self, 'ltha_tensor', None) is not None
+            and getattr(self, 'ltha_node_map', None) is not None
+        )
+        can_deflect = (
+            not use_ltha
+            and getattr(self, 'view_deflected', False)
+            and getattr(model, 'has_results', False)
+            and getattr(model, 'results', None) is not None
+        )
+        disps = model.results.get("displacements", {}) if can_deflect else {}
+        defl_scale = getattr(self, 'deflection_scale', 1.0) * getattr(self, 'anim_factor', 1.0)
+        ltha_scale = getattr(self, 'deflection_scale', 1.0)
+        ltha_step = int(getattr(self, 'ltha_current_step', 0)) if use_ltha else 0
+
+        def _node_xyz(node):
+            x, y, z = float(node.x), float(node.y), float(node.z)
+            if use_ltha:
+                idx = self.ltha_node_map.get(str(node.id))
+                n_steps = self.ltha_tensor.shape[1]
+                if idx is not None and n_steps > 0:
+                    s_idx = max(0, min(ltha_step, n_steps - 1))
+                    dv = self.ltha_tensor[idx, s_idx, :3]
+                    x += float(dv[0]) * ltha_scale
+                    y += float(dv[1]) * ltha_scale
+                    z += float(dv[2]) * ltha_scale
+            elif can_deflect:
+                d = disps.get(str(node.id))
+                if d:
+                    x += float(d[0]) * defl_scale
+                    y += float(d[1]) * defl_scale
+                    z += float(d[2]) * defl_scale
+            return (x, y, z)
+
+        def _lookup_node(ref):
+            if hasattr(ref, 'x'):
+                return ref
+            return (model.nodes.get(ref)
+                    or model.nodes.get(str(ref))
+                    or (model.nodes.get(int(ref)) if str(ref).isdigit() else None))
+
+        sel_pts = []
+        for nid in getattr(self, 'selected_node_ids', []) or []:
+            nd = _lookup_node(nid)
+            if nd is not None:
+                sel_pts.append(_node_xyz(nd))
+        for eid in getattr(self, 'selected_element_ids', []) or []:
+            el = model.elements.get(eid)
+            if el is not None:
+                sel_pts.append(_node_xyz(el.node_i))
+                sel_pts.append(_node_xyz(el.node_j))
+        for aeid in getattr(self, 'selected_area_ids', []) or []:
+            ae = getattr(model, 'area_elements', {}).get(aeid)
+            if ae is not None:
+                for nd in getattr(ae, 'nodes', []):
+                    sel_pts.append(_node_xyz(nd))
+        for lid in getattr(self, 'selected_link_ids', []) or []:
+            lk = getattr(model, 'links', {}).get(lid)
+            if lk is not None:
+                for nref in lk.get('nodes', []):
+                    nd = _lookup_node(nref)
+                    if nd is not None:
+                        sel_pts.append(_node_xyz(nd))
+        for cid in getattr(self, 'selected_cable_ids', []) or []:
+            cb = getattr(model, 'cables', {}).get(cid)
+            if cb is not None:
+                sel_pts.append(_node_xyz(cb.node_i))
+                sel_pts.append(_node_xyz(cb.node_j))
+        for tid in getattr(self, 'selected_tendon_ids', []) or []:
+            td = getattr(model, 'tendons', {}).get(tid)
+            if td is not None:
+                pts = self._get_tendon_world_points(td)
+                if pts is not None and len(pts) > 0:
+                    for p in pts:
+                        sel_pts.append((float(p[0]), float(p[1]), float(p[2])))
+
+        fov = self.opts.get('fov', 60)
+        if sel_pts:
+            arr = np.asarray(sel_pts, dtype=np.float64)
+            lo = arr.min(axis=0)
+            hi = arr.max(axis=0)
+            center = (lo + hi) * 0.5
+            sel_diag = float(np.linalg.norm(hi - lo))
+            if sel_diag < 1e-3:
+                _, model_diag, bounds = self.compute_model_bbox()
+                if not bounds and getattr(model, 'grid', None):
+                    gx = model.grid.x_grids
+                    gy = model.grid.y_grids
+                    gz = model.grid.z_grids
+                    if gx and gy and gz:
+                        spans = [max(gx) - min(gx), max(gy) - min(gy), max(gz) - min(gz)]
+                        model_diag = max(math.sqrt(sum(s * s for s in spans)), 0.1)
+                sel_diag = max(model_diag * 0.18, 0.5)
+            target_center = QVector3D(float(center[0]), float(center[1]), float(center[2]))
+            target_dist = self._fit_distance(sel_diag, fov)
+            self._zoom_hit_cache = None
+            self.camera.animate_to(
+                target_center=target_center,
+                target_dist=target_dist,
+                pivot_point=target_center,
+            )
+            self.show_pivot_dot(True)
+            return
+
+        target_center, diagonal, bounds = self.compute_model_bbox()
+        if bounds:
+            self.camera.set_model_scale(diagonal)
+        elif getattr(model, 'grid', None):
+            gx = model.grid.x_grids
+            gy = model.grid.y_grids
+            gz = model.grid.z_grids
+            if gx and gy and gz:
+                mid_x = (min(gx) + max(gx)) / 2.0
+                mid_y = (min(gy) + max(gy)) / 2.0
+                mid_z = (min(gz) + max(gz)) / 2.0
+                spans = [max(gx) - min(gx), max(gy) - min(gy), max(gz) - min(gz)]
+                diagonal = max(math.sqrt(sum(s * s for s in spans)), 0.1)
+                target_center = QVector3D(mid_x, mid_y, mid_z)
+                self.camera.set_model_scale(diagonal)
+        else:
+            return
+
+        if self._view_mode in ("XY", "XZ", "YZ") and self.active_view_plane:
+            val = self.active_view_plane['value']
+            axis = self.active_view_plane['axis']
+            if axis == 'x':
+                target_center.setX(val)
+            elif axis == 'y':
+                target_center.setY(val)
+            elif axis == 'z':
+                target_center.setZ(val)
+
+        target_dist = self._fit_distance(diagonal, fov)
+        self._zoom_hit_cache = None
+        self.camera.animate_to(
+            target_center=target_center,
+            target_dist=target_dist,
+            pivot_point=None,
+        )
 
     def pick_single_object(self, pos):
         """
@@ -7905,101 +8079,418 @@ void main() {
         screen_y = (1 - ndc_y) * h / 2
         return (screen_x, screen_y)
 
-    def _find_zoom_target(self, mouse_x, mouse_y, screen_radius=150):
-        """Find closest node or element midpoint to mouse in screen space.
-
-        Fast path: coordinates are cached as one contiguous float32 (N,3) array,
-        only the clip-space x/y/w rows are computed, and very large models are
-        strided down to ~200k candidates (this is only a *snap* target, so exact
-        coverage of every node is not needed)."""
-        if not self.current_model or not self.current_model.nodes:
-            return None
-
+    def _camera_target_matrices(self):
+        """Return (mvp_f64, view_row2_f64, view_w, view_h) using camera target pose when active."""
+        from PyQt6.QtCore import QAbstractAnimation
         view_w = self.width()
         view_h = self.height()
-        full_area = (0, 0, view_w, view_h)
-        mvp_matrix = np.array(
-            (self.projectionMatrix(region=full_area, viewport=full_area) *
-            self.viewMatrix()).data(), dtype=np.float64
-        ).reshape(4, 4).T
+        cam = getattr(self, 'camera', None)
+        use_targets = (
+            cam is not None
+            and cam.t_center is not None
+            and cam.anim.state() != QAbstractAnimation.State.Running
+        )
+        center = cam.t_center if use_targets else self.opts['center']
+        dist = float(cam.t_dist if use_targets else self.opts['distance'])
+        az = float(cam.t_az if use_targets else self.opts['azimuth'])
+        el = float(cam.t_el if use_targets else self.opts['elevation'])
+        fov = float(self.opts.get('fov', 60))
 
-        can_deflect = getattr(self, 'view_deflected', False) and\
-                      hasattr(self.current_model, 'has_results') and\
-                      self.current_model.has_results and\
-                      self.current_model.results is not None
+        m_view = QMatrix4x4()
+        m_view.translate(0.0, 0.0, -dist)
+        m_view.rotate(el - 90.0, 1.0, 0.0, 0.0)
+        m_view.rotate(az + 90.0, 0.0, 0.0, -1.0)
+        m_view.translate(-center.x(), -center.y(), -center.z())
 
-        scale = getattr(self, 'deflection_scale', 1.0) * getattr(self, 'anim_factor', 1.0)
-
-        _m = self.current_model
-        _ck = (id(_m), len(_m.nodes), len(_m.elements), bool(can_deflect),
-               float(scale) if can_deflect else 0.0, id(_m.results) if can_deflect else 0)
-        _zc = getattr(self, '_zoom_coord_cache', None)
-        if _zc is not None and _zc[0] == _ck:
-            all_coords = _zc[1]
-        else:
-            nodes = _m.nodes
-            if can_deflect:
-                _disps = _m.results.get("displacements", {})
-                node_disps = {}
-                node_coords = []
-                for nid, n in nodes.items():
-                    dx = dy = dz = 0.0
-                    disp = _disps.get(str(nid))
-                    if disp:
-                        dx, dy, dz = disp[0]*scale, disp[1]*scale, disp[2]*scale
-                        node_disps[nid] = (dx, dy, dz)
-                    node_coords.append((n.x + dx, n.y + dy, n.z + dz))
-                elem_coords = []
-                _z3 = (0.0, 0.0, 0.0)
-                for el in _m.elements.values():
-                    n1, n2 = el.node_i, el.node_j
-                    d1 = node_disps.get(n1.id, _z3)
-                    d2 = node_disps.get(n2.id, _z3)
-                    elem_coords.append(((n1.x + d1[0] + n2.x + d2[0]) * 0.5,
-                                        (n1.y + d1[1] + n2.y + d2[1]) * 0.5,
-                                        (n1.z + d1[2] + n2.z + d2[2]) * 0.5))
+        m_proj = QMatrix4x4()
+        if view_w > 0 and view_h > 0:
+            d_safe = max(dist, 1e-5)
+            if fov == 0:
+                units_per_px = 2.0 * d_safe / view_w
+                left = -view_w * 0.5 * units_per_px
+                bottom = -view_h * 0.5 * units_per_px
+                depth = 2.0 * max(cam.model_scale if cam is not None else 1.0, d_safe, 1.0)
+                m_proj.ortho(
+                    left, left + view_w * units_per_px,
+                    bottom, bottom + view_h * units_per_px,
+                    d_safe - depth, d_safe + depth,
+                )
             else:
-                node_coords = [(n.x, n.y, n.z) for n in nodes.values()]
-                elem_coords = [((el.node_i.x + el.node_j.x) * 0.5,
-                                (el.node_i.y + el.node_j.y) * 0.5,
-                                (el.node_i.z + el.node_j.z) * 0.5)
-                               for el in _m.elements.values()]
+                near_clip = d_safe * 0.001
+                far_clip = d_safe * 1000.0
+                r = near_clip * math.tan(0.5 * math.radians(fov))
+                t = r * view_h / view_w
+                m_proj.frustum(-r, r, -t, t, near_clip, far_clip)
 
-            node_arr = np.asarray(node_coords, dtype=np.float32).reshape(-1, 3)
-            elem_arr = np.asarray(elem_coords, dtype=np.float32).reshape(-1, 3)
-            all_coords = np.ascontiguousarray(
-                np.vstack([node_arr, elem_arr]) if len(elem_arr) else node_arr)
-            self._zoom_coord_cache = (_ck, all_coords)
+        mvp = np.array((m_proj * m_view).data(), dtype=np.float64).reshape(4, 4).T
+        view_row2 = np.array(m_view.data(), dtype=np.float64).reshape(4, 4).T[2]
+        return mvp, view_row2, view_w, view_h
 
-        pts = all_coords
-        _MAXC = 200_000
-        if len(pts) > _MAXC:
-            pts = pts[::(len(pts) // _MAXC) + 1]
-
-        M = mvp_matrix
-        R = np.ascontiguousarray(np.stack([M[0, :3], M[1, :3], M[3, :3]], axis=1), dtype=np.float32)
-        t = np.array([M[0, 3], M[1, 3], M[3, 3]], dtype=np.float32)
-        cxyw = pts @ R + t                                                      
-
-        w_c = cxyw[:, 2]
-        valid_mask = w_c > 0
-        if not np.any(valid_mask):
+    def _collect_nav_targets_cache(self):
+        """Build and cache visible joints, member midpoints/segments, and grid intersections/edges."""
+        model = self.current_model
+        if not model:
             return None
 
-        cv = cxyw[valid_mask]
-        pv = pts[valid_mask]
-        inv_w = 1.0 / cv[:, 2]
-        sx = (cv[:, 0] * inv_w + 1.0) * (view_w * 0.5)
-        sy = (1.0 - cv[:, 1] * inv_w) * (view_h * 0.5)
+        use_ltha = (
+            hasattr(self, '_is_ltha_deflected')
+            and self._is_ltha_deflected()
+            and getattr(self, 'ltha_tensor', None) is not None
+            and getattr(self, 'ltha_node_map', None) is not None
+        )
+        can_deflect = (
+            not use_ltha
+            and getattr(self, 'view_deflected', False)
+            and getattr(model, 'has_results', False)
+            and getattr(model, 'results', None) is not None
+        )
+        scale = getattr(self, 'deflection_scale', 1.0) * getattr(self, 'anim_factor', 1.0)
+        ltha_scale = getattr(self, 'deflection_scale', 1.0)
+        ltha_step = int(getattr(self, 'ltha_current_step', 0)) if use_ltha else -1
 
-        dist_sq = (sx - mouse_x) ** 2 + (sy - mouse_y) ** 2
-        min_idx = int(np.argmin(dist_sq))
+        grid = getattr(model, 'grid', None)
+        show_grid_active = bool(getattr(self, 'show_grid', True) and not getattr(self, 'view_deflected', False) and grid is not None)
 
-        if dist_sq[min_idx] < screen_radius ** 2:
-            best_pt = pv[min_idx]
+        def _vis_ords(lines_attr, fallback):
+            if not lines_attr:
+                return sorted({float(v) for v in (fallback or [])})
+            if isinstance(lines_attr[0], dict):
+                return sorted({float(i['ord']) for i in lines_attr if i.get('visible', True)})
+            return sorted({float(v) for v in lines_attr})
+
+        if show_grid_active:
+            vis_x = _vis_ords(getattr(grid, 'x_lines', []), getattr(grid, 'x_grids', []))
+            vis_y = _vis_ords(getattr(grid, 'y_lines', []), getattr(grid, 'y_grids', []))
+            vis_z = _vis_ords(getattr(grid, 'z_lines', []), getattr(grid, 'z_grids', []))
+            grid_sig = (tuple(vis_x), tuple(vis_y), tuple(vis_z))
+        else:
+            vis_x = vis_y = vis_z = []
+            grid_sig = None
+
+        plane = getattr(self, 'active_view_plane', None)
+        plane_sig = (plane['axis'], float(plane['value'])) if plane else None
+        show_ghost = bool(getattr(self, 'show_ghost_structure', True))
+        vo = getattr(self, '_view_overrides', None) or {}
+        vo_sig = tuple((k, tuple(sorted(v.items()))) for k, v in sorted(vo.items())) if vo else ()
+        defl_sig = (
+            ('ltha', ltha_step, float(ltha_scale)) if use_ltha
+            else ('static', float(scale), id(model.results)) if can_deflect
+            else ('undef',)
+        )
+        links = getattr(model, 'links', None) or {}
+        cables = getattr(model, 'cables', None) or {}
+        _ck = (
+            id(model), len(model.nodes), len(model.elements), len(links), len(cables),
+            id(grid), grid_sig, show_grid_active, plane_sig, show_ghost, defl_sig, vo_sig,
+        )
+        _zc = getattr(self, '_zoom_coord_cache', None)
+        if _zc is not None and _zc[0] == _ck:
+            return _zc[1]
+
+        min_vis = 1 if show_ghost else 2
+        node_pos_map = {}
+        joint_list = []
+
+        if model.nodes:
+            disps = model.results.get("displacements", {}) if can_deflect else {}
+            n_steps = self.ltha_tensor.shape[1] if use_ltha else 0
+            s_idx = max(0, min(ltha_step, n_steps - 1)) if n_steps > 0 else 0
+            for nid, n in model.nodes.items():
+                dx = dy = dz = 0.0
+                if use_ltha and n_steps > 0:
+                    l_idx = self.ltha_node_map.get(str(nid))
+                    if l_idx is not None:
+                        dv = self.ltha_tensor[l_idx, s_idx, :3]
+                        dx = float(dv[0]) * ltha_scale
+                        dy = float(dv[1]) * ltha_scale
+                        dz = float(dv[2]) * ltha_scale
+                elif can_deflect:
+                    disp = disps.get(str(nid))
+                    if disp:
+                        dx = float(disp[0]) * scale
+                        dy = float(disp[1]) * scale
+                        dz = float(disp[2]) * scale
+                pos = (float(n.x) + dx, float(n.y) + dy, float(n.z) + dz)
+                node_pos_map[nid] = pos
+                node_pos_map[str(nid)] = pos
+                if self._node_vis(n) >= min_vis:
+                    joint_list.append(pos)
+
+        mid_list = []
+        seg_list = []
+        for eid, el in model.elements.items():
+            si, sj = self._end_states('frame', el, eid)
+            if max(si, sj) < min_vis:
+                continue
+            p1 = node_pos_map.get(el.node_i.id, (float(el.node_i.x), float(el.node_i.y), float(el.node_i.z)))
+            p2 = node_pos_map.get(el.node_j.id, (float(el.node_j.x), float(el.node_j.y), float(el.node_j.z)))
+            mid_list.append(((p1[0] + p2[0]) * 0.5, (p1[1] + p2[1]) * 0.5, (p1[2] + p2[2]) * 0.5))
+            seg_list.append((p1, p2))
+
+        for lid, lk in links.items():
+            if self._vo_state('link', lid) < min_vis:
+                continue
+            lnodes = lk.get('nodes', [])
+            if len(lnodes) == 2:
+                p1 = node_pos_map.get(lnodes[0]) or node_pos_map.get(str(lnodes[0]))
+                p2 = node_pos_map.get(lnodes[1]) or node_pos_map.get(str(lnodes[1]))
+                if p1 is not None and p2 is not None:
+                    if (self._get_visibility_state(*p1) >= min_vis
+                            or self._get_visibility_state(*p2) >= min_vis):
+                        mid_list.append(((p1[0] + p2[0]) * 0.5, (p1[1] + p2[1]) * 0.5, (p1[2] + p2[2]) * 0.5))
+                        seg_list.append((p1, p2))
+
+        for cid, cb in cables.items():
+            if self._vo_state('cable', cid) < min_vis:
+                continue
+            p1 = node_pos_map.get(cb.node_i.id, (float(cb.node_i.x), float(cb.node_i.y), float(cb.node_i.z)))
+            p2 = node_pos_map.get(cb.node_j.id, (float(cb.node_j.x), float(cb.node_j.y), float(cb.node_j.z)))
+            if (self._get_visibility_state(*p1) >= min_vis
+                    or self._get_visibility_state(*p2) >= min_vis):
+                mid_list.append(((p1[0] + p2[0]) * 0.5, (p1[1] + p2[1]) * 0.5, (p1[2] + p2[2]) * 0.5))
+                seg_list.append((p1, p2))
+
+        grid_pts = np.empty((0, 3), dtype=np.float32)
+        grid_segs = np.empty((0, 2, 3), dtype=np.float32)
+        if show_grid_active and vis_x and vis_y and vis_z:
+            gx_ords = [float(plane['value'])] if (plane and plane['axis'] == 'x') else vis_x
+            gy_ords = [float(plane['value'])] if (plane and plane['axis'] == 'y') else vis_y
+            gz_ords = [float(plane['value'])] if (plane and plane['axis'] == 'z') else vis_z
+            n_g = len(gx_ords) * len(gy_ords) * len(gz_ords)
+            if n_g > 0:
+                xs = np.asarray(gx_ords, dtype=np.float32)
+                ys = np.asarray(gy_ords, dtype=np.float32)
+                zs = np.asarray(gz_ords, dtype=np.float32)
+                gx, gy, gz = np.meshgrid(xs, ys, zs, indexing='ij')
+                grid_pts = np.ascontiguousarray(np.column_stack([gx.ravel(), gy.ravel(), gz.ravel()]), dtype=np.float32)
+                if len(grid_pts) > 50_000:
+                    grid_pts = np.ascontiguousarray(grid_pts[::(len(grid_pts) // 50_000) + 1])
+
+            x_min, x_max = min(vis_x), max(vis_x)
+            y_min, y_max = min(vis_y), max(vis_y)
+            z_min, z_max = min(vis_z), max(vis_z)
+            g_segs = []
+            if z_max - z_min > 1e-9 and not (plane and plane['axis'] == 'z'):
+                xs_s = gx_ords if (plane and plane['axis'] == 'x') else vis_x
+                ys_s = gy_ords if (plane and plane['axis'] == 'y') else vis_y
+                for x in xs_s:
+                    for y in ys_s:
+                        g_segs.append(([x, y, z_min], [x, y, z_max]))
+            if x_max - x_min > 1e-9 and not (plane and plane['axis'] == 'x'):
+                ys_s = gy_ords if (plane and plane['axis'] == 'y') else vis_y
+                zs_s = gz_ords if (plane and plane['axis'] == 'z') else vis_z
+                for z in zs_s:
+                    for y in ys_s:
+                        g_segs.append(([x_min, y, z], [x_max, y, z]))
+            if y_max - y_min > 1e-9 and not (plane and plane['axis'] == 'y'):
+                xs_s = gx_ords if (plane and plane['axis'] == 'x') else vis_x
+                zs_s = gz_ords if (plane and plane['axis'] == 'z') else vis_z
+                for z in zs_s:
+                    for x in xs_s:
+                        g_segs.append(([x, y_min, z], [x, y_max, z]))
+            if g_segs:
+                grid_segs = np.asarray(g_segs, dtype=np.float32)
+
+        cache = {
+            'joints': np.ascontiguousarray(np.asarray(joint_list, dtype=np.float32).reshape(-1, 3)),
+            'member_mids': np.ascontiguousarray(np.asarray(mid_list, dtype=np.float32).reshape(-1, 3)),
+            'member_segs': np.ascontiguousarray(np.asarray(seg_list, dtype=np.float32).reshape(-1, 2, 3)),
+            'grid_pts': grid_pts,
+            'grid_segs': grid_segs,
+        }
+        self._zoom_coord_cache = (_ck, cache)
+        return cache
+
+    def _find_zoom_target(self, mouse_x, mouse_y, screen_radius=110, strict_only=False):
+        """Find best 3D navigation pivot under the cursor with depth & priority awareness.
+
+        Priority order within direct snap radius:
+          1. Model joints
+          2. Member midpoints (frames, links, cables)
+          3. Reference grid intersections (even with zero members)
+          4. Member edges & grid edges (closest 3D point, with magnetic midpoint snap)
+        """
+        if not self.current_model:
+            return None
+        cache = self._collect_nav_targets_cache()
+        if not cache:
+            return None
+
+        mvp, view_row2, view_w, view_h = self._camera_target_matrices()
+        if view_w <= 0 or view_h <= 0:
+            return None
+
+        mx = float(mouse_x)
+        my = float(mouse_y)
+        M_rot = mvp[:, :3].T
+        M_t = mvp[:, 3]
+        vr2_xyz = view_row2[:3]
+        vr2_w = view_row2[3]
+        z_span = max(float(self.camera.model_scale), 1e-3)
+        half_w = view_w * 0.5
+        half_h = view_h * 0.5
+
+        def _pick_points(pts, radius, bias):
+            if len(pts) == 0:
+                return None
+            if len(pts) > 200_000:
+                pts = pts[::(len(pts) // 200_000) + 1]
+            pts64 = pts.astype(np.float64, copy=False)
+            clip = pts64 @ M_rot + M_t
+            w_c = clip[:, 3]
+            valid = (w_c > 1e-7) & ((clip[:, 2] + w_c) >= 0.0)
+            if not np.any(valid):
+                return None
+            cv = clip[valid]
+            pv = pts64[valid]
+            inv_w = 1.0 / cv[:, 3]
+            sx = (cv[:, 0] * inv_w + 1.0) * half_w
+            sy = (1.0 - cv[:, 1] * inv_w) * half_h
+            d_px = np.hypot(sx - mx, sy - my)
+            hit_mask = d_px <= radius
+            if not np.any(hit_mask):
+                return None
+            hp = pv[hit_mask]
+            hd = d_px[hit_mask]
+            hz = -(hp @ vr2_xyz + vr2_w)
+            return hp, hd, hz, float(bias)
+
+        def _pick_segments(segs, radius, bias, snap_mid_px=14.0):
+            if len(segs) == 0:
+                return None
+            if len(segs) > 100_000:
+                segs = segs[::(len(segs) // 100_000) + 1]
+            p0_orig = segs[:, 0, :].astype(np.float64, copy=False)
+            p1_orig = segs[:, 1, :].astype(np.float64, copy=False)
+            c0 = p0_orig @ M_rot + M_t
+            c1 = p1_orig @ M_rot + M_t
+
+            eps = 1e-5
+            d0 = c0[:, 2] + c0[:, 3]
+            d1 = c1[:, 2] + c1[:, 3]
+            keep = (d0 >= eps) | (d1 >= eps)
+            if not np.any(keep):
+                return None
+
+            p0 = p0_orig[keep].copy()
+            p1 = p1_orig[keep].copy()
+            c0 = c0[keep].copy()
+            c1 = c1[keep].copy()
+            d0 = d0[keep]
+            d1 = d1[keep]
+            clipped = (d0 < eps) | (d1 < eps)
+
+            m0 = d0 < eps
+            if np.any(m0):
+                t = (eps - d0[m0]) / np.maximum(d1[m0] - d0[m0], 1e-12)
+                p0[m0] = p0[m0] + t[:, None] * (p1[m0] - p0[m0])
+                c0[m0] = c0[m0] + t[:, None] * (c1[m0] - c0[m0])
+
+            m1 = d1 < eps
+            if np.any(m1):
+                t = (eps - d1[m1]) / np.maximum(d0[m1] - d1[m1], 1e-12)
+                p1[m1] = p1[m1] + t[:, None] * (p0[m1] - p1[m1])
+                c1[m1] = c1[m1] + t[:, None] * (c0[m1] - c1[m1])
+
+            w0 = c0[:, 3]
+            w1 = c1[:, 3]
+            valid = (w0 > 1e-7) & (w1 > 1e-7)
+            if not np.any(valid):
+                return None
+
+            p0, p1 = p0[valid], p1[valid]
+            c0, c1 = c0[valid], c1[valid]
+            w0, w1 = w0[valid], w1[valid]
+            clipped = clipped[valid]
+
+            inv_w0 = 1.0 / w0
+            inv_w1 = 1.0 / w1
+            sx0 = (c0[:, 0] * inv_w0 + 1.0) * half_w
+            sy0 = (1.0 - c0[:, 1] * inv_w0) * half_h
+            sx1 = (c1[:, 0] * inv_w1 + 1.0) * half_w
+            sy1 = (1.0 - c1[:, 1] * inv_w1) * half_h
+
+            dx = sx1 - sx0
+            dy = sy1 - sy0
+            len_sq = dx * dx + dy * dy
+            safe_len_sq = np.where(len_sq > 1e-12, len_sq, 1.0)
+            u = np.where(len_sq > 1e-12, ((mx - sx0) * dx + (my - sy0) * dy) / safe_len_sq, 0.0)
+            u = np.clip(u, 0.0, 1.0)
+
+            px = sx0 + u * dx
+            py = sy0 + u * dy
+            d_px = np.hypot(px - mx, py - my)
+            hit_mask = d_px <= radius
+            if not np.any(hit_mask):
+                return None
+
+            p0_h, p1_h = p0[hit_mask], p1[hit_mask]
+            u_h = u[hit_mask]
+            iw0_h, iw1_h = inv_w0[hit_mask], inv_w1[hit_mask]
+            d_h = d_px[hit_mask]
+            clip_h = clipped[hit_mask]
+
+            denom = (1.0 - u_h) * iw0_h + u_h * iw1_h
+            t_3d = np.where(denom > 1e-12, (u_h * iw1_h) / denom, u_h)
+            p_hit = (1.0 - t_3d)[:, None] * p0_h + t_3d[:, None] * p1_h
+
+            unclipped = ~clip_h
+            if np.any(unclipped):
+                p_mid = 0.5 * (p0_h[unclipped] + p1_h[unclipped])
+                cm = p_mid @ M_rot + M_t
+                wm = cm[:, 3]
+                m_ok = (wm > 1e-7) & ((cm[:, 2] + wm) >= 0.0)
+                if np.any(m_ok):
+                    smx = (cm[m_ok, 0] / wm[m_ok] + 1.0) * half_w
+                    smy = (1.0 - cm[m_ok, 1] / wm[m_ok]) * half_h
+                    dm = np.hypot(smx - mx, smy - my)
+                    near_mid = dm <= snap_mid_px
+                    if np.any(near_mid):
+                        u_idx = np.flatnonzero(unclipped)[m_ok][near_mid]
+                        p_hit[u_idx] = p_mid[m_ok][near_mid]
+                        d_h[u_idx] = np.minimum(d_h[u_idx], dm[near_mid])
+
+            hz = -(p_hit @ vr2_xyz + vr2_w)
+            return p_hit, d_h, hz, float(bias)
+
+        def _select_best(batches):
+            valid_batches = [b for b in batches if b is not None]
+            if not valid_batches:
+                return None
+            z_min = min(float(b[2].min()) for b in valid_batches)
+            best_score = float('inf')
+            best_pt = None
+            for pts_b, d_b, z_b, bias in valid_batches:
+                z_norm = np.maximum(z_b - z_min, 0.0) / z_span
+                scores = d_b + 14.0 * z_norm + bias
+                idx = int(np.argmin(scores))
+                sc = float(scores[idx])
+                if sc < best_score:
+                    best_score = sc
+                    best_pt = pts_b[idx]
+            if best_pt is None:
+                return None
             return QVector3D(float(best_pt[0]), float(best_pt[1]), float(best_pt[2]))
 
-        return None
+        direct = _select_best([
+            _pick_points(cache['joints'], 28.0, 0.0),
+            _pick_points(cache['member_mids'], 26.0, 5.0),
+            _pick_points(cache['grid_pts'], 26.0, 8.0),
+            _pick_segments(cache['member_segs'], 22.0, 10.0),
+            _pick_segments(cache['grid_segs'], 24.0, 12.0),
+        ])
+        if direct is not None or strict_only:
+            return direct
+
+        broad_r = float(screen_radius)
+        seg_r = min(55.0, broad_r)
+        return _select_best([
+            _pick_points(cache['joints'], broad_r, 0.0),
+            _pick_points(cache['member_mids'], broad_r, 5.0),
+            _pick_points(cache['grid_pts'], broad_r, 8.0),
+            _pick_segments(cache['member_segs'], seg_r, 12.0),
+            _pick_segments(cache['grid_segs'], seg_r, 14.0),
+        ])
 
     def _raycast_to_plane(self, mouse_x, mouse_y):
         """Unprojects mouse position into world space and intersects with active_view_plane."""
@@ -9563,11 +10054,10 @@ void main() {
 
     def show_pivot_dot(self, visible=True):
         if visible:
-                                               
-            c = self.opts['center']
+            c = self.camera.effective_pivot if hasattr(self, 'camera') else self.opts['center']
             self.pivot_dot.setData(pos=np.array([[c.x(), c.y(), c.z()]]))
             self.pivot_dot.setVisible(True)
-            self.pivot_timer.start(500)                                  
+            self.pivot_timer.start(500)
         else:
             self.pivot_dot.setVisible(False)
 

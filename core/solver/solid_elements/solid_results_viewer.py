@@ -1564,8 +1564,20 @@ if __name__ == "__main__":
                                     steps=data.get("steps"), accepted_diagnostics=[{**step, "case_name": case["name"]} for case in data.get("convergence", {}).get("metadata", {}).get("case_diagnostics", []) for step in case.get("steps", [])] or None, converged=data.get("convergence",{}).get("converged",
                                         data.get("analysis",{}).get("converged",data.get("status") != "FAILED")))
         
-        icon_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', 'graphic', 'logo.png'))
-        if os.path.exists(icon_path):
+        _viewer_dir = os.path.dirname(__file__)
+        icon_path = next(
+            (
+                p for p in (
+                    os.path.abspath(os.path.join(_viewer_dir, '..', '..', '..', 'app', 'graphic', 'logo.ico')),
+                    os.path.abspath(os.path.join(_viewer_dir, '..', '..', '..', 'graphic', 'logo.ico')),
+                    os.path.abspath(os.path.join(_viewer_dir, '..', '..', '..', 'app', 'graphic', 'logo.png')),
+                    os.path.abspath(os.path.join(_viewer_dir, '..', '..', '..', 'graphic', 'logo.png')),
+                )
+                if os.path.exists(p)
+            ),
+            None,
+        )
+        if icon_path:
             viewer.setWindowIcon(QIcon(icon_path))
             
         viewer.show()

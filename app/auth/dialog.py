@@ -472,7 +472,7 @@ class LoginDialog(QDialog):
         self.setWindowTitle("Open//Structures")
         self.setFixedWidth(self.WIDTH)
 
-        icon_path = self._find_asset_static("logo.png") or self._find_asset_static("logo.ico")
+        icon_path = self._find_asset_static("logo.ico") or self._find_asset_static("logo.png")
         if icon_path:
             self.setWindowIcon(QIcon(icon_path))
 

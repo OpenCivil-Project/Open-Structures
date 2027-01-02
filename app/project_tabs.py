@@ -173,8 +173,16 @@ def capture_canvas_camera(canvas) -> dict | None:
         center_tuple = (float(center.x()), float(center.y()), float(center.z()))
     else:
         center_tuple = (float(center[0]), float(center[1]), float(center[2]))
+    piv = getattr(cam, "pivot_point", None) if cam is not None else None
+    if isinstance(piv, QVector3D):
+        pivot_tuple = (float(piv.x()), float(piv.y()), float(piv.z()))
+    elif piv is not None:
+        pivot_tuple = (float(piv[0]), float(piv[1]), float(piv[2]))
+    else:
+        pivot_tuple = None
     return {
         "center": center_tuple,
+        "pivot_point": pivot_tuple,
         "distance": float(opts.get("distance", 10.0)),
         "azimuth": float(opts.get("azimuth", -135.0)),
         "elevation": float(opts.get("elevation", 30.0)),
@@ -215,6 +223,11 @@ def restore_canvas_camera(window, canvas, state: dict | None, is_active_canvas: 
 
     if cam is not None:
         cam._model_scale = state.get("model_scale")
+        piv = state.get("pivot_point")
+        if hasattr(cam, "set_pivot"):
+            cam.set_pivot(QVector3D(*piv) if piv is not None else None)
+        else:
+            cam.pivot_point = QVector3D(*piv) if piv is not None else None
         cam.t_center = QVector3D(cx, cy, cz)
         cam.t_dist = dist
         cam.t_az = az

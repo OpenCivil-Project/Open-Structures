@@ -939,10 +939,20 @@ class SolidAnalysisDialog(QDialog):
                 steps=getattr(result, "steps", None),
             )
 
-            icon_path = os.path.abspath(
-                os.path.join(os.path.dirname(__file__), "..", "..", "..", "graphic", "logo.png")
+            _dlg_dir = os.path.dirname(__file__)
+            icon_path = next(
+                (
+                    p for p in (
+                        os.path.abspath(os.path.join(_dlg_dir, "..", "graphic", "logo.ico")),
+                        os.path.abspath(os.path.join(_dlg_dir, "..", "graphic", "logo.png")),
+                        os.path.abspath(os.path.join(_dlg_dir, "..", "..", "..", "graphic", "logo.ico")),
+                        os.path.abspath(os.path.join(_dlg_dir, "..", "..", "..", "graphic", "logo.png")),
+                    )
+                    if os.path.exists(p)
+                ),
+                None,
             )
-            if os.path.exists(icon_path):
+            if icon_path:
                 self.viewer.setWindowIcon(QIcon(icon_path))
 
             self.viewer.destroyed.connect(self.show)
